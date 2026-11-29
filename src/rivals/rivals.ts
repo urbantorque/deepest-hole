@@ -1,12 +1,438 @@
 /**
- * Lane E. RivalsApi: 7 AI crews, nemesis, leaderboard model (SPEC §8).
- * STUB (Phase 0): replace with the real implementation. Contract: src/core/contracts.ts RivalsApi.
+ * Lane E. RivalsApi + LeaderboardSource: 7 AI crews, the nemesis, the World Depth Board (SPEC §8).
+ *
+ *  - Crews sit in RIVAL_LANES order (state.rivals arrays are indexed by rival 0..6). crewIds maps a
+ *    rival to its CREWS entry (badge, colour, name). They are computer crews with badges: no online
+ *    dots, no chat, no usernames, ever.
+ *  - Depth = expectedDepth(tau) x skill (0.6..1.15), where tau is the crew's own play clock: it runs
+ *    with the fixed step at a smoothly noisy rate (holes never get shallower) and, after rebirth,
+ *    faster by (1 + rebirth bonus) so Field #N crews match the new multiplier.
+ *  - The nemesis (lane 2 or 4, adjacent to yours) tracks YOUR hole depth 5–15% ahead (nemesis.ts).
+ *  - Offline: crews advance for min(away, offline cap) x offlineRate; advanceOffline() returns the
+ *    names of crews that passed you.
+ *  - Overtakes compare whole metres (as the board shows them): 'rival:overtake' (+ a small coin
+ *    bonus when you pass a crew), rate-limited per crew and globally so the toasts stay readable.
+ *  - Player hole depth = state.fieldMaxDepth (riding up to sell never drops you down the board).
+ * Allocation-free per step; rows() reuses its 8 row objects (read them, don't keep them).
  */
 import type { Ctx } from '../core/context';
-import type { RivalsApi } from '../core/contracts';
-import { noopRivals } from '../core/testing';
+import type { BoardRow, PlatformUser, RivalsApi } from '../core/contracts';
+import type { GameEvents } from '../core/events';
+import { PLAYER_LANE, RIVAL_LANES, fieldSeed } from '../core/field';
+import { hash01, hash1 } from '../core/rng';
+import type { RivalState } from '../core/state';
+import { t } from '../ui/i18n';
+import { CREWS } from './crews';
+import { expectedDepth, expectedTime } from './curve';
+import { nemesisLead, nemesisStep, type NemesisTuning } from './nemesis';
+import { createRivalRender, type RivalRender } from './render';
 
-export function createRivals(ctx: Ctx): RivalsApi {
-  void ctx;
-  return noopRivals(); // STUB
+/** Lane-local tunables (CONTRACT_CHANGES: BALANCE.rivals.*). */
+export const RIVAL_TUNING = {
+  /** Crew dig-rate noise: rate = 1 + noiseRate x n, n in [-1, 1]. */
+  noiseRate: 0.6,
+  /** Offline: crews advance at this fraction of the time away (capped by your offline cap). */
+  offlineRate: 0.5,
+  /** Nemesis absolute lead in the first metres. */
+  nemesisMinLeadM: 1.5,
+  nemesisMaxLeadM: 4,
+  nemesisLeadPeriodS: 150,
+  /** Same crew can't swap places with you again for this long (game s). */
+  overtakeCrewCooldownS: 45,
+  /** At most one overtake toast per this many game seconds. */
+  overtakeGapS: 4,
+  /** Crews start a field this far into their curve (s): already digging when you spawn. */
+  startTauS: [30, 200] as const,
+  /** Board colour of your row. */
+  playerColor: 0xffd24a,
+} as const;
+
+export interface RivalsImpl extends RivalsApi {
+  /** Render-frame hook for the rival shafts (main may call it; otherwise update() drives them). */
+  frame(dt: number): void;
+  crewIdOf(i: number): number;
+  skillOf(i: number): number;
+  /** Your hole depth as the board sees it (m). */
+  playerDepth(): number;
+  /** Crew i is ahead of you on the board. */
+  isAhead(i: number): boolean;
+  readonly renderer: RivalRender | null;
+}
+
+const N = RIVAL_LANES.length;
+
+function adjacentRivals(): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < N; i++) if (Math.abs(RIVAL_LANES[i] - PLAYER_LANE) === 1) out.push(i);
+  return out;
+}
+/** Rival indices whose lane touches yours (lanes 2 and 4 -> rivals 2 and 3). */
+export const ADJACENT_RIVALS: readonly number[] = adjacentRivals();
+
+function finiteArr(a: unknown, n: number): a is number[] {
+  if (!Array.isArray(a) || a.length !== n) return false;
+  for (let i = 0; i < n; i++) if (typeof a[i] !== 'number' || !Number.isFinite(a[i])) return false;
+  return true;
+}
+
+function validRivals(r: RivalState): boolean {
+  if (!finiteArr(r.depths, N) || !finiteArr(r.skills, N) || !finiteArr(r.crewIds, N)) return false;
+  if (ADJACENT_RIVALS.indexOf(r.nemesis) < 0) return false;
+  const seen = new Array<boolean>(CREWS.length).fill(false);
+  for (let i = 0; i < N; i++) {
+    const c = r.crewIds[i];
+    if (c < 0 || c >= CREWS.length || c !== Math.floor(c) || seen[c]) return false;
+    seen[c] = true;
+  }
+  return true;
+}
+
+/** Deterministic crews for a field: same for every player (seed = fieldSeed(field)). */
+export function initRivalField(r: RivalState, fieldNumber: number, playerDepth: number, nowMs: number, b = { skillMin: 0.6, skillMax: 1.15 }): void {
+  const seed = r.seed >>> 0;
+  const nemesis = ADJACENT_RIVALS[hash1(seed, 11) % ADJACENT_RIVALS.length];
+  // Crew order: Fisher-Yates by hash. Field 1's nemesis is Mole Patrol (the Inspector's sample line).
+  const ids: number[] = [];
+  for (let i = 0; i < N; i++) ids.push(i % CREWS.length);
+  for (let i = N - 1; i > 0; i--) {
+    const j = hash1(seed, 100 + i) % (i + 1);
+    const tmp = ids[i];
+    ids[i] = ids[j];
+    ids[j] = tmp;
+  }
+  if (fieldNumber <= 1) {
+    const at = ids.indexOf(0);
+    ids[at] = ids[nemesis];
+    ids[nemesis] = 0;
+  }
+  // Skills: stratified across [min, max] (someone is always faster than an average player,
+  // someone slower), lightly jittered, dealt out by a second shuffle.
+  const order: number[] = [];
+  for (let i = 0; i < N; i++) order.push(i);
+  for (let i = N - 1; i > 0; i--) {
+    const j = hash1(seed, 200 + i) % (i + 1);
+    const tmp = order[i];
+    order[i] = order[j];
+    order[j] = tmp;
+  }
+  const skills: number[] = new Array(N).fill(1);
+  const span = b.skillMax - b.skillMin;
+  for (let k = 0; k < N; k++) {
+    const base = b.skillMin + (span * k) / (N - 1);
+    const jit = (hash01(seed, k, 300, 7) - 0.5) * 0.05;
+    skills[order[k]] = Math.round(Math.min(b.skillMax, Math.max(b.skillMin, base + jit)) * 1000) / 1000;
+  }
+  skills[nemesis] = 1;
+  const depths: number[] = new Array(N).fill(0);
+  const [t0, t1] = RIVAL_TUNING.startTauS;
+  for (let i = 0; i < N; i++) {
+    if (i === nemesis) continue;
+    const tau = t0 + hash01(seed, i, 400, 9) * (t1 - t0);
+    depths[i] = Math.round(expectedDepth(tau) * skills[i] * 100) / 100;
+  }
+  depths[nemesis] = Math.round((playerDepth + (RIVAL_TUNING.nemesisMinLeadM + RIVAL_TUNING.nemesisMaxLeadM) * 0.5) * 100) / 100;
+  r.nemesis = nemesis;
+  r.crewIds = ids;
+  r.skills = skills;
+  r.depths = depths;
+  r.lastUpdate = nowMs;
+}
+
+export function createRivals(ctx: Ctx, opts: { render?: boolean } = {}): RivalsImpl {
+  const B = ctx.balance.rivals;
+  const T = RIVAL_TUNING;
+  const tuning: NemesisTuning = {
+    leadMin: B.nemesisLeadMin,
+    leadMax: B.nemesisLeadMax,
+    lagS: B.nemesisLagS,
+    minLeadM: T.nemesisMinLeadM,
+    maxLeadM: T.nemesisMaxLeadM,
+    leadPeriodS: T.nemesisLeadPeriodS,
+  };
+
+  const tau = new Float64Array(N);
+  const w1 = new Float64Array(N);
+  const w2 = new Float64Array(N);
+  const ph1 = new Float64Array(N);
+  const ph2 = new Float64Array(N);
+  const ahead = new Uint8Array(N);
+  const lastOvertakeS = new Float64Array(N);
+  let lastAnyOvertakeS = -1e9;
+  let leadPhase = 0;
+  /** Seconds of rival simulation this session (noise, lead drift, overtake spacing). */
+  let simS = 0;
+  const offBefore = new Float64Array(N);
+  let bound: RivalState | null = null;
+  const names: string[] = new Array<string>(N).fill('');
+  let userName = '';
+  let userAvatar: string | null = null;
+
+  const rowObjs: BoardRow[] = [];
+  for (let i = 0; i <= N; i++) {
+    rowObjs.push({ id: i - 1, name: '', avatarUrl: null, depth: 0, isPlayer: i === 0, isNemesis: false, color: 0xffffff, lane: 0, rebirths: 0 });
+  }
+  const rowsOut: BoardRow[] = rowObjs.slice();
+  const overtakeEv: GameEvents['rival:overtake'] = { crewId: 0, byPlayer: false, bonus: 0 };
+
+  const renderer: RivalRender | null = opts.render === false ? null : createRivalRender(ctx, { depthOf: (i) => depthOf(i), crewIdOf: (i) => crewIdOf(i) });
+  let framesDriven = false;
+
+  function playerDepth(): number {
+    const d = ctx.state.fieldMaxDepth;
+    return typeof d === 'number' && Number.isFinite(d) && d > 0 ? d : 0;
+  }
+
+  function fieldMult(): number {
+    const n = ctx.state.rebirths;
+    return 1 + ctx.balance.rebirth.valueBonusPerRebirth * (typeof n === 'number' && n > 0 ? n : 0);
+  }
+
+  /** Make sure ctx.state.rivals is a valid field and our caches match it (state may be replaced). */
+  function ensure(): RivalState {
+    const st = ctx.state;
+    let r = st.rivals;
+    if (!r) {
+      r = st.rivals = { seed: fieldSeed(st.fieldNumber || 1), depths: [], skills: [], nemesis: -1, crewIds: [], lastUpdate: ctx.clock.now() };
+    }
+    if (r !== bound) {
+      if (!validRivals(r)) {
+        if (!(typeof r.seed === 'number' && Number.isFinite(r.seed))) r.seed = fieldSeed(st.fieldNumber || 1);
+        initRivalField(r, st.fieldNumber || 1, playerDepth(), ctx.clock.now(), B);
+      }
+      sync(r);
+      bound = r;
+    }
+    return r;
+  }
+
+  function sync(r: RivalState): void {
+    const seed = r.seed >>> 0;
+    const p = playerDepth();
+    for (let i = 0; i < N; i++) {
+      const s = r.skills[i] > 0 ? r.skills[i] : 1;
+      tau[i] = expectedTime(r.depths[i] / s);
+      // Two slow sines per crew: periods ~50-140 s and ~20-45 s.
+      w1[i] = (Math.PI * 2) / (50 + hash01(seed, i, 500, 1) * 90);
+      w2[i] = (Math.PI * 2) / (20 + hash01(seed, i, 501, 2) * 25);
+      ph1[i] = hash01(seed, i, 502, 3) * Math.PI * 2;
+      ph2[i] = hash01(seed, i, 503, 4) * Math.PI * 2;
+      ahead[i] = Math.floor(r.depths[i]) > p || (i === r.nemesis && r.depths[i] > p) ? 1 : 0;
+      lastOvertakeS[i] = -1e9;
+      const crew = CREWS[r.crewIds[i]] ?? CREWS[i % CREWS.length];
+      names[i] = t('crew.' + crew.key);
+    }
+    leadPhase = hash01(seed, 0, 600, 5) * Math.PI * 2;
+    if (renderer) renderer.onField();
+  }
+
+  function depthOf(i: number): number {
+    const r = ensure();
+    const d = r.depths[i];
+    return typeof d === 'number' ? d : 0;
+  }
+
+  function crewIdOf(i: number): number {
+    const r = ensure();
+    const c = r.crewIds[i];
+    return typeof c === 'number' ? c : i;
+  }
+
+  function overtakeBonus(): number {
+    let rate = 0;
+    try {
+      rate = ctx.economy ? ctx.economy.earningRatePerS() : 0;
+    } catch {
+      rate = 0;
+    }
+    if (!Number.isFinite(rate) || rate < 0) rate = 0;
+    return Math.max(B.overtakeBonusMin, Math.round(rate * 60 * B.overtakeBonusCoinsFrac));
+  }
+
+  function detectOvertakes(r: RivalState, p: number, now: number): void {
+    for (let i = 0; i < N; i++) {
+      const d = Math.floor(r.depths[i]);
+      let flip = 0;
+      if (ahead[i] && d < p) flip = -1; // you passed them
+      else if (!ahead[i] && d > p) flip = 1; // they passed you
+      if (flip === 0) continue;
+      if (now - lastOvertakeS[i] < T.overtakeCrewCooldownS || now - lastAnyOvertakeS < T.overtakeGapS) continue;
+      ahead[i] = flip > 0 ? 1 : 0;
+      lastOvertakeS[i] = now;
+      lastAnyOvertakeS = now;
+      const bonus = flip < 0 ? overtakeBonus() : 0;
+      if (bonus > 0 && ctx.economy) ctx.economy.addCoins(bonus, 'overtake');
+      overtakeEv.crewId = i;
+      overtakeEv.byPlayer = flip < 0;
+      overtakeEv.bonus = bonus;
+      ctx.bus.emit('rival:overtake', overtakeEv);
+      return; // one per step
+    }
+  }
+
+  function advanceCrews(r: RivalState, dtTau: number, noisy: boolean, timeS: number): void {
+    for (let i = 0; i < N; i++) {
+      if (i === r.nemesis) continue;
+      let rate = 1;
+      if (noisy) rate = 1 + T.noiseRate * (0.6 * Math.sin(timeS * w1[i] + ph1[i]) + 0.4 * Math.sin(timeS * w2[i] + ph2[i]));
+      tau[i] += dtTau * rate;
+      const d = expectedDepth(tau[i]) * r.skills[i];
+      if (d > r.depths[i]) r.depths[i] = d;
+    }
+  }
+
+  ctx.bus.on('rebirth:done', (p) => {
+    // Safety net if newField() ran before the field number moved on.
+    const r = ctx.state.rivals;
+    if (r && r.seed !== fieldSeed(p.fieldNumber)) api.newField();
+  });
+
+  const api: RivalsImpl = {
+    update(dt: number): void {
+      const r = ensure();
+      const p = playerDepth();
+      if (dt > 0) simS += dt;
+      const gs = simS;
+      advanceCrews(r, dt * fieldMult(), true, gs);
+      const nem = r.nemesis;
+      r.depths[nem] = nemesisStep(r.depths[nem], p, nemesisLead(gs, leadPhase, tuning), dt, tuning);
+      r.lastUpdate = ctx.clock.now();
+      detectOvertakes(r, p, gs);
+      if (renderer && !framesDriven) renderer.update(dt);
+    },
+
+    frame(dt: number): void {
+      framesDriven = true;
+      if (renderer) renderer.update(dt);
+    },
+
+    rows(): readonly BoardRow[] {
+      const r = ensure();
+      const st = ctx.state;
+      const me = rowObjs[0];
+      me.id = -1;
+      me.name = userName || t('board.you');
+      me.avatarUrl = userName ? userAvatar : null;
+      me.depth = playerDepth();
+      me.isPlayer = true;
+      me.isNemesis = false;
+      me.color = T.playerColor;
+      me.lane = PLAYER_LANE;
+      me.rebirths = st.rebirths || 0;
+      for (let i = 0; i < N; i++) {
+        const row = rowObjs[i + 1];
+        const crew = CREWS[r.crewIds[i]] ?? CREWS[i % CREWS.length];
+        row.id = i;
+        row.name = names[i];
+        row.avatarUrl = null;
+        row.depth = Math.floor(r.depths[i]);
+        row.isPlayer = false;
+        row.isNemesis = i === r.nemesis;
+        row.color = crew.color;
+        row.lane = RIVAL_LANES[i];
+        row.rebirths = 0;
+      }
+      // Insertion sort (8 rows, zero alloc): deeper first; on a tie the one that got there first.
+      for (let a = 1; a < rowsOut.length; a++) {
+        const x = rowsOut[a];
+        let b = a - 1;
+        while (b >= 0 && before(x, rowsOut[b])) {
+          rowsOut[b + 1] = rowsOut[b];
+          b--;
+        }
+        rowsOut[b + 1] = x;
+      }
+      return rowsOut;
+    },
+
+    depthOf,
+    crewIdOf,
+
+    laneOf(i: number): number {
+      return RIVAL_LANES[i] ?? 0;
+    },
+
+    nameOf(i: number): string {
+      ensure();
+      return names[i] ?? '';
+    },
+
+    get nemesis(): number {
+      return ensure().nemesis;
+    },
+
+    skillOf(i: number): number {
+      return ensure().skills[i] ?? 1;
+    },
+
+    isAhead(i: number): boolean {
+      ensure();
+      return ahead[i] === 1;
+    },
+
+    playerDepth,
+
+    advanceOffline(awayS: number): string[] {
+      const r = ensure();
+      const out: string[] = [];
+      if (!(awayS > 0) || !Number.isFinite(awayS)) return out;
+      let cap = 7200;
+      try {
+        const c = ctx.economy ? ctx.economy.offlineCapS() : cap;
+        if (Number.isFinite(c) && c > 0) cap = c;
+      } catch {
+        /* default cap */
+      }
+      const eff = Math.min(awayS, cap) * T.offlineRate;
+      const p = playerDepth();
+      for (let i = 0; i < N; i++) offBefore[i] = Math.floor(r.depths[i]);
+      advanceCrews(r, eff * fieldMult(), false, 0);
+      const nem = r.nemesis;
+      r.depths[nem] = nemesisStep(r.depths[nem], p, nemesisLead(simS, leadPhase, tuning), eff, tuning);
+      // "Passed you while you were away" compares where they were and are (as the board shows it),
+      // not the deferred overtake flags.
+      for (let i = 0; i < N; i++) {
+        const was = offBefore[i] > p || (offBefore[i] === p && ahead[i] === 1);
+        const now = Math.floor(r.depths[i]);
+        if (now > p) {
+          if (!was) out.push(names[i]);
+          ahead[i] = 1;
+        } else if (now < p) ahead[i] = 0;
+      }
+      r.lastUpdate = ctx.clock.now();
+      return out;
+    },
+
+    newField(): void {
+      const st = ctx.state;
+      const fieldNumber = st.fieldNumber || 1;
+      const r: RivalState = { seed: fieldSeed(fieldNumber), depths: [], skills: [], nemesis: -1, crewIds: [], lastUpdate: ctx.clock.now() };
+      initRivalField(r, fieldNumber, playerDepth(), ctx.clock.now(), B);
+      st.rivals = r;
+      bound = null;
+      lastAnyOvertakeS = -1e9;
+      ensure();
+    },
+
+    setPlayerIdentity(user: PlatformUser | null): void {
+      const name = user && typeof user.username === 'string' ? user.username.trim().slice(0, 24) : '';
+      userName = name;
+      userAvatar = name && user && typeof user.avatarUrl === 'string' && user.avatarUrl ? user.avatarUrl : null;
+    },
+
+    get renderer(): RivalRender | null {
+      return renderer;
+    },
+  };
+
+  /** Board order: deeper first; ties go to whoever is ahead by the overtake flags. */
+  function before(x: BoardRow, y: BoardRow): boolean {
+    if (x.depth !== y.depth) return x.depth > y.depth;
+    if (x.isPlayer === y.isPlayer) return false; // two crews: keep order (stable)
+    // Player vs crew tie: the crew ranks first only if it is flagged ahead of you.
+    const crew = x.isPlayer ? y : x;
+    const crewFirst = ahead[crew.id] === 1;
+    return x.isPlayer ? !crewFirst : crewFirst;
+  }
+
+  return api;
 }

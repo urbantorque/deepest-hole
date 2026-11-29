@@ -1,0 +1,118 @@
+/**
+ * Lane E. MockPlatform (SPEC §16): used when the SDK script failed to load, init() threw or timed
+ * out, or environment === 'disabled'. The game must be fully playable on it.
+ *  - data: localStorage (try/catch, memory fallback), as SPEC §17 asks.
+ *  - ads: by default every request errors with code 'adsDisabled' (like Basic Launch).
+ *    URL flags: ?mockAds=ok simulates a 1.5 s ad that finishes; ?mockAds=error forces 'unfilled'.
+ *    ?mockAdblock=1 makes hasAdblock() resolve true. ?mockUser=<name> fakes a signed-in user.
+ *    ?mockMuted=1 starts with the platform mute on.
+ *  - locale from navigator.language; deviceType from a coarse-pointer media query.
+ */
+import type { AdCallbacks, Platform, PlatformUser } from '../core/contracts';
+import { SafeStore, browserEnv, detectDevice, queryParam, type BrowserEnv } from './env';
+
+export type MockAdMode = 'disabled' | 'ok' | 'error';
+
+export interface MockOptions {
+  /** Why the mock is in use ('missing' | 'initError' | 'timeout' | 'disabled' | 'forced'). */
+  reason?: string;
+  env?: BrowserEnv;
+  adMode?: MockAdMode;
+  /** Timer used for the simulated ad callbacks (tests inject a manual one). */
+  setTimer?: (fn: () => void, ms: number) => unknown;
+}
+
+/** Simulated timings (ms). */
+export const MOCK_AD = { errorAfterMs: 150, startAfterMs: 50, finishAfterMs: 1550 } as const;
+
+export class MockPlatform implements Platform {
+  readonly kind = 'mock' as const;
+  readonly environment = 'mock';
+  readonly reason: string;
+  adMode: MockAdMode;
+  adblock: boolean;
+  muted: boolean;
+  readonly data: SafeStore;
+  private readonly env: BrowserEnv;
+  private readonly user: PlatformUser | null;
+  private readonly setTimer: (fn: () => void, ms: number) => unknown;
+  private muteListeners: ((muted: boolean) => void)[] = [];
+
+  constructor(opts: MockOptions = {}) {
+    this.env = opts.env ?? browserEnv();
+    this.reason = opts.reason ?? 'forced';
+    const q = queryParam(this.env, 'mockAds');
+    this.adMode = opts.adMode ?? (q === 'ok' ? 'ok' : q === 'error' ? 'error' : 'disabled');
+    this.adblock = queryParam(this.env, 'mockAdblock') === '1';
+    this.muted = queryParam(this.env, 'mockMuted') === '1';
+    const name = queryParam(this.env, 'mockUser');
+    this.user = name ? { username: name.slice(0, 24), avatarUrl: null } : null;
+    this.data = new SafeStore(this.env.storage);
+    this.setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+  }
+
+  async init(): Promise<void> {}
+  loadingStart(): void {}
+  loadingStop(): void {}
+  gameplayStart(): void {}
+  gameplayStop(): void {}
+  happytime(): void {}
+
+  requestAd(type: 'midgame' | 'rewarded', cb: AdCallbacks): void {
+    void type;
+    const call = (fn: (() => void) | undefined): void => {
+      if (!fn) return;
+      try {
+        fn();
+      } catch (err) {
+        console.warn('[mock platform] ad callback threw', err);
+      }
+    };
+    if (this.adMode === 'ok') {
+      this.setTimer(() => call(cb.adStarted), MOCK_AD.startAfterMs);
+      this.setTimer(() => call(cb.adFinished), MOCK_AD.finishAfterMs);
+      return;
+    }
+    const code = this.adMode === 'error' ? 'unfilled' : 'adsDisabled';
+    this.setTimer(() => call(cb.adError ? () => cb.adError!({ code, message: 'mock platform: no ads' }) : undefined), MOCK_AD.errorAfterMs);
+  }
+
+  async hasAdblock(): Promise<boolean> {
+    return this.adblock;
+  }
+
+  async getUser(): Promise<PlatformUser | null> {
+    return this.user;
+  }
+
+  locale(): string {
+    return this.env.language || 'en';
+  }
+
+  deviceType(): 'desktop' | 'tablet' | 'mobile' {
+    const forced = queryParam(this.env, 'mockDevice');
+    if (forced === 'desktop' || forced === 'tablet' || forced === 'mobile') return forced;
+    return detectDevice(this.env);
+  }
+
+  platformMuted(): boolean {
+    return this.muted;
+  }
+
+  onPlatformMuteChange(fn: (muted: boolean) => void): void {
+    this.muteListeners.push(fn);
+  }
+
+  /** Debug: flip the simulated platform mute (fires the listeners like the SDK would). */
+  setPlatformMuted(on: boolean): void {
+    if (on === this.muted) return;
+    this.muted = on;
+    for (const l of this.muteListeners) {
+      try {
+        l(on);
+      } catch (err) {
+        console.warn('[mock platform] mute listener threw', err);
+      }
+    }
+  }
+}

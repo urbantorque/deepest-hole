@@ -1,0 +1,278 @@
+/**
+ * Lane E: platform selection and wrappers (SPEC §16, §20.2): MockPlatform when the SDK is missing,
+ * init throws/rejects/hangs, or environment === 'disabled'; CrazyPlatform otherwise. Every SDK call
+ * is wrapped (nothing throws to callers); ad callbacks are normalised and fire once; the mock's ads
+ * error like Basic Launch by default.
+ */
+import { describe, expect, it } from 'vitest';
+import type { AdCallbacks } from '../src/core/contracts';
+import { CrazyPlatform } from '../src/platform/crazy';
+import type { BrowserEnv, StorageLike } from '../src/platform/env';
+import { MockPlatform } from '../src/platform/mock';
+import { createPlatform } from '../src/platform/platform';
+import type { CrazySdk, CrazySdkAdCallbacks, CrazySdkSettings } from '../src/platform/sdk';
+
+function env(over: Partial<BrowserEnv> = {}): BrowserEnv {
+  const mem = new Map<string, string>();
+  const storage: StorageLike = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => void mem.set(k, v),
+    removeItem: (k) => void mem.delete(k),
+  };
+  return { search: '', language: 'fr-FR', storage, matchMedia: () => ({ matches: false }), screenMin: 1080, maxTouchPoints: 0, ...over };
+}
+
+function fakeSdk(over: Partial<CrazySdk> & { environment?: string } = {}) {
+  const calls: string[] = [];
+  const store = new Map<string, string>();
+  let settingsCb: ((s: CrazySdkSettings) => void) | null = null;
+  let lastAd: CrazySdkAdCallbacks | null = null;
+  const sdk: CrazySdk = {
+    init: async () => void calls.push('init'),
+    environment: 'crazygames',
+    game: {
+      loadingStart: () => void calls.push('loadingStart'),
+      loadingStop: () => void calls.push('loadingStop'),
+      gameplayStart: () => void calls.push('gameplayStart'),
+      gameplayStop: () => void calls.push('gameplayStop'),
+      happytime: () => void calls.push('happytime'),
+      settings: { muteAudio: false },
+      addSettingsChangeListener: (fn) => void (settingsCb = fn),
+    },
+    ad: {
+      requestAd: (type, cb) => {
+        calls.push('requestAd:' + type);
+        lastAd = cb;
+      },
+      hasAdblock: async () => false,
+    },
+    data: {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => void store.set(k, v),
+      removeItem: (k) => void store.delete(k),
+    },
+    user: {
+      isUserAccountAvailable: true,
+      systemInfo: { locale: 'de-DE', device: { type: 'tablet' } },
+      getUser: async () => ({ username: 'Molly', profilePictureUrl: 'https://img.test/m.png' }),
+    },
+    ...over,
+  };
+  return { sdk, calls, store, settings: () => settingsCb, ad: () => lastAd };
+}
+
+describe('createPlatform fallback', () => {
+  it('uses the mock when the SDK script is missing', async () => {
+    const p = await createPlatform({ win: {}, env: env() });
+    expect(p.kind).toBe('mock');
+    expect((p as MockPlatform).reason).toBe('missing');
+    const q = await createPlatform({ win: null, env: env() });
+    expect(q.kind).toBe('mock');
+  });
+
+  it('uses the mock when init throws, rejects or hangs', async () => {
+    const throws = fakeSdk({
+      init: () => {
+        throw new Error('sync boom');
+      },
+    });
+    const a = await createPlatform({ win: { CrazyGames: { SDK: throws.sdk } }, env: env() });
+    expect(a.kind).toBe('mock');
+    expect((a as MockPlatform).reason).toBe('initError');
+    const rejects = fakeSdk({ init: () => Promise.reject(new Error('async boom')) });
+    const b = await createPlatform({ win: { CrazyGames: { SDK: rejects.sdk } }, env: env() });
+    expect(b.kind).toBe('mock');
+    const hangs = fakeSdk({ init: () => new Promise(() => {}) });
+    const c = await createPlatform({ win: { CrazyGames: { SDK: hangs.sdk } }, env: env(), initTimeoutMs: 20 });
+    expect(c.kind).toBe('mock');
+    expect((c as MockPlatform).reason).toBe('timeout');
+  });
+
+  it("uses the mock when environment === 'disabled'", async () => {
+    const f = fakeSdk({ environment: 'disabled' });
+    const p = await createPlatform({ win: { CrazyGames: { SDK: f.sdk } }, env: env() });
+    expect(p.kind).toBe('mock');
+    expect((p as MockPlatform).reason).toBe('disabled');
+  });
+
+  it('uses CrazyPlatform after a good init', async () => {
+    const f = fakeSdk();
+    const p = await createPlatform({ win: { CrazyGames: { SDK: f.sdk } }, env: env() });
+    expect(p.kind).toBe('crazy');
+    expect(p.environment).toBe('crazygames');
+    expect(f.calls).toEqual(['init']);
+    const local = fakeSdk({ environment: 'local' });
+    expect((await createPlatform({ win: { CrazyGames: { SDK: local.sdk } }, env: env() })).environment).toBe('local');
+  });
+});
+
+describe('CrazyPlatform', () => {
+  it('forwards lifecycle calls and never throws when the SDK does', () => {
+    const f = fakeSdk();
+    const p = new CrazyPlatform(f.sdk, env(), 'crazygames');
+    p.loadingStart();
+    p.loadingStop();
+    p.gameplayStart();
+    p.gameplayStop();
+    p.happytime();
+    expect(f.calls).toEqual(['loadingStart', 'loadingStop', 'gameplayStart', 'gameplayStop', 'happytime']);
+    const boom = () => {
+      throw new Error('sdk');
+    };
+    const broken = fakeSdk({
+      game: { loadingStart: boom, loadingStop: boom, gameplayStart: boom, gameplayStop: boom, happytime: boom },
+      data: { getItem: boom, setItem: boom, removeItem: boom },
+    });
+    const q = new CrazyPlatform(broken.sdk, env(), 'crazygames');
+    expect(() => {
+      q.loadingStart();
+      q.loadingStop();
+      q.gameplayStart();
+      q.gameplayStop();
+      q.happytime();
+      q.data.setItem('k', 'v');
+      q.data.removeItem('k');
+    }).not.toThrow();
+    // Data falls back to localStorage when the SDK data module throws.
+    q.data.setItem('dh', '1');
+    expect(q.data.getItem('dh')).toBe('1');
+  });
+
+  it('uses SDK data (synchronous) when it works', () => {
+    const f = fakeSdk();
+    const p = new CrazyPlatform(f.sdk, env(), 'crazygames');
+    p.data.setItem('dh_save_v1', '{"v":1}');
+    expect(f.store.get('dh_save_v1')).toBe('{"v":1}');
+    expect(p.data.getItem('dh_save_v1')).toBe('{"v":1}');
+    p.data.removeItem('dh_save_v1');
+    expect(p.data.getItem('dh_save_v1')).toBeNull();
+  });
+
+  it('normalises ad errors, fires each callback once, and survives a throwing requestAd', () => {
+    const f = fakeSdk();
+    const p = new CrazyPlatform(f.sdk, env(), 'crazygames');
+    const seen: string[] = [];
+    const cb: AdCallbacks = {
+      adStarted: () => seen.push('started'),
+      adFinished: () => seen.push('finished'),
+      adError: (e) => seen.push('error:' + e.code),
+    };
+    p.requestAd('rewarded', cb);
+    f.ad()!.adStarted!();
+    f.ad()!.adStarted!();
+    f.ad()!.adFinished!();
+    f.ad()!.adError!({ code: 'unfilled' });
+    expect(seen).toEqual(['started', 'finished']);
+    seen.length = 0;
+    p.requestAd('midgame', cb);
+    f.ad()!.adError!('weird string error');
+    expect(seen).toEqual(['error:other']);
+    seen.length = 0;
+    p.requestAd('rewarded', cb);
+    f.ad()!.adError!({ code: 'adblock', message: 'blocked' });
+    expect(seen).toEqual(['error:adblock']);
+    const broken = fakeSdk({
+      ad: {
+        requestAd: () => {
+          throw new Error('nope');
+        },
+        hasAdblock: () => Promise.reject(new Error('x')),
+      },
+    });
+    const q = new CrazyPlatform(broken.sdk, env(), 'crazygames');
+    seen.length = 0;
+    q.requestAd('rewarded', cb);
+    expect(seen).toEqual(['error:other']);
+    return expect(q.hasAdblock()).resolves.toBe(false);
+  });
+
+  it('reads the user, locale, device and the platform mute', async () => {
+    const f = fakeSdk();
+    const p = new CrazyPlatform(f.sdk, env(), 'crazygames');
+    expect(await p.getUser()).toEqual({ username: 'Molly', avatarUrl: 'https://img.test/m.png' });
+    expect(p.locale()).toBe('de-DE');
+    expect(p.deviceType()).toBe('tablet');
+    expect(p.platformMuted()).toBe(false);
+    const changes: boolean[] = [];
+    p.onPlatformMuteChange((m) => changes.push(m));
+    f.settings()!({ muteAudio: true });
+    f.settings()!({ muteAudio: true });
+    f.settings()!({ muteAudio: false });
+    expect(changes).toEqual([true, false]);
+    // No accounts on this portal / no SDK user info: graceful fallbacks.
+    const anon = fakeSdk({ user: { isUserAccountAvailable: false, getUser: async () => ({ username: 'x' }) } });
+    const q = new CrazyPlatform(anon.sdk, env(), 'crazygames');
+    expect(await q.getUser()).toBeNull();
+    expect(q.locale()).toBe('fr-FR');
+    expect(q.deviceType()).toBe('desktop');
+    const guest = fakeSdk({ user: { isUserAccountAvailable: true, getUser: async () => null } });
+    expect(await new CrazyPlatform(guest.sdk, env(), 'crazygames').getUser()).toBeNull();
+  });
+});
+
+describe('MockPlatform', () => {
+  function manualTimers() {
+    const q: { fn: () => void; ms: number }[] = [];
+    return {
+      q,
+      setTimer: (fn: () => void, ms: number) => void q.push({ fn, ms }),
+      flush() {
+        q.sort((a, b) => a.ms - b.ms);
+        while (q.length) q.shift()!.fn();
+      },
+    };
+  }
+
+  it("errors every ad with 'adsDisabled' by default (Basic Launch)", () => {
+    const t = manualTimers();
+    const m = new MockPlatform({ env: env(), setTimer: t.setTimer });
+    const seen: string[] = [];
+    m.requestAd('rewarded', { adStarted: () => seen.push('s'), adFinished: () => seen.push('f'), adError: (e) => seen.push(e.code) });
+    expect(seen).toEqual([]); // asynchronous, like the SDK
+    t.flush();
+    expect(seen).toEqual(['adsDisabled']);
+  });
+
+  it('?mockAds=ok plays a 1.5 s ad that finishes; ?mockAds=error forces errors', () => {
+    const t = manualTimers();
+    const ok = new MockPlatform({ env: env({ search: '?mockAds=ok' }), setTimer: t.setTimer });
+    const seen: string[] = [];
+    ok.requestAd('rewarded', { adStarted: () => seen.push('s'), adFinished: () => seen.push('f'), adError: (e) => seen.push(e.code) });
+    expect(Math.max(...t.q.map((x) => x.ms)) - Math.min(...t.q.map((x) => x.ms))).toBe(1500);
+    t.flush();
+    expect(seen).toEqual(['s', 'f']);
+    seen.length = 0;
+    const bad = new MockPlatform({ env: env({ search: '?mockAds=error' }), setTimer: t.setTimer });
+    bad.requestAd('midgame', { adError: (e) => seen.push(e.code) });
+    t.flush();
+    expect(seen).toEqual(['unfilled']);
+  });
+
+  it('stores data in localStorage, and survives a storage that throws', () => {
+    const e = env();
+    const m = new MockPlatform({ env: e });
+    m.data.setItem('dh_save_v1', 'abc');
+    expect(e.storage!.getItem('dh_save_v1')).toBe('abc');
+    expect(new MockPlatform({ env: e }).data.getItem('dh_save_v1')).toBe('abc');
+    const boom = () => {
+      throw new Error('SecurityError');
+    };
+    const hostile = new MockPlatform({ env: env({ storage: { getItem: boom, setItem: boom, removeItem: boom } }) });
+    expect(() => hostile.data.setItem('k', 'v')).not.toThrow();
+    expect(hostile.data.getItem('k')).toBe('v'); // memory fallback for this session
+    hostile.data.removeItem('k');
+    expect(hostile.data.getItem('k')).toBeNull();
+  });
+
+  it('locale from navigator.language, device from a coarse-pointer media query', async () => {
+    expect(new MockPlatform({ env: env() }).locale()).toBe('fr-FR');
+    expect(new MockPlatform({ env: env({ language: null }) }).locale()).toBe('en');
+    expect(new MockPlatform({ env: env() }).deviceType()).toBe('desktop');
+    const touch = (q: string) => ({ matches: q === '(pointer: coarse)' });
+    expect(new MockPlatform({ env: env({ matchMedia: touch, screenMin: 390 }) }).deviceType()).toBe('mobile');
+    expect(new MockPlatform({ env: env({ matchMedia: touch, screenMin: 800 }) }).deviceType()).toBe('tablet');
+    expect(await new MockPlatform({ env: env() }).getUser()).toBeNull();
+    expect(await new MockPlatform({ env: env({ search: '?mockUser=Pat' }) }).getUser()).toEqual({ username: 'Pat', avatarUrl: null });
+    expect(await new MockPlatform({ env: env({ search: '?mockAdblock=1' }) }).hasAdblock()).toBe(true);
+  });
+});
