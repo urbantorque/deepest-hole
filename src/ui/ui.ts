@@ -649,8 +649,9 @@ export function createUi(ctx: Ctx): UiImpl {
       uiTime += d;
       acc10 += d;
       v.hud.frame(d);
-      v.toasts.update(d);
       v.banners.update(d);
+      v.toasts.setMaxVisible(v.banners.showing ? 1 : 3);
+      v.toasts.update(d);
       // Mechanic hints wait (and step back) while a surface line covers their slot (QA R1-13).
       v.mech.update(d, v.bubble.showingSurface);
       v.bubble.update(d);

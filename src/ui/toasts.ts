@@ -23,6 +23,8 @@ export class Toasts {
   readonly root: HTMLElement;
   private readonly nodes: ToastNode[] = [];
   private latest: ToastNode | null = null;
+  /** Toasts shown at once; 1 while a big banner is up, so the stack never covers its title. */
+  private maxVisible = TOAST_VISIBLE;
 
   constructor(doc: Document, parent: HTMLElement) {
     this.root = h(doc, 'div', 'dh-toasts');
@@ -76,11 +78,16 @@ export class Toasts {
     this.latest = pick;
   }
 
+  /** Older toasts (slot >= max) hide while the limit is low and come back if still live. */
+  setMaxVisible(max: number): void {
+    this.maxVisible = max;
+  }
+
   update(dt: number): void {
     for (const n of this.nodes) {
       if (n.left <= 0) continue;
       n.left -= dt;
-      if (n.left <= 0) n.vis.set(false);
+      n.vis.set(n.left > 0 && n.slot < this.maxVisible);
     }
   }
 }
@@ -107,6 +114,11 @@ export class Banners {
   private readonly anim: Replay;
   private readonly queue: BannerItem[] = [];
   private left = 0;
+
+  /** A banner is on screen. */
+  get showing(): boolean {
+    return this.left > 0;
+  }
 
   constructor(doc: Document, parent: HTMLElement) {
     this.el = h(doc, 'div', 'dh-banner dh-off');

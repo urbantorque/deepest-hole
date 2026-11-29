@@ -697,3 +697,30 @@ describe('Lane D: frame cost at discovery moments and at the HUD rate (QA R1-11)
     expect(toggles).toBe(0);
   });
 });
+
+describe('Lane D: toasts never cover a big banner (Phase 4 browser check at 800x450)', () => {
+  it('only the newest toast shows while a banner is up; older live toasts come back after it', async () => {
+    const { Toasts, Banners } = await import('../src/ui/toasts');
+    const { doc, root } = fakeRoot(800, 450);
+    const d = doc as unknown as Document;
+    const parent = root as unknown as HTMLElement;
+    const toasts = new Toasts(d, parent);
+    const banners = new Banners(d, parent);
+    const step = (dt: number) => {
+      banners.update(dt);
+      toasts.setMaxVisible(banners.showing ? 1 : 3);
+      toasts.update(dt);
+    };
+    const shownToasts = () => [...root.walk()].filter((e) => e.classList.contains('dh-toast') && isShown(e)).map((e) => e.textContent);
+    toasts.show('first', 'good');
+    toasts.show('second', 'epic');
+    step(0.1);
+    expect(shownToasts()).toEqual(expect.arrayContaining(['first', 'second']));
+    banners.show('THE VOID · 1000m', 'sub');
+    step(0.1);
+    expect(shownToasts()).toEqual(['second']);
+    step(2.4); // banner gone; 'first' (2.6 s) has expired by now, 'second' (3 s) is still up
+    expect(banners.showing).toBe(false);
+    expect(shownToasts()).toEqual(['second']);
+  });
+});

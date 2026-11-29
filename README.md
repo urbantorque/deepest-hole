@@ -33,7 +33,8 @@ Useful URL flags:
 |---|---|
 | `?capture=1` | Hides the HUD and frames the hero shot for cover art (shafts, glowing ore, a pet, Gerald's sleeping face) |
 | `?mockAds=ok` | (mock platform only) simulate ads that finish, to try the rewarded flows |
-| `?mockAds=error` | (mock platform only) every ad call errors, like Basic Launch |
+| `?mockAds=error` | (mock platform only) every ad call errors (`unfilled`) |
+| `?mockAdblock=1` | (mock platform only) `hasAdblock()` answers yes: rewarded buttons hide and the notice names the ad blocker |
 | `?useLocalSdk=true` | CrazyGames' own flag: force the SDK's local mode on any domain |
 
 Debug hooks (only when the SDK environment is not `crazygames`): `window.__dh.setDepth(m)`, `__dh.grant(coins)`,
@@ -46,11 +47,11 @@ Debug hooks (only when the SDK environment is not `crazygames`): `window.__dh.se
 |---|---|
 | `npm run typecheck` | `tsc --noEmit`, strict |
 | `npm test` | Vitest unit tests (`vitest run`) |
-| `npm run sim` | Pacing sim: a greedy player against every SPEC §4 target; prints the milestone table |
+| `npm run sim` | Pacing sim on the real world generator: a greedy player against every SPEC §4 target, and a hold-Space player against the loop targets; prints both milestone tables |
 | `npm run build` | Production build to `dist/` |
 | `npm run size` | Fails if `dist/` is over 3 MB or 30 files |
-| `npm run e2e` | Playwright (headless Chromium) against `vite preview`; writes `screenshots/` |
-| `npm run compliance` | Fails if `COMPLIANCE.md` has a ❌ on a P0 line |
+| `npm run e2e` | Playwright (headless Chromium) against `vite preview` on port 4791, which Playwright starts and stops itself; writes `screenshots/` |
+| `npm run compliance` | Fails if a P0 line in `COMPLIANCE.md` is marked ❌ or ⚠️ (partial) |
 | `npm run package` | Zips `dist/` to `deepest-hole-crazygames.zip` (`index.html` at the root) |
 | `npm run verify` | All of the above, in order |
 
