@@ -16,6 +16,7 @@ import { createInput, type InputImpl } from '../src/input/input';
 import { createMechanics } from '../src/mechanics/mechanics';
 import { createPlayer, type PlayerImpl } from '../src/player/controller';
 import { createHazard } from '../src/player/hazard';
+import { PLAYER_TUNING } from '../src/player/tuning';
 
 const DT = 1 / 60;
 
@@ -426,11 +427,98 @@ describe('lift (SPEC §5)', () => {
     r.step(1);
     expect(r.player.lift.state).toBe('up');
     r.until(() => named(r, 'surface:arrived').length > 0);
+    hubVisit(r); // the arrival hold ends when the hub closes
     r.input.setVirtual('lift', true);
     r.step(1);
     expect(r.player.mode).toBe('autoWalk');
     r.until(() => r.player.lift.state === 'none' && !r.player.atSurface && r.player.mode !== 'autoWalk');
     expect(r.player.y).toBe(5);
+  });
+});
+
+/** The UI's hub opening and closing (src/ui/ui.ts emits these through its PanelStack). */
+function hubVisit(r: Rig): void {
+  r.ctx.bus.emit('ui:panel', { panel: 'hub', open: true });
+  r.ctx.bus.emit('ui:panel', { panel: 'hub', open: false });
+}
+
+describe('arrival hold: lift arrival -> grade -> hub is protected (QA R1-04)', () => {
+  it('dig held through the arrival never starts a new shaft, resets the trip or moves the return point', () => {
+    const r = rig({ economy: { digPower: () => 100 } });
+    digTo(r, 11);
+    r.player.callLift();
+    r.input.setVirtual('dig', true); // the player keeps Space down through the ride
+    r.input.setVirtual('right', true);
+    r.until(() => named(r, 'surface:arrived').length > 0);
+    const trip = r.ctx.state.trip;
+    const breaks = r.world.breaks.length;
+    r.input.setVirtual('lift', true); // and mashes the lift key
+    r.step(60 * 3); // grade stamp + hub delay
+    expect(r.player.atSurface).toBe(true);
+    expect(r.player.x).toBe(SURFACE_LAYOUT.sellStandCol);
+    expect(r.player.mode).toBe('idle');
+    expect(r.world.breaks.length).toBe(breaks); // no new shaft at the sell stand
+    expect(r.ctx.state.trip).toBe(trip); // the sale's trip is intact
+    expect(r.ctx.state.player).toMatchObject({ returnX: SPAWN_X, returnY: 11 });
+    expect(named(r, 'surface:left').length).toBe(1); // only the original departure
+
+    // The hub opens (gameplay pauses), then closes: control is back.
+    r.ctx.bus.emit('ui:panel', { panel: 'hub', open: true });
+    r.step(60 * 20); // even a long shop visit never times the hold out while the hub is open
+    r.input.setVirtual('right', false);
+    r.input.setVirtual('lift', false);
+    expect(r.world.breaks.length).toBe(breaks);
+    r.ctx.bus.emit('ui:panel', { panel: 'hub', open: false });
+    r.step(10);
+    expect(r.world.breaks.length).toBeGreaterThan(breaks); // digging works again
+    expect(named(r, 'surface:left').length).toBe(2);
+  });
+
+  it('Ride down from the hub ends the hold and goes back to the shaft the player came up from', () => {
+    const r = rig({ economy: { digPower: () => 100 } });
+    digTo(r, 9);
+    r.player.callLift();
+    r.until(() => named(r, 'surface:arrived').length > 0);
+    r.ctx.bus.emit('ui:panel', { panel: 'hub', open: true });
+    r.ctx.bus.emit('ui:panel', { panel: 'hub', open: false }); // Hub.rideDown closes first...
+    expect(r.player.rideDown()).toBe(true); // ...then rides down
+    r.until(() => named(r, 'lift:arrived').length === 2);
+    expect(r.player).toMatchObject({ x: SPAWN_X, y: 9 });
+  });
+
+  it('without any hub (no UI), control comes back after the failsafe', () => {
+    const r = rig({ economy: { digPower: () => 100 } });
+    digTo(r, 5);
+    r.player.callLift();
+    r.until(() => named(r, 'surface:arrived').length > 0);
+    const breaks = r.world.breaks.length;
+    r.input.setVirtual('dig', true);
+    r.step(Math.round(PLAYER_TUNING.arrivalHoldMaxS * 60) - 30);
+    expect(r.world.breaks.length).toBe(breaks);
+    r.step(60);
+    expect(r.world.breaks.length).toBeGreaterThan(breaks);
+  });
+
+  it('Ride down goes to the deepest shaft, not a newer shallow one (SPEC §5 "deepest point")', () => {
+    const r = rig({ economy: { digPower: () => 100 } });
+    digTo(r, 30); // the real shaft: 31 m in column 25
+    r.player.callLift();
+    r.until(() => named(r, 'surface:arrived').length > 0);
+    hubVisit(r);
+    // After closing the hub the player digs a new 4 m hole at the sell stand and rides up from it.
+    const col = SURFACE_LAYOUT.sellStandCol;
+    expect(col).not.toBe(SPAWN_X);
+    r.input.setVirtual('dig', true);
+    r.until(() => r.player.y === 3 && r.player.mode !== 'fall');
+    r.input.setVirtual('dig', false);
+    r.step(1);
+    r.player.callLift();
+    expect(r.ctx.state.player).toMatchObject({ returnX: col, returnY: 3 });
+    r.until(() => named(r, 'surface:arrived').length === 2);
+    hubVisit(r);
+    expect(r.player.rideDown()).toBe(true);
+    r.until(() => named(r, 'lift:arrived').length === 3);
+    expect(r.player).toMatchObject({ x: SPAWN_X, y: 30 });
   });
 });
 

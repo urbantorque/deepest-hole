@@ -171,12 +171,18 @@ export class RewardBurst {
   }
 }
 
-/** One-line first-appearance hint for a signature mechanic (SPEC §3: "a one-line hint explains it"). */
+/**
+ * One-line first-appearance hint for a signature mechanic (SPEC §3: "a one-line hint explains it").
+ * While `hold` is true (the surface Inspector bubble covers this slot, QA R1-13) no hint starts,
+ * and a hint already showing steps back to the front of the queue and plays in full afterwards.
+ */
 export class MechHint {
   readonly el: HTMLElement;
   private readonly txt: TextSlot;
   private readonly vis: Vis;
   private left = 0;
+  private held = false;
+  private cur = '';
   private readonly queue: string[] = [];
   constructor(doc: Document) {
     this.el = h(doc, 'div', 'dh-mechhint dh-off');
@@ -185,23 +191,42 @@ export class MechHint {
     this.vis = new Vis(this.el);
     this.vis.set(false);
   }
+  get showing(): boolean {
+    return this.left > 0;
+  }
+  /** A hint is shown or waiting. */
+  get pending(): boolean {
+    return this.left > 0 || this.queue.length > 0;
+  }
   show(text: string): void {
-    if (this.left > 0) {
+    if (this.left > 0 || this.held) {
       if (this.queue.length < 3) this.queue.push(text);
       return;
     }
+    this.start(text);
+  }
+  private start(text: string): void {
+    this.cur = text;
     this.txt.set(text);
     this.vis.set(true);
     this.left = 5;
   }
-  update(dt: number): void {
-    if (this.left <= 0) return;
+  update(dt: number, hold = false): void {
+    this.held = hold;
+    if (hold && this.left > 0) {
+      this.queue.unshift(this.cur);
+      if (this.queue.length > 3) this.queue.pop();
+      this.left = 0;
+      this.vis.set(false);
+      return;
+    }
+    if (this.left <= 0) {
+      if (!hold && this.queue.length > 0) this.start(this.queue.shift() as string);
+      return;
+    }
     this.left -= dt;
     if (this.left > 0) return;
-    const nxt = this.queue.shift();
-    if (nxt !== undefined) {
-      this.txt.set(nxt);
-      this.left = 5;
-    } else this.vis.set(false);
+    if (!hold && this.queue.length > 0) this.start(this.queue.shift() as string);
+    else this.vis.set(false);
   }
 }

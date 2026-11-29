@@ -5,8 +5,12 @@
  * plaques with thick dark outlines, hard-hat yellow as the single action accent, cream paper for
  * the Inspector's world (speech, notes, certificates), rarity colours only where they mean rarity.
  *
- * Scale: everything is in em off one root size that tracks the viewport (13 px at 800x450,
- * ~17 px at 1216x684, 18 px max), so no text drops below ~12 px (smallest is 0.92em).
+ * Scale: everything is in em off one root size that tracks the viewport (13.2 px at 800x450,
+ * ~17 px at 1216x684, 18 px max), so no text drops below ~12 px: the smallest effective size is
+ * 0.92 of the root, including nesting (a .95em row holding .97em badges), and no small-screen
+ * rule shrinks text (QA R1-09; tests/d-ui.test.ts checks the sheet).
+ * Hidden parts of rows, pairs and cards (dh-off) take no space; parked cards (dh-park) leave the
+ * cards column's layout once they have slid out.
  * Shapes: outer panels 14 px radius, inner tiles and buttons 10 px, chips and round buttons pill.
  * Layers (z-index): 1 screen fx, 2 world pops, 3 HUD, 4 hints/cards/banners, 5 full panels,
  * 6 stamp/bubble/toasts (must read over the hub), 7 ad spinner.
@@ -57,7 +61,7 @@ touch-action:manipulation;transition:transform .08s ease-out,box-shadow .08s eas
 .dh-plaque{background:var(--panel);border:.16em solid var(--edge);border-radius:14px;box-shadow:0 .2em 0 rgba(0,0,0,.35)}
 
 /* ---------- top-left stats ---------- */
-.dh-left{position:absolute;z-index:3;top:calc(var(--pad) + var(--sat));left:calc(var(--pad) + var(--sal));width:14.5em;
+.dh-left{position:absolute;z-index:3;top:calc(var(--pad) + var(--sat));left:calc(var(--pad) + var(--sal));width:16.5em;
 display:flex;flex-direction:column;gap:.45em;pointer-events:none}
 .dh-stats{padding:.3em .7em .45em;display:grid;grid-template-columns:1fr auto;column-gap:.5em;align-items:end}
 .dh-depth{font-size:2.35em;font-weight:900;letter-spacing:-.02em;line-height:1;text-shadow:var(--outline);grid-column:1/3}
@@ -90,25 +94,29 @@ font-weight:900;font-size:.95em;color:var(--ink);min-height:2.2em}
 .dh-board.is-collapsed .dh-board__chev{transform:rotate(-90deg)}
 .dh-board__rows{position:relative;height:calc(8 * var(--rowh));margin:0 .3em}
 .dh-board.is-collapsed .dh-board__rows,.dh-board.is-collapsed .dh-board__foot{display:none}
-.dh-brow{position:absolute;left:0;right:0;top:0;height:var(--rowh);display:flex;align-items:center;gap:.4em;padding:0 .35em;
+.dh-brow{position:absolute;left:0;right:0;top:0;height:var(--rowh);display:flex;align-items:center;gap:.35em;padding:0 .35em;
 border-radius:8px;font-size:.95em;transform:translateY(calc(var(--i,0) * var(--rowh)));transition:transform .5s cubic-bezier(.2,.9,.3,1.15)}
+.dh-brow .dh-off{display:none}
 .dh-brow.is-you{background:rgba(255,197,49,.22);box-shadow:inset 0 0 0 .12em rgba(255,197,49,.65)}
-.dh-brow__rank{width:1.2em;text-align:right;color:var(--ink-dim);font-weight:900}
-.dh-badge{display:inline-flex;align-items:center;justify-content:center;width:1.55em;height:1.55em;flex:none;border-radius:999px;
-font-size:.78em;font-weight:900;color:#1b120c;border:.13em solid var(--edge);letter-spacing:-.03em}
-.dh-brow.is-you .dh-badge{font-size:.78em}
+.dh-brow__rank{width:1em;flex:none;text-align:right;color:var(--ink-dim);font-weight:900}
+.dh-badge{display:inline-flex;align-items:center;justify-content:center;min-width:1.8em;height:1.42em;padding:0 .2em;flex:none;border-radius:999px;
+font-size:.97em;line-height:1;font-weight:900;color:#1b120c;border:.12em solid var(--edge)}
+.dh-brow__hat{width:1.55em;height:1.55em}
 .dh-avatar{width:1.35em;height:1.35em;border-radius:999px;border:.12em solid var(--edge);flex:none;object-fit:cover}
 .dh-brow__name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dh-brow.is-you .dh-brow__name{font-weight:900;color:#fff}
 .dh-brow__nem{width:1.05em;height:1.05em}
-.dh-brow__reb{font-size:.92em;color:#d7b8ff}
-.dh-brow__depth{font-weight:900;font-variant-numeric:tabular-nums}
+.dh-brow__reb{color:#d7b8ff;flex:none}
+.dh-brow__depth{font-weight:900;font-variant-numeric:tabular-nums;flex:none}
 .dh-board__foot{display:flex;justify-content:space-between;gap:.5em;padding:.2em .7em .45em;font-size:.92em;color:var(--ink-dim)}
 
 /* ---------- top-right cluster ---------- */
 .dh-right{position:absolute;z-index:3;top:calc(var(--pad) + var(--sat));right:calc(var(--pad) + var(--sar));display:flex;flex-direction:column;
 align-items:flex-end;gap:.5em;pointer-events:none}
 .dh-right__row{display:flex;align-items:center;gap:.4em}
+/* Under a full panel the top-right cluster is unclickable behind the backdrop: hide it so the panel's
+   close button is the only round button up there (QA R1-18). */
+.dh-ui.has-panel .dh-right{visibility:hidden}
 .dh-chip{pointer-events:none;display:inline-flex;align-items:center;gap:.4em;max-width:17em;min-height:2.3em;padding:.2em .75em;border-radius:999px;
 background:var(--panel);border:.15em solid var(--edge);font-weight:900;font-size:.95em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dh-chip span{overflow:hidden;text-overflow:ellipsis}
@@ -132,6 +140,10 @@ background:var(--panel);border:.15em solid var(--edge);font-weight:900;font-size
 max-width:min(23em,31vw);pointer-events:none;transition:opacity .2s,transform .25s cubic-bezier(.2,.9,.3,1.3),visibility 0s;transform-origin:left bottom}
 .dh-bubble.dh-off{transform:translateY(.6em) scale(.92);transition:opacity .2s,transform .2s,visibility 0s .2s}
 .dh-ui.is-touch .dh-bubble{bottom:calc(var(--pad) + var(--sab) + 96px)}
+/* Wide touch screens (tablets): beside the ◀ button, not above it, so it clears the expanded
+   board (QA R1-18); its width stops short of the bottom-centre backpack column. */
+@media (min-width:960px){.dh-ui.is-touch .dh-bubble:not(.is-surface){left:calc(var(--pad) + var(--sal) + max(68px,4.9em) + 16px);
+bottom:calc(var(--pad) + var(--sab) + 4px);max-width:min(23em,calc(50vw - 11em - max(68px,4.9em) - var(--pad) - 2.2em))}}
 .dh-radio{position:relative;flex:none;width:3.5em;height:3.5em;border-radius:12px;border:.16em solid var(--edge);background:#2c3640;padding:.14em;
 box-shadow:0 .18em 0 rgba(0,0,0,.4)}
 .dh-radio::before{content:"";position:absolute;right:.45em;top:-1.05em;width:.22em;height:1em;background:#2c3640;border:.12em solid var(--edge);border-radius:3px}
@@ -174,6 +186,9 @@ display:flex;flex-direction:column;align-items:stretch;gap:.4em;pointer-events:n
 .dh-heat__txt{font-size:.92em;font-weight:900;white-space:nowrap}
 .dh-combo{align-self:center;display:flex;align-items:center;gap:.4em;padding:.2em .8em;border-radius:999px;background:var(--panel);
 border:.15em solid var(--edge);font-weight:900}
+.dh-heat.dh-off,.dh-combo.dh-off{display:none}
+/* Gerald's reveal: the camera holds on his face with the miner low in frame (QA R1-17). */
+.dh-ui.is-reveal .dh-bc{opacity:0;visibility:hidden;transition:opacity .3s,visibility 0s .3s}
 .dh-combo__mult{font-size:1.5em;color:var(--cc,#c9a7ff);text-shadow:var(--outline)}
 .dh-combo__bar{width:4.5em;height:.55em;border-radius:999px;background:#1a110b;overflow:hidden}
 .dh-combo__fill{height:100%;width:100%;transform-origin:left;transform:scaleX(var(--ct,0));background:var(--cc,#c9a7ff);transition:transform .1s linear}
@@ -188,7 +203,8 @@ border:.15em solid var(--edge);font-weight:900}
 transition:opacity .2s,visibility 0s;animation:dh-rumblefx .45s ease-in-out infinite}
 .dh-fx--rumble.dh-off{transition:opacity .3s,visibility 0s .3s}
 @keyframes dh-rumblefx{50%{opacity:.55}}
-.dh-rumbleprompt{position:absolute;z-index:4;left:50%;top:34%;transform:translate(-50%,-50%);font-size:2.4em;font-weight:900;color:#fff;
+/* Above the miner (who sits at ~37% height), never over him (QA R1-17); the lift button itself turns red. */
+.dh-rumbleprompt{position:absolute;z-index:4;left:50%;top:22%;translate:-50% -50%;font-size:2.2em;font-weight:900;color:#fff;
 text-shadow:var(--outline),0 0 .5em rgba(255,40,30,.8);letter-spacing:.03em;pointer-events:none;animation:dh-shake .28s linear infinite;white-space:nowrap}
 
 /* ---------- world pops ---------- */
@@ -263,14 +279,17 @@ white-space:nowrap;box-shadow:0 .2em 0 var(--accent-lip);animation:dh-bounce 1.1
 .dh-hint--lift{position:absolute;left:auto;right:0;top:100%;margin-top:.5em;transform:none;flex-direction:column-reverse;align-items:flex-end}
 .dh-hint--lift .dh-hint__arrow{margin-right:1.6em}
 .dh-hint--float{position:absolute;left:auto;top:auto;right:0;bottom:100%;margin-bottom:.4em;transform:none;align-items:flex-end}
-.dh-tabhint{position:absolute;left:50%;top:calc(100% + .35em);transform:translateX(-50%);z-index:2;padding:.3em .7em;border-radius:999px;background:var(--accent);
-color:var(--ink-dark);border:.15em solid var(--edge);font-size:.92em;font-weight:900;white-space:nowrap;pointer-events:none;animation:dh-bounce 1.1s ease-in-out infinite}
+/* Above its tab, in the header strip, never over the shop tiles below (QA R1-13). .97em of a .95em tab. */
+.dh-tabhint{position:absolute;left:50%;bottom:calc(100% + .3em);translate:-50% 0;z-index:2;padding:.3em .7em;border-radius:999px;background:var(--accent);
+color:var(--ink-dark);border:.15em solid var(--edge);font-size:.97em;font-weight:900;white-space:nowrap;pointer-events:none;animation:dh-bounce 1.1s ease-in-out infinite}
 .is-hint{position:relative;animation:dh-hintglow 1.1s ease-in-out infinite}
 @keyframes dh-hintglow{50%{box-shadow:0 0 0 .3em rgba(255,197,49,.85),0 .2em 0 rgba(0,0,0,.3)}}
 
 /* ---------- cards (find / room / certificate / fossil set / return) ---------- */
 .dh-cards{position:absolute;z-index:4;right:calc(var(--pad) + var(--sar));top:52%;transform:translateY(-50%);width:min(19em,34vw);
 display:flex;flex-direction:column;gap:.5em;pointer-events:none}
+.dh-cards>.dh-park{position:absolute;top:0;right:0;width:100%}
+.dh-card .dh-off,.dh-return .dh-off{display:none}
 .dh-card{pointer-events:auto;cursor:pointer;display:grid;grid-template-columns:auto 1fr;gap:.2em .6em;align-items:center;padding:.6em .75em;border-radius:14px;
 background:var(--cream);color:var(--ink-dark);border:.16em solid var(--edge);box-shadow:0 .22em 0 rgba(0,0,0,.4);
 transition:transform .3s cubic-bezier(.2,.9,.3,1.25),opacity .25s,visibility 0s}
@@ -297,13 +316,14 @@ display:flex;flex-direction:column;gap:.5em;transition:transform .35s cubic-bezi
 .dh-return__timer{height:.3em;border-radius:999px;background:#1a110b;overflow:hidden}
 .dh-return__timer i{display:block;height:100%;background:var(--accent);transform-origin:left;transform:scaleX(var(--rt,1));transition:transform .1s linear}
 .dh-pair{display:grid;grid-template-columns:1fr 1fr;gap:.45em}
+.dh-pair.dh-off,.dh-pair>.dh-off{display:none}
 .dh-pair>.dh-btn{width:100%;padding:0 .5em;min-width:0}
 .dh-pair.is-single{grid-template-columns:1fr}
 .dh-offer .dh-pair,.dh-return .dh-pair{grid-template-columns:1fr}
 .dh-pair>.dh-btn>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dh-notice{font-size:.92em;font-weight:800;color:var(--ink-dim);line-height:1.2}
 .dh-notice.dh-off{display:none}
-.dh-ui.is-short .dh-return{font-size:.8em}
+.dh-ui.is-short .dh-return{padding:.5em .6em;gap:.35em}
 .dh-notice.is-paper{color:#6a4e32}
 
 /* ---------- ride overlay ---------- */
@@ -336,14 +356,15 @@ padding:calc(var(--pad) + var(--sat)) calc(var(--pad) + var(--sar)) calc(var(--p
 .dh-modal>.dh-sheet{transition:transform .3s cubic-bezier(.2,.9,.3,1.15)}
 .dh-modal.dh-off>.dh-sheet{transform:translateY(1.5em) scale(.97)}
 .dh-sheet{position:relative;background:var(--panel-solid);border:.18em solid var(--edge);border-radius:14px;box-shadow:0 .35em 0 rgba(0,0,0,.45);color:var(--ink)}
-.dh-x{position:absolute;right:.45em;top:.45em;z-index:2;color:var(--ink)}
+/* The hub close button sits in the header row (QA R1-18: it used to hang over the tabs and the HUD sound toggle). */
+.dh-x{flex:none;margin:0;color:var(--ink)}
 .dh-h1{font-size:1.5em;font-weight:900;letter-spacing:.02em;margin:0;text-shadow:var(--outline)}
 .dh-h2{font-size:1.1em;font-weight:900;margin:0 0 .35em;color:var(--accent)}
 .dh-sub{color:var(--ink-dim);font-weight:700;font-size:.95em}
 
 /* hub */
 .dh-hub{width:min(62em,100%);height:min(37em,100%);display:grid;grid-template-columns:minmax(11.5em,14.5em) 1fr;grid-template-rows:auto 1fr;overflow:hidden}
-.dh-hub__head{grid-column:1/3;display:flex;align-items:center;gap:.7em;padding:.45em 4em .45em .8em;border-bottom:.15em solid var(--edge);background:var(--panel-2)}
+.dh-hub__head{grid-column:1/3;display:flex;align-items:center;gap:.7em;padding:.3em .45em .3em .8em;border-bottom:.15em solid var(--edge);background:var(--panel-2)}
 .dh-hub__coins{display:inline-flex;align-items:center;gap:.3em;font-size:1.35em;font-weight:900;margin-left:auto;padding:.1em .7em .1em .35em;border-radius:999px;
 background:#1a110b;border:.13em solid var(--edge)}
 .dh-hub__coins .dh-ico{width:1.2em;height:1.2em}
@@ -374,8 +395,9 @@ border:.13em solid var(--edge);border-bottom:0;white-space:nowrap;touch-action:m
 border:.13em solid var(--edge)}
 .dh-tile__icon{grid-row:1/3;width:2.6em;height:2.6em;display:flex;align-items:center;justify-content:center;border-radius:10px;background:#1f150e}
 .dh-tile__icon .dh-ico{width:2.1em;height:2.1em}
-.dh-tile__name{font-weight:900;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dh-tile__name small{color:var(--ink-dim);margin-left:.3em}
+/* Names wrap (up to three lines) instead of clipping ("Cooling Suit", certificate titles: QA R1-40). */
+.dh-tile__name{font-weight:900;min-width:0;overflow:hidden;line-height:1.15;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow-wrap:anywhere}
+.dh-tile__name small{font-size:.92em;color:var(--ink-dim);margin-left:.3em;white-space:nowrap}
 .dh-tile__desc{grid-column:2;font-size:.92em;color:var(--ink-dim);font-weight:700;line-height:1.2}
 .dh-tile__val{grid-column:2;font-size:.95em;font-weight:900;color:#bfe9ff}
 .dh-tile .dh-btn{grid-column:3;grid-row:1/3;min-width:5.4em}
@@ -408,12 +430,12 @@ font-weight:900;font-size:.92em}
 .dh-r0{--rc:#b8bcc4}.dh-r1{--rc:#5fd35f}.dh-r2{--rc:#4a9dff}.dh-r3{--rc:#b45cff}.dh-r4{--rc:#ff9a2e}.dh-r5{--rc:#ff4fb8}.dh-r6{--rc:#ffffff}
 .dh-rar{color:var(--rc);font-weight:900}
 .dh-tile.dh-pet{border-color:var(--edge);box-shadow:inset .3em 0 0 var(--rc)}
-.dh-journal{display:grid;grid-template-columns:repeat(auto-fill,minmax(5.6em,1fr));gap:.4em}
+.dh-journal{display:grid;grid-template-columns:repeat(auto-fill,minmax(6.2em,1fr));gap:.4em}
 .dh-jentry{all:unset;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;gap:.2em;padding:.35em .25em;border-radius:10px;background:var(--panel-2);
 border:.12em solid var(--edge);cursor:pointer;min-height:5.4em;text-align:center}
 .dh-jentry .dh-ico{width:2.4em;height:2.4em}
 .dh-jentry.is-unfound .dh-ico{filter:brightness(0) opacity(.55)}
-.dh-jentry__name{font-size:.92em;line-height:1.1;font-weight:800;color:var(--ink-dim);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.dh-jentry__name{font-size:.92em;line-height:1.1;font-weight:800;color:var(--ink-dim);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .dh-jentry[aria-pressed="true"]{box-shadow:inset 0 0 0 .14em var(--accent)}
 .dh-jentry:focus-visible{outline:3px solid #7fd3ff;outline-offset:1px}
 .dh-jdetail{margin:.5em 0 0;padding:.5em .7em;border-radius:10px;background:var(--cream);color:var(--ink-dark);font-weight:800;line-height:1.25;min-height:2.6em}
@@ -490,13 +512,20 @@ border:.18em solid rgba(18,11,7,.9);box-shadow:0 .22em 0 rgba(0,0,0,.45);touch-a
 .dh-tbtn--float{right:calc(var(--pad) + var(--sar) + 4px);bottom:calc(var(--pad) + var(--sab) + max(68px,4.9em) + 18px)}
 .dh-ui.is-touch .dh-bc{width:min(22em,calc(100vw - 2 * max(68px,4.9em) - 4em))}
 .dh-ui.is-touch .dh-cards{top:46%}
+/* Short touch screens (800x450): cards hang under the lift button, compact, clear of the ▶ and ▲
+   buttons in the bottom-right corner (QA R1-18). Lift: 52px sound row + .5em + 84px button. */
+.dh-ui.is-touch.is-short .dh-cards{top:calc(var(--pad) + var(--sat) + 52px + .5em + 84px + .5em);transform:none;width:min(24em,40vw)}
+.dh-ui.is-short .dh-card{padding:.45em .6em;gap:.1em .5em}
+.dh-ui.is-short .dh-card__icon{width:2.5em;height:2.5em}
+.dh-ui.is-short .dh-card__icon .dh-ico{width:2em;height:2em}
+.dh-ui.is-short .dh-certstamp{margin-top:0}
 
 /* small screens */
 .dh-ui.is-short .dh-depth{font-size:2.05em}
 .dh-ui.is-short .dh-stamp__ring{width:6em;height:6em}
 .dh-ui.is-short .dh-stamp__letter{font-size:3.5em}
 @media (max-aspect-ratio:1/1){.dh-hub{grid-template-columns:1fr;grid-template-rows:auto auto 1fr}.dh-hub__side{border-right:0;border-bottom:.15em solid var(--edge);max-height:42vh}
-.dh-left{width:12.5em}.dh-bc{width:min(24em,60vw)}}
+.dh-left{width:14em}.dh-bc{width:min(24em,60vw)}}
 
 @media (prefers-reduced-motion:reduce){
 .dh-ui .dh-lift.is-full,.dh-ui .dh-lift.is-rumble,.dh-ui .dh-pack.is-full,.dh-ui .dh-hint__box,.dh-ui .dh-hint__arrow,.dh-ui .dh-tabhint,.dh-ui .is-hint,

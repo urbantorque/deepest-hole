@@ -20,11 +20,16 @@ for (const t of TRIGGERS) for (let n = 0; n < t.variants; n++) KEYS.add(`insp.${
 KEYS.add('insp.find.rubberDuck');
 for (const g of ['D', 'C', 'B', 'A', 'S']) for (let n = 0; n < 4; n++) KEYS.add(`grade.${g}.${n}`);
 
-function setup() {
+const DIG_BREAK = { x: 25, y: 0, layer: 0, wall: false, special: 0, ore: -1, crystalColor: -1, faultId: -1, findId: -1, fossilSet: -1, fossilPiece: -1, roomId: -1, cause: 'dig' } as const;
+
+/** opener: keep the fresh-hole session opener armed (default: the first dig already happened). */
+function setup(o: { opener?: boolean; triggers?: InspectorTrigger[]; keys?: Set<string> } = {}) {
   const ctx = createTestCtx();
-  const insp = createInspector(ctx, { triggers: TRIGGERS, hasKey: (k) => KEYS.has(k), seed: 7 });
+  const keys = o.keys ?? KEYS;
+  const insp = createInspector(ctx, { triggers: o.triggers ?? TRIGGERS, hasKey: (k) => keys.has(k), seed: 7 });
   const said: { key: string; t: number; priority: boolean }[] = [];
   ctx.bus.on('inspector:say', (p) => said.push({ key: p.key, t: ctx.clock.gameS, priority: p.priority }));
+  if (!o.opener) ctx.bus.emit('block:broken', DIG_BREAK); // no firstDig lines in TRIGGERS: silent
   const step = (s: number) => {
     const n = Math.round(s * 60);
     for (let i = 0; i < n; i++) {
@@ -197,5 +202,89 @@ describe('Hole Certificates (SPEC §11.2)', () => {
     createInspector(ctx, { triggers: TRIGGERS, hasKey: (k) => KEYS.has(k) });
     expect(ctx.state.certificates).toEqual([100, 250]);
     expect(got).toEqual([]);
+  });
+});
+
+describe('Inspector timing (QA R1-05): the first-dig line opens the session; stale lines are dropped', () => {
+  const MORE: InspectorTrigger[] = [
+    ...TRIGGERS,
+    { id: 'firstDig', variants: 2, milestone: true },
+    { id: 'depth10', variants: 2, milestone: true },
+    { id: 'event.goldRush', variants: 2, milestone: false },
+    { id: 'layer.clay', variants: 2, milestone: true },
+    { id: 'room.minersCamp', variants: 2, milestone: true },
+  ];
+  const MORE_KEYS = new Set(KEYS);
+  for (const t of MORE) for (let n = 0; n < t.variants; n++) MORE_KEYS.add(`insp.${t.id}.${n}`);
+  const fresh = () => setup({ opener: true, triggers: MORE, keys: MORE_KEYS });
+
+  it('booting mid-event in a fresh hole: the first spoken line is the first-dig line, on the first break', () => {
+    const { ctx, said, step } = fresh();
+    let live = true;
+    ctx.events.isActive = (k) => live && k === 'goldRush';
+    ctx.bus.emit('event:start', { kind: 'goldRush', endsAt: 90_000 });
+    step(2);
+    expect(said).toEqual([]); // the event line waits for the opener
+    ctx.bus.emit('block:broken', DIG_BREAK);
+    expect(said.map((s) => s.key)).toEqual(['insp.firstDig.0']);
+    expect(said[0].t).toBeCloseTo(2, 5);
+    live = false; // the event ends before the gap is over: its line is never said
+    step(40);
+    expect(said.map((s) => s.key)).toEqual(['insp.firstDig.0']);
+  });
+
+  it('a queued event line still plays after the opener while its event runs', () => {
+    const { ctx, said, step } = fresh();
+    ctx.events.isActive = (k) => k === 'goldRush';
+    ctx.bus.emit('block:broken', DIG_BREAK);
+    step(12);
+    ctx.bus.emit('event:start', { kind: 'goldRush', endsAt: 90_000 });
+    step(9);
+    expect(said.map((s) => s.key)).toEqual(['insp.firstDig.0', 'insp.event.goldRush.0']);
+  });
+
+  it('a returning player (field already past 10 m) hears lines at once, no opener', () => {
+    const ctx = createTestCtx();
+    ctx.state.fieldMaxDepth = 40;
+    const insp = createInspector(ctx, { triggers: MORE, hasKey: (k) => MORE_KEYS.has(k), seed: 7 });
+    expect(insp.trigger('a')).toBe(true);
+  });
+
+  it('"ten metres" is dropped once the field is well past 10 m', () => {
+    const { ctx, insp, said, step } = setup({ triggers: MORE, keys: MORE_KEYS }); // firstDig said at 0 s
+    step(20);
+    expect(insp.trigger('a')).toBe(true);
+    step(1);
+    ctx.bus.emit('depth:changed', { depth: 10, row: 9 });
+    ctx.state.fieldMaxDepth = 23; // a fast faller: 23 m by the time the gap is over
+    step(25);
+    expect(said.map((s) => s.key)).toEqual(['insp.firstDig.0', 'insp.a.0']);
+  });
+
+  it('a layer line is dropped once the miner has left that layer; a room line once they are far from it', () => {
+    const { ctx, insp, said, step } = setup({ triggers: MORE, keys: MORE_KEYS }); // firstDig said at 0 s
+    step(20);
+    expect(insp.trigger('a')).toBe(true);
+    ctx.player.teleport(25, 30); // Clay
+    ctx.bus.emit('layer:entered', { layer: 1, first: true });
+    ctx.bus.emit('room:discovered', { roomId: 0, x: 25, y: 40 });
+    step(5);
+    ctx.player.teleport(25, -1); // rode up to the surface
+    step(30);
+    expect(said.map((s) => s.key)).toEqual(['insp.firstDig.0', 'insp.a.0']);
+  });
+
+  it('a milestone waiting in the queue goes before older normal lines', () => {
+    const { ctx, insp, said, step } = setup({ triggers: MORE, keys: MORE_KEYS }); // firstDig said at 0 s
+    step(20);
+    expect(insp.trigger('a')).toBe(true);
+    step(12);
+    insp.trigger('b'); // still fresh (normal TTL) when the gap ends
+    insp.trigger('overtaken');
+    step(3);
+    ctx.player.teleport(25, 30);
+    ctx.bus.emit('layer:entered', { layer: 1, first: true });
+    step(5.1);
+    expect(said.map((s) => s.key)).toEqual(['insp.firstDig.0', 'insp.a.0', 'insp.layer.clay.0']);
   });
 });

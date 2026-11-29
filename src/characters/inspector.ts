@@ -6,7 +6,12 @@
  *  - At most one line per BALANCE.inspector.minGapS (20 s) of game time, for every line.
  *    Lines that arrive inside the gap wait in a small queue; milestone triggers (content table
  *    `milestone: true`, plus one-off find lines) jump ahead of normal ones. Stale queued lines
- *    expire (a "nice Legendary" 40 s later would be odd).
+ *    expire (a "nice Legendary" 40 s later would be odd) or are dropped once they no longer fit
+ *    (QA R1-05): an event line after its event ended, "ten metres" once the field is past 15 m,
+ *    a layer line once the miner left that layer, a room line once the miner is away from it.
+ *  - Session opener (QA R1-05, SPEC §13 "first-dig line fires on the first break"): in a fresh
+ *    hole (field < 10 m at boot) every other line waits in the queue until the first dig, so the
+ *    first line of the session is the first-dig line even when the game boots mid-event.
  *  - No line key repeats within a session. Each trigger picks randomly among its unused variants
  *    that exist in the string table (`insp.<trigger>.<n>`); one-off find lines are
  *    `insp.find.<key>` (DECISIONS: Phase 0).
@@ -22,8 +27,8 @@ import { ROOM_DEFS } from '../content/rooms';
 import type { Ctx } from '../core/context';
 import type { InspectorApi } from '../core/contracts';
 import type { GameEvents } from '../core/events';
-import { layerOfDepth } from '../core/field';
-import { GRADES, LAYER_KEYS, type Grade, type LayerId, type MechanicId, type RarityId } from '../core/ids';
+import { layerOfDepth, layerOfRow } from '../core/field';
+import { EVENT_KINDS, GRADES, LAYER_KEYS, type EventKind, type Grade, type LayerId, type MechanicId, type RarityId } from '../core/ids';
 import { Rng } from '../core/rng';
 import { ROOM_IDS } from '../core/state';
 import { has } from '../ui/i18n';
@@ -40,6 +45,10 @@ export const INSPECTOR_TUNING = {
   nearLineEveryS: BALANCE.inspector.nearLineEveryS,
   /** A record line only once the previous record is at least this deep (the first trip beats 0 m). */
   recordLineMinPrevM: BALANCE.inspector.recordLineMinPrevM,
+  /** A queued "10 m" line is dropped once the field is this many metres past 10 m (QA R1-05). */
+  depthLineSlackM: 5,
+  /** A queued room line is dropped once the miner is more than this many rows from the room. */
+  roomLineMaxRows: 10,
   /** Hole Grade score -> letter boundaries (score < t[0] = D, ... >= t[3] = S). */
   gradeThresholds: BALANCE.inspector.gradeThresholds as readonly number[],
   /** Expected metres gained per full trip, by layer (normalises the depth part of the grade). */
@@ -110,6 +119,8 @@ interface Pending {
   milestone: boolean;
   params: Record<string, string | number> | undefined;
   atS: number;
+  /** World row the line is about (room lines), or -1. */
+  row: number;
 }
 
 export type InspectorImpl = InspectorApi & {
@@ -131,7 +142,13 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
 
   const spoken = new Set<string>();
   const queue: Pending[] = [];
-  for (let i = 0; i < T.queueCap; i++) queue.push({ used: false, trigger: '', milestone: false, params: undefined, atS: 0 });
+  for (let i = 0; i < T.queueCap; i++) queue.push({ used: false, trigger: '', milestone: false, params: undefined, atS: 0, row: -1 });
+  // Trigger ids whose queued lines can go stale (looked up without building strings per step).
+  const eventOf = new Map<string, EventKind>();
+  // (Wendy's line is past tense, spoken on 'wendy:end': it never depends on the event still running.)
+  for (const k of EVENT_KINDS) if (k !== 'wormMigration') eventOf.set('event.' + k, k);
+  const layerOf = new Map<string, number>();
+  for (let i = 0; i < LAYER_KEYS.length; i++) layerOf.set('layer.' + LAYER_KEYS[i], i);
   const cand: string[] = [];
   const sayEv: GameEvents['inspector:say'] = { key: '', trigger: '', priority: false };
   const cur = { key: '', params: undefined as Record<string, string | number> | undefined, untilS: 0 };
@@ -141,6 +158,8 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
 
   // Session flags (a line set per session; variants make sure nothing repeats).
   let firstDigDone = false;
+  /** Fresh hole at boot: hold every other line until the first-dig line has opened the session. */
+  let openerPending = ctx.state.fieldMaxDepth < 10;
   let depth10Done = false;
   let recordDoneThisTrip = false;
   let lastActivity = Number.NaN;
@@ -218,7 +237,29 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     return true;
   }
 
-  function enqueue(trigger: string, milestone: boolean, params: Record<string, string | number> | undefined): void {
+  /**
+   * A queued line that no longer fits the moment (QA R1-05). No strings are built here: it runs
+   * every step while lines wait behind the session opener.
+   */
+  function isStale(trigger: string, row: number): boolean {
+    const p = ctx.player;
+    if (trigger === 'depth10') return ctx.state.fieldMaxDepth > 10 + T.depthLineSlackM;
+    const ev = eventOf.get(trigger);
+    if (ev !== undefined) return !!ctx.events && !ctx.events.isActive(ev);
+    const layer = layerOf.get(trigger);
+    if (layer !== undefined) {
+      if (!p) return false;
+      return p.atSurface || p.y < 0 || layerOfRow(p.y) !== layer;
+    }
+    if (row >= 0 && p) {
+      const dy = p.y - row;
+      return p.atSurface || (dy < 0 ? -dy : dy) > T.roomLineMaxRows;
+    }
+    return false;
+  }
+
+  function enqueue(trigger: string, milestone: boolean, params: Record<string, string | number> | undefined, row: number): void {
+    if (isStale(trigger, row)) return;
     let slot: Pending | null = null;
     for (const q of queue) if (q.used && q.trigger === trigger) slot = q;
     if (!slot) for (const q of queue) if (!q.used) {
@@ -238,14 +279,16 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     slot.milestone = milestone;
     slot.params = params;
     slot.atS = now();
+    slot.row = row;
   }
 
+  /** Drop expired and stale queued lines (lines with no variants left are skipped when spoken). */
   function expire(): void {
     const t = now();
     for (const q of queue) {
       if (!q.used) continue;
       const ttl = q.milestone ? T.milestoneTtlS : T.normalTtlS;
-      if (t - q.atS > ttl || candidates(q.trigger) === 0) q.used = false;
+      if (t - q.atS > ttl || isStale(q.trigger, q.row)) q.used = false;
     }
   }
 
@@ -259,12 +302,13 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     return best;
   }
 
-  function fire(trigger: string, priority?: boolean, params?: Record<string, string | number>): boolean {
+  function fire(trigger: string, priority?: boolean, params?: Record<string, string | number>, row = -1): boolean {
     if (muted) return false;
     const milestone = priority ?? isMilestone(trigger);
     if (candidates(trigger) === 0) return false;
-    if (canSpeak()) return speak(trigger, milestone, params);
-    enqueue(trigger, milestone, params);
+    // Before the session's first dig in a fresh hole, only the first-dig line may open.
+    if (canSpeak() && (!openerPending || trigger === 'firstDig')) return speak(trigger, milestone, params);
+    enqueue(trigger, milestone, params, row);
     return false;
   }
 
@@ -326,6 +370,7 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
   bus.on('block:broken', (p) => {
     if (p.cause !== 'dig' || firstDigDone) return;
     firstDigDone = true;
+    openerPending = false;
     if (ctx.state.fieldMaxDepth < 10) fire('firstDig');
   });
   bus.on('depth:changed', (p) => {
@@ -441,7 +486,7 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
   bus.on('fossil:setComplete', () => fire('fossilSet'));
   bus.on('room:discovered', (p) => {
     const key = ROOM_DEFS[p.roomId]?.key ?? ROOM_IDS[p.roomId];
-    if (key) fire('room.' + key);
+    if (key) fire('room.' + key, undefined, undefined, Number.isFinite(p.y) ? p.y : -1);
   });
   bus.on('event:start', (p) => {
     // Wendy's line is about her passing ("That was Wendy"): it plays when her pass ends.
@@ -452,6 +497,7 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
   // Quiet during the rebirth cinematic (teleports there would trip depth lines); back on rebirth:done.
   bus.on('rebirth:cinematicStart', () => {
     muted = true;
+    openerPending = false; // after a rebirth the rebirth line opens the new field
     for (const q of queue) q.used = false;
   });
   bus.on('rebirth:done', () => {
@@ -484,12 +530,18 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
         idleArmed = false;
         fire('idle');
       }
+      // The opener only waits for a fresh hole's first dig (a teleport past 10 m ends the wait).
+      if (openerPending && (firstDigDone || ctx.state.fieldMaxDepth >= 10)) openerPending = false;
       if (!canSpeak()) return;
       expire();
-      const q = nextQueued();
-      if (!q) return;
-      q.used = false;
-      speak(q.trigger, q.milestone, q.params);
+      if (openerPending) return;
+      // Milestones first, then the oldest; a line with no variants left is skipped.
+      for (let guard = 0; guard < queue.length; guard++) {
+        const q = nextQueued();
+        if (!q) return;
+        q.used = false;
+        if (speak(q.trigger, q.milestone, q.params)) return;
+      }
     },
 
     trigger(trigger: string, o?: { priority?: boolean; params?: Record<string, string | number> }): boolean {

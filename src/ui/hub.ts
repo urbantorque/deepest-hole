@@ -1,8 +1,9 @@
 /**
  * Lane D. Surface hub (SPEC §15): a full panel (gameplay.block('panel:hub') while open) that opens
  * on 'surface:ready'. Left column: the big "SELL ALL +1.2K" button (coins count up), the 2x Ore
- * rewarded offer (data-ad="oreBoost") with its same-size coin twin (data-ad-alt="oreBoost"), and
- * "Ride down". Right: tabs Tools, Upgrades, Eggs, Pets, Museum, Rebirth.
+ * rewarded offer (data-ad="oreBoost") with its coin twin (data-ad-alt="oreBoost") of identical
+ * size and style in every state, and "Ride down". Right: tabs Tools, Upgrades, Eggs, Pets, Museum,
+ * Rebirth.
  * First visit: the shop opens on Tools with the Pickaxe highlighted (SPEC §13).
  */
 import { COOLDOWN } from '../core/state';
@@ -67,7 +68,6 @@ export class Hub {
   private readonly adVis: Vis;
   private readonly altVis: Vis;
   private readonly altCost: NumSlot;
-  private readonly altPoor: Flag;
   private readonly pairEl: HTMLElement;
   private readonly pair = newPair();
   private lastOfferSecs = -1;
@@ -149,7 +149,6 @@ export class Hub {
     this.adVis = new Vis(ad);
     this.altVis = new Vis(alt);
     this.altCost = new NumSlot(altTxt, fmtCoins);
-    this.altPoor = new Flag(alt, 'is-poor');
 
     const ride = button(doc, 'dh-btn--dark dh-ridedown', null, () => this.rideDown(), kit.unlock);
     testid(ride, 'ride-down');
@@ -340,9 +339,9 @@ export class Hub {
     this.pairEl.classList.toggle('dh-gone', !this.pair.ad && !this.pair.alt);
     this.offerNotice.set(this.pair.notice);
     if (mode === 'ready') {
-      const cost = ctx.economy.oreBoostCoinCost();
-      this.altCost.set(cost);
-      this.altPoor.set(st.coins < cost);
+      // The coin twin keeps the ad button's exact style even when unaffordable (SPEC §16, QA
+      // R1-08): pressing it then explains with the "Not enough coins yet." toast.
+      this.altCost.set(ctx.economy.oreBoostCoinCost());
       this.offerStatusVis.set(false);
       this.lastOfferMode = mode;
     } else {

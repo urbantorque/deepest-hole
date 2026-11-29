@@ -159,8 +159,9 @@ describe('Lane D: hub panel (SPEC §15, §16 gameplayStop pairing)', () => {
     const alt = s.root.querySelector('[data-ad-alt="oreBoost"]')!;
     expect(isShown(ad)).toBe(true);
     expect(isShown(alt)).toBe(true);
-    // identical size and style (the coin twin may only add the dimmed can't-afford state)
-    expect(alt.className.replace(/\s*is-poor/, '')).toBe(ad.className);
+    // identical size and style in every state, also when the coins don't cover it (QA R1-08)
+    expect(s.ctx.state.coins).toBeLessThan(s.ctx.economy.oreBoostCoinCost());
+    expect(alt.className).toBe(ad.className);
     ad.click();
     expect(s.adRequests).toEqual(['oreBoost']);
     expect(s.calls).toContain('startOreBoost'); // granted inside the reward callback
@@ -295,7 +296,8 @@ describe('Lane D: cave-in panel (SPEC §6)', () => {
     expect(isShown(tid('cavein-ad'))).toBe(false);
     expect(isShown(tid('cavein-pay'))).toBe(true);
     expect(tid('cavein-pay')!.textContent).toContain('150');
-    expect(tid('cavein-pay')!.classList.contains('is-poor')).toBe(true); // 0 coins: visible, dimmed
+    // 0 coins: still visible and styled exactly like the other options (QA R1-08); pressing explains.
+    expect(tid('cavein-pay')!.className).toBe(tid('cavein-letgo')!.className);
     expect(tid('cavein-pay')!.disabled).toBe(false);
     doc.defaultView.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' }));
     expect(isShown(tid('cavein-panel'))).toBe(true); // a choice is required
@@ -398,5 +400,120 @@ describe('Lane D: hatch overlay, cards, toasts, busy, capture', () => {
     frames(0.2);
     const raw = texts(root).filter((s) => /^[a-z]+(\.[a-zA-Z0-9]+)+$/.test(s));
     expect(raw).toEqual([]);
+  });
+});
+
+describe('Lane D: legible text at 800x450 (SPEC §15, QA R1-09)', () => {
+  it('root size is at least 13 px and no rule shrinks text below .92 of it, nesting included', async () => {
+    const { CSS } = await import('../src/ui/styles');
+    expect(CSS).toMatch(/--fs:clamp\(13px,/);
+    // Containers whose own font-size is not 1em, and rules that live inside them.
+    const PARENT: [RegExp, number][] = [
+      [/\.dh-badge|\.dh-brow__/, 0.95], // .dh-brow
+      [/\.dh-tabhint|\.dh-tab__/, 0.95], // .dh-tab
+      [/\.dh-pop__tag/, 1.25], // .dh-pop
+      [/\.dh-stamp__verdict small/, 1.08],
+      [/\.dh-depth small/, 2.35],
+      [/\.dh-speech__who/, 1.02],
+    ];
+    const bad: string[] = [];
+    const re = /([^{}]+)\{([^{}]*)\}/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(CSS))) {
+      const fs = /font-size:([\d.]+)em/.exec(m[2]);
+      if (!fs) continue;
+      const v = Number(fs[1]);
+      for (const raw of m[1].split(',')) {
+        const sel = raw.trim();
+        if (sel.includes('is-short') && v < 1 && !/dh-depth|dh-stamp__letter/.test(sel)) bad.push(sel + ' shrinks text on small screens');
+        let f = 1;
+        for (const [p, k] of PARENT) if (p.test(sel)) f = k;
+        if (v * f < 0.92 - 1e-9) bad.push(sel + ' = ' + (v * f).toFixed(3) + 'em');
+      }
+    }
+    expect(bad).toEqual([]);
+    // 13 px root x .92 >= 11.96 px: nothing below ~12 px at 800x450 (13.2 px root there).
+    expect(13.2 * 0.92).toBeGreaterThanOrEqual(12);
+  });
+});
+
+describe('Lane D: overtake toasts, held cards, mechanic hints (QA R1-35, R1-13)', () => {
+  it('merges a burst of overtakes in the first minutes into a few toasts, and never shows one over the hub', () => {
+    const s = setup();
+    s.ctx.rivals.nameOf = (id: number) => ['Mole Patrol', 'Rock Bottom', 'Gem Grubbers', 'Deep Divers'][id] ?? 'Granite Gang';
+    const shown: string[] = [];
+    const toast = () => s.tid('toast');
+    let last = '';
+    const watch = () => {
+      const el = toast();
+      const txt = el && isShown(el) ? el.textContent : '';
+      if (txt && txt !== last) shown.push(txt);
+      last = txt;
+    };
+    const pass = (id: number) => s.ctx.bus.emit('rival:overtake', { crewId: id, byPlayer: true, bonus: 5 });
+    // The QA log: six passes in the first 45 s.
+    const at = [18.8, 25.2, 28.9, 34.1, 36.9, 43.4];
+    let tSim = 0;
+    for (let i = 0; i < at.length; i++) {
+      while (tSim < at[i]) {
+        s.ui.update(0.1);
+        tSim += 0.1;
+        watch();
+      }
+      pass(i % 4);
+    }
+    for (let i = 0; i < 300; i++) {
+      s.ui.update(0.1);
+      watch();
+    }
+    expect(shown.length).toBeLessThanOrEqual(3);
+    expect(shown[0]).toContain('Mole Patrol');
+    // All six bonuses are announced: 6 x 5 coins across the toasts.
+    const coins = shown.map((t) => Number(/\+(\d+)/.exec(t)?.[1] ?? 0)).reduce((a, b) => a + b, 0);
+    expect(coins).toBe(30);
+
+    // With the hub open, overtakes wait until it closes.
+    const h = setup();
+    h.ctx.rivals.nameOf = () => 'Mole Patrol';
+    h.ctx.bus.emit('surface:ready', {});
+    h.frames(0.2);
+    h.ctx.bus.emit('rival:overtake', { crewId: 0, byPlayer: false, bonus: 0 });
+    h.frames(30);
+    expect(isShown(h.tid('toast'))).toBe(false);
+    h.tid('hub-close')!.click();
+    h.frames(0.2);
+    expect(isShown(h.tid('toast'))).toBe(true);
+    expect(h.tid('toast')!.textContent).toContain('Mole Patrol');
+  });
+
+  it('a find card waits while the hub is open and plays in full afterwards', () => {
+    const s = setup();
+    s.ctx.bus.emit('find:found', { id: 0, duplicate: false, coins: 0, x: 25, y: 6 });
+    s.frames(0.5);
+    const card = [...s.root.walk()].find((e) => e.classList.contains('dh-card'))!;
+    expect(isShown(card)).toBe(true);
+    s.ctx.bus.emit('surface:ready', {}); // hub opens over it
+    s.frames(10);
+    expect(isShown(card)).toBe(false);
+    s.tid('hub-close')!.click();
+    s.frames(1);
+    expect(isShown(card)).toBe(true);
+    expect(card.textContent).toContain('Rubber Duck');
+    s.frames(5);
+    expect(isShown(card)).toBe(false);
+    expect(card.classList.contains('dh-park')).toBe(true); // out of the cards column's layout
+  });
+
+  it('a mechanic hint steps back while a surface Inspector line covers its slot, then plays', () => {
+    const s = setup();
+    const mech = [...s.root.walk()].find((e) => e.classList.contains('dh-mechhint'))!;
+    s.ctx.bus.emit('mechanic:first', { mechanic: 'worm' });
+    s.frames(0.2);
+    expect(isShown(mech)).toBe(true);
+    s.ctx.bus.emit('inspector:say', { key: 'insp.firstDig.0', trigger: 'firstDig', priority: true }); // at the surface
+    s.frames(0.2);
+    expect(isShown(mech)).toBe(false);
+    s.frames(3.2);
+    expect(isShown(mech)).toBe(true);
   });
 });

@@ -13,6 +13,8 @@ function input(over: Partial<FtueInput> = {}): FtueInput {
     coins: 0,
     dirtEggPrice: 90,
     blocksBroken: 0,
+    soldOnce: true,
+    mechHint: false,
     ...over,
   };
 }
@@ -149,6 +151,25 @@ describe('Lane D: FTUE hints show once ever (SPEC §13)', () => {
     expect(ftue.isActive('float')).toBe(false);
     step(ftue, input({ atSurface: false, inVoid: true }), 3);
     expect(ftue.isActive('float')).toBe(false);
+  });
+
+  it('sideways hint waits for the first sell and never shows with a full backpack (QA R1-02)', () => {
+    const { ftue } = setup({ dig: true });
+    // A brand-new player at 2 m with a gem beside them: stay on the spawn column (duck, starter ore).
+    step(ftue, input({ atSurface: false, oreBeside: true, soldOnce: false }), 3);
+    expect(ftue.isActive('sideways')).toBe(false);
+    step(ftue, input({ atSurface: false, oreBeside: true, soldOnce: true, backpackFull: true }), 3);
+    expect(ftue.isActive('sideways')).toBe(false);
+    step(ftue, input({ atSurface: false, oreBeside: true, soldOnce: true }), 0.2);
+    expect(ftue.isActive('sideways')).toBe(true);
+  });
+
+  it('the float hint waits until the Void mechanic hint has gone (QA R1-13)', () => {
+    const { ftue } = setup({ dig: true });
+    step(ftue, input({ atSurface: false, inVoid: true, mechHint: true }), 5);
+    expect(ftue.isActive('float')).toBe(false);
+    step(ftue, input({ atSurface: false, inVoid: true }), 0.2);
+    expect(ftue.isActive('float')).toBe(true);
   });
 
   it('timed hints pause while a full panel is open', () => {

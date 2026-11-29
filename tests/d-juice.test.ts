@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { BoardRow } from '../src/core/contracts';
 import { allByClass, byClass, harness } from '../src/ui/dev/harness';
 import { isShown } from '../src/ui/dev/fakeDom';
+import { t } from '../src/ui/i18n';
 
 const broken = (x: number, y: number, ore: number) => ({
   x, y, layer: 0 as const, wall: false, special: 0 as const, ore, crystalColor: -1, faultId: -1, findId: -1, fossilSet: -1,
@@ -89,7 +90,7 @@ describe('Lane D: banners and one-line hints', () => {
     h.frames(1.2);
     const hint = allByClass(h.root, 'dh-hint').find((e) => !e.classList.contains('dh-hint--lift') && !e.classList.contains('dh-hint--float'))!;
     expect(isShown(hint)).toBe(true);
-    expect(hint.textContent).toBe('Hold Click or Space');
+    expect(hint.textContent).toBe(t('hint.dig.desktop')); // copy lives in en.ts (writing lane)
     h.ctx.bus.emit('block:broken', broken(25, 0, -1));
     h.frames(0.2);
     expect(isShown(hint)).toBe(false);
@@ -100,7 +101,7 @@ describe('Lane D: banners and one-line hints', () => {
     const h = harness({ touch: true });
     h.frames(1.2);
     const hint = allByClass(h.root, 'dh-hint').find((e) => !e.classList.contains('dh-hint--lift') && !e.classList.contains('dh-hint--float'))!;
-    expect(hint.textContent).toBe('Hold to dig');
+    expect(hint.textContent).toBe(t('hint.dig.touch'));
   });
 });
 

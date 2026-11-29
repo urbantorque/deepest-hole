@@ -48,6 +48,11 @@ export class InspectorBubble {
     return this.left > 0;
   }
 
+  /** Showing a line in the surface position (bottom centre, over the mechanic-hint slot). */
+  get showingSurface(): boolean {
+    return this.left > 0 && this.surface;
+  }
+
   setSurface(on: boolean): void {
     if (on === this.surface) return;
     this.surface = on;

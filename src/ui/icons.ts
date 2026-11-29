@@ -107,6 +107,13 @@ export const ICON_PICK = sv(
     `<path d="M16 8 L16 29" stroke="${INK}" stroke-width="1" stroke-opacity="0.35"/>`,
 );
 
+/** The player's board badge when there is no avatar (a hard hat: no text to translate, QA R1-21). */
+export const ICON_HARDHAT = sv(
+  `<path d="M5.5 22 Q5.5 9.5 16 9.5 Q26.5 9.5 26.5 22 Z" fill="#ffc531" ${st(2.2)}/>` +
+    `<path d="M16 9.5 V18" stroke="${INK}" stroke-width="2" stroke-linecap="round"/>` +
+    `<rect x="3" y="21" width="26" height="4.5" rx="2.2" fill="#e8a400" ${st(2)}/>`,
+);
+
 export const ICON_UPGRADE = sv(`<path d="M16 3 L27 15 H20.5 V28 H11.5 V15 H5 Z" fill="#7ee07e" ${st(2.2)}/>`);
 export const ICON_PAW = sv(
   `<ellipse cx="16" cy="21" rx="7" ry="6" fill="#ffb3c7" ${st(2)}/>` +
@@ -354,7 +361,9 @@ const FINDS: Record<string, string> = {
     `<path d="M9 22 H23 L25 29 H7 Z" fill="#9aa3ad" ${st(1.8)}/>`,
   sign:
     `<path d="M15 14 V30" stroke="#a8622e" stroke-width="3.4"/><rect x="3" y="4" width="26" height="11" rx="2" fill="#f3dfae" ${st()}/>` +
-    `<text x="16" y="12.6" font-size="6.4" font-weight="900" text-anchor="middle" fill="${INK}" font-family="sans-serif">BOTTOM</text>`,
+    // Scrawled lettering and a down arrow instead of an English word (QA R1-21: no text in icons).
+    `<path d="M7 8 H17 M7 11.4 H14.5" stroke="${INK}" stroke-width="1.7" stroke-linecap="round"/>` +
+    `<path d="M23 6.6 V12.4 M20.6 10.2 L23 12.6 L25.4 10.2" fill="none" stroke="#d0352b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`,
   // --- Lane F finds (indices 15..39) ---
   remote:
     `<g transform="rotate(-14 16 16)"><rect x="10" y="3" width="12" height="26" rx="4" fill="#4a5262" ${st()}/><circle cx="16" cy="7.5" r="2.2" fill="#ff4f4f" ${st(1.4)}/>` +

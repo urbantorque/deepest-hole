@@ -10,7 +10,7 @@ import type { Ctx } from '../core/context';
 import type { BoardRow } from '../core/contracts';
 import { CREWS } from '../rivals/crews';
 import { Flag, NumSlot, TextSlot, VarSlot, Vis, add, h, hex, icon, testid } from './dom';
-import { ICON_DOWN, ICON_FLAME } from './icons';
+import { ICON_DOWN, ICON_FLAME, ICON_HARDHAT } from './icons';
 import { has, t } from './i18n';
 import { groupInt } from './logic/core';
 import { displayName, fmtDepth } from './kit';
@@ -27,6 +27,8 @@ interface RowNode {
   avatarVis: Vis;
   badgeVis: Vis;
   avatarUrl: string | null;
+  /** Your row without an avatar: a hard-hat badge (no initials to translate, QA R1-21). */
+  hatVis: Vis;
   name: TextSlot;
   lastName: string;
   lastReb: number;
@@ -67,9 +69,12 @@ export class Board {
     unlock: () => void,
   ) {
     for (const c of CREWS) {
-      this.badgeOf.set(c.key, c.badge);
-      this.badgeOf.set('crew.' + c.key, c.badge);
-      if (has('crew.' + c.key)) this.badgeOf.set(t('crew.' + c.key), c.badge);
+      // Badge letters come from en.ts when present (crew.<key>.badge, QA R1-21), else from CREWS.
+      const bk = 'crew.' + c.key + '.badge';
+      const badge = has(bk) ? t(bk) : c.badge;
+      this.badgeOf.set(c.key, badge);
+      this.badgeOf.set('crew.' + c.key, badge);
+      if (has('crew.' + c.key)) this.badgeOf.set(t('crew.' + c.key), badge);
     }
     this.el = testid(h(doc, 'section', 'dh-board dh-plaque'), 'board');
     this.el.setAttribute('aria-label', t('board.title'));
@@ -99,6 +104,7 @@ export class Board {
       avatar.setAttribute('height', '24');
       avatar.setAttribute('decoding', 'async');
       avatar.setAttribute('referrerpolicy', 'no-referrer');
+      const hat = icon(doc, ICON_HARDHAT, 'dh-ico dh-brow__hat');
       const name = h(doc, 'span', 'dh-brow__name');
       const nem = icon(doc, ICON_FLAME, 'dh-ico dh-brow__nem');
       nem.setAttribute('aria-hidden', 'false');
@@ -106,7 +112,7 @@ export class Board {
       nem.setAttribute('aria-label', t('board.nemesis'));
       const reb = h(doc, 'span', 'dh-brow__reb');
       const depth = h(doc, 'span', 'dh-brow__depth');
-      add(el, rk, badge, avatar, name, nem, reb, depth);
+      add(el, rk, badge, hat, avatar, name, nem, reb, depth);
       rows.appendChild(el);
       const node: RowNode = {
         el,
@@ -118,6 +124,7 @@ export class Board {
         avatarVis: new Vis(avatar),
         badgeVis: new Vis(badge),
         avatarUrl: null,
+        hatVis: new Vis(hat),
         name: new TextSlot(name),
         lastName: '#',
         lastReb: -1,
@@ -130,6 +137,7 @@ export class Board {
         vis: new Vis(el),
       };
       node.avatarVis.set(false);
+      node.hatVis.set(false);
       node.nem.set(false);
       node.rebVis.set(false);
       node.vis.set(false);
@@ -202,7 +210,6 @@ export class Board {
         myRank = r + 1;
         const nm = row.name && row.name !== 'You' ? displayName(row.name) : t('board.you');
         nd.name.set(nm);
-        const nameChanged = nm !== nd.lastName;
         nd.lastName = nm;
         const url = row.avatarUrl ?? null;
         if (url !== nd.avatarUrl) {
@@ -210,8 +217,8 @@ export class Board {
           if (url) nd.avatar.src = url;
         }
         nd.avatarVis.set(!!url);
-        nd.badgeVis.set(!url);
-        if (!url && nameChanged) nd.badgeText.set(initials(nm));
+        nd.hatVis.set(!url);
+        nd.badgeVis.set(false);
       } else {
         if (row.name !== nd.lastName) {
           nd.lastName = row.name;
@@ -220,6 +227,7 @@ export class Board {
           nd.badgeText.set(this.badgeOf.get(row.name) ?? initials(dn));
         }
         nd.avatarVis.set(false);
+        nd.hatVis.set(false);
         nd.badgeVis.set(true);
       }
       if (nd.badgeColor !== row.color) {

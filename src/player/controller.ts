@@ -12,10 +12,17 @@
  * Lift (SPEC §5): callLift() (or the lift key) underground → 'lift:called', cage instantly at the
  * miner, ride up for economy.rideSeconds(depth) (≤ 25 s) with no control → 'lift:arrived'
  * {surface} → auto-walk to the sell stand → 'surface:arrived' (trip summary). rideDown() walks to
- * the shaft column and rides back to the return point (where the lift was called; if that is no
- * longer open, the deepest open cell of that column) → 'lift:arrived' {depth}. skipRide() finishes
- * a ride instantly ('lift:rideSkipped'). Leaving the surface (first dig into row 0, a drop into
- * the hole, rideDown, or a debug teleport) → 'surface:left' and state.trip = newTrip(depth).
+ * the shaft column and rides back to the return point: the deeper of where the lift was called
+ * (if that is no longer open, the deepest open cell of that column) and the deepest open cell
+ * reachable from the lawn in any diggable column (SPEC §5 "your deepest point") → 'lift:arrived'
+ * {depth}. skipRide() finishes a ride instantly ('lift:rideSkipped'). Leaving the surface (first
+ * dig into row 0, a drop into the hole, rideDown, or a debug teleport) → 'surface:left' and
+ * state.trip = newTrip(depth).
+ *
+ * Arrival hold (QA R1-04): from a ride's surface arrival until the hub has opened and closed (or
+ * rideDown() is called), dig, walk and lift-key input is ignored, so a key held through the
+ * arrival can never start a new shaft at the sell stand, lose the sale or move the return point.
+ * A failsafe releases it if no hub opens (PLAYER_TUNING.arrivalHoldMaxS of simulated time).
  *
  * state.player.{x,y} always holds the last settled cell (saved); rides update it on arrival.
  * Zero allocation per step: payload objects and scratch values are reused.
@@ -74,6 +81,12 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
   let started = false;
   /** Check (once, on the first step after adopting a state) that the miner is not inside rock. */
   let needsCheck = true;
+  /** Arrival hold (see header): input ignored from a ride's surface arrival until the hub closes. */
+  let arrivalHold = false;
+  /** The hub opened during the current hold (its close ends the hold). */
+  let holdHubSeen = false;
+  /** Failsafe seconds left while no hub has opened. */
+  let holdLeftS = 0;
 
   // Continuous positions (cell units) at the previous and current step, for interpolation.
   let prevX = SPAWN_X;
@@ -114,10 +127,24 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
     autoWalk = AUTO_NONE;
     moveMode = 'idle';
     leftSurface = y >= 0;
+    arrivalHold = false;
     digger.reset();
     depth.reset();
     started = false;
   }
+
+  function startArrivalHold(): void {
+    arrivalHold = true;
+    holdHubSeen = false;
+    holdLeftS = PLAYER_TUNING.arrivalHoldMaxS;
+  }
+
+  // The hub opening and then closing ends the arrival hold (gameplay is paused while it is open).
+  ctx.bus.on('ui:panel', (p) => {
+    if (!arrivalHold || p.panel !== 'hub') return;
+    if (p.open) holdHubSeen = true;
+    else if (holdHubSeen) arrivalHold = false;
+  });
 
   function syncState(): void {
     const st = ctx.state;
@@ -367,6 +394,7 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
       rideRow = SURFACE_Y;
       arrive(cellX, SURFACE_Y);
       leftSurface = false;
+      startArrivalHold();
       arrivedEv.where = 'surface';
       arrivedEv.depth = 0;
       ctx.bus.emit('lift:arrived', arrivedEv);
@@ -394,24 +422,40 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
     }
   }
 
-  /** Return point for rideDown (see header). Writes rideTargetX/Y; false if there is no open cell. */
+  /** Deepest open row of column x reachable straight down from the lawn (-1 if row 0 is solid). */
+  function openRunBottom(x: number): number {
+    const world = ctx.world;
+    const max = PLAYER_TUNING.maxColumnScanRows;
+    let y = -1;
+    while (y + 1 < max && !world.isSolid(x, y + 1)) y++;
+    return y;
+  }
+
+  /**
+   * Return point for rideDown (see header). Writes rideTargetX/Y; false if there is no open cell.
+   * The lift-call point wins ties, so a player who called the lift from a side tunnel goes back there.
+   */
   function resolveReturn(): boolean {
     const st = ctx.state;
     const world = ctx.world;
     let tx = st.player.returnX;
     tx = Number.isFinite(tx) ? clampCol(tx) : SPAWN_X;
     const ty = st.player.returnY;
-    if (Number.isFinite(ty) && ty >= 0 && !world.isSolid(tx, Math.floor(ty))) {
-      rideTargetX = tx;
-      rideTargetY = Math.floor(ty);
-      return true;
+    let bestX = tx;
+    let bestY = -1;
+    if (Number.isFinite(ty) && ty >= 0 && !world.isSolid(tx, Math.floor(ty))) bestY = Math.floor(ty);
+    else bestY = openRunBottom(tx);
+    // The deepest shaft of the field (SPEC §5): a newer shallow shaft never orphans the deep one.
+    for (let x = DIG_MIN_X; x <= DIG_MAX_X; x++) {
+      const y = openRunBottom(x);
+      if (y > bestY) {
+        bestX = x;
+        bestY = y;
+      }
     }
-    let y = -1;
-    const max = PLAYER_TUNING.maxColumnScanRows;
-    while (y + 1 < max && !world.isSolid(tx, y + 1)) y++;
-    if (y < 0) return false;
-    rideTargetX = tx;
-    rideTargetY = y;
+    if (bestY < 0) return false;
+    rideTargetX = bestX;
+    rideTargetY = bestY;
     return true;
   }
 
@@ -484,7 +528,15 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
       if (ride.riding) stepRide(dt);
       else if (autoWalk !== AUTO_NONE) stepAutoWalk(dt);
       else if (frozen) digger.release();
-      else {
+      else if (arrivalHold) {
+        // Lift arrival -> grade -> hub: presses are swallowed (no new shaft, no lost sale).
+        digger.release();
+        moveMode = 'idle';
+        if (!holdHubSeen) {
+          holdLeftS -= dt > 0 ? dt : 0;
+          if (holdLeftS <= 0) arrivalHold = false;
+        }
+      } else {
         if (liftPressed) {
           if (cellY < 0) api.rideDown();
           else api.callLift();
@@ -525,6 +577,7 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
       if (ride.riding || autoWalk !== AUTO_NONE || frozen || cellY >= 0) return false;
       finishMoveNow();
       if (!resolveReturn()) return false;
+      arrivalHold = false; // an explicit Ride down ends the arrival hold
       digger.release();
       leaveSurface(depthOfRow(rideTargetY), true);
       beginAutoWalk(rideTargetX, AUTO_RIDE);
@@ -565,6 +618,7 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
       const wasSurface = cellY < 0 && !ride.riding;
       ride.end();
       autoWalk = AUTO_NONE;
+      arrivalHold = false;
       digger.reset();
       if (ty >= 0) {
         // Prefer a column with a floor so the miner stays at the requested depth.

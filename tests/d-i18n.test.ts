@@ -30,6 +30,13 @@ function literalKeys(src: string): string[] {
   return out;
 }
 
+/**
+ * New UI keys requested from the writing lane (Phase 4 report) that may not be in en.ts yet. Code
+ * uses them only behind has() with an existing fallback, so no raw key can reach the screen.
+ * Remove an entry once en.ts has it.
+ */
+const PENDING_KEYS = new Set<string>(['toast.overtookMany']);
+
 /** Content keys (Lane F, en.content.ts) that may be built dynamically and are not ours to check here. */
 const CONTENT_PREFIX = /^(insp\.|find\.|fossil\.|room\.|cert\.|grade\.[A-Z]\.)/;
 
@@ -42,9 +49,18 @@ describe('Lane D: i18n (SPEC §15: every string via t(), all keys in en.ts)', ()
     const missing: string[] = [];
     for (const [file, src] of Object.entries(SOURCES)) {
       if (file.includes('/dev/')) continue;
-      for (const k of literalKeys(src)) if (!(k in en) && !CONTENT_PREFIX.test(k)) missing.push(file + ': ' + k);
+      for (const k of literalKeys(src)) if (!(k in en) && !CONTENT_PREFIX.test(k) && !PENDING_KEYS.has(k)) missing.push(file + ': ' + k);
     }
     expect(missing).toEqual([]);
+  });
+
+  it('keys still waiting for en.ts are only ever used behind has() with a fallback', () => {
+    for (const k of PENDING_KEYS) {
+      if (k in en) continue; // landed: drop it from PENDING_KEYS
+      const uses = Object.values(SOURCES).filter((src) => src.includes("'" + k + "'"));
+      expect(uses.length, k).toBeGreaterThan(0);
+      for (const src of uses) expect(src.includes("has('" + k + "')"), k + ' must be guarded by has()').toBe(true);
+    }
   });
 
   it('dynamic key families resolve for every id', () => {

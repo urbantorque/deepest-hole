@@ -25,9 +25,9 @@ import { Vis, add, button, h, testid } from './dom';
 import { HintViews } from './hints';
 import { Hub, type TabId } from './hub';
 import { Hud } from './hud';
-import { t } from './i18n';
+import { has, t } from './i18n';
 import { displayName, fillLeftovers, fmtClock, fmtCoins, tf, type Kit, type Params, type Tone } from './kit';
-import { GradeFlow, PanelStack, RecordBanner, Throttle } from './logic/core';
+import { GradeFlow, OVERTAKE_PASS, OVERTAKE_PASSED_BY, OvertakeBatch, PanelStack, RecordBanner, Throttle } from './logic/core';
 import { Ftue, HintBook, type FtueInput } from './logic/ftue';
 import { CaveInPanel } from './panels/caveIn';
 import { Cards } from './panels/cards';
@@ -86,6 +86,9 @@ export function createUi(ctx: Ctx): UiImpl {
   const ftue = new Ftue(book);
   const grade = new GradeFlow(1.6, 2.5);
   const record = new RecordBanner(10);
+  const overtakes = new OvertakeBatch();
+  /** Seconds left of the Gerald reveal camera moment (HUD bottom steps aside, cards wait). */
+  let revealLeft = 0;
   const panels = new PanelStack(
     () => ctx.gameplay,
     (panel, open) => ctx.bus.emit('ui:panel', { panel, open }),
@@ -108,7 +111,7 @@ export function createUi(ctx: Ctx): UiImpl {
   const pt = { x: 0, y: 0 };
   const probe: FtueInput = {
     panelOpen: false, hubOpen: false, riding: false, atSurface: true, inVoid: false, backpackFull: false, oreBeside: false,
-    coins: 0, dirtEggPrice: 0, blocksBroken: 0,
+    coins: 0, dirtEggPrice: 0, blocksBroken: 0, soldOnce: false, mechHint: false,
   };
 
   const isTouch = (): boolean => {
@@ -239,10 +242,13 @@ export function createUi(ctx: Ctx): UiImpl {
     probe.atSurface = p.atSurface;
     probe.inVoid = !p.atSurface && p.y >= ctx.balance.layers[6].startDepth;
     probe.backpackFull = cap > 0 && st.backpack.count >= cap;
-    probe.oreBeside = book.seen('dig') && !book.seen('sideways') ? oreBeside() : false;
+    // QA R1-02: the sideways tip waits for the first sell (coins earned), off the FTUE column.
+    probe.soldOnce = st.totalEarned > 0;
+    probe.oreBeside = probe.soldOnce && book.seen('dig') && !book.seen('sideways') ? oreBeside() : false;
     probe.coins = st.coins;
     probe.dirtEggPrice = probe.hubOpen && !book.seen('egg') ? ctx.pets.eggPrice('dirt') : 0;
     probe.blocksBroken = st.stats.blocksBroken;
+    probe.mechHint = v ? v.mech.pending : false;
     return probe;
   }
 
@@ -420,10 +426,11 @@ export function createUi(ctx: Ctx): UiImpl {
     });
 
     // rivals and events
+    // Overtake toasts are batched and rate-limited (QA R1-35); see flushOvertakes().
     bus.on('rival:overtake', (p) => {
       const crew = displayName(ctx.rivals.nameOf(p.crewId));
-      if (p.byPlayer) kit.toast('toast.overtook', { crew, bonus: fmtCoins(p.bonus) }, 'good');
-      else kit.toast('toast.overtaken', { crew }, 'warn');
+      if (p.byPlayer) overtakes.onPass(crew, p.bonus);
+      else overtakes.onPassedBy(crew);
     });
     bus.on('event:start', (p) => {
       if (v) v.banners.show(t('banner.event.' + p.kind), t('banner.event.' + p.kind + '.sub'));
@@ -439,6 +446,10 @@ export function createUi(ctx: Ctx): UiImpl {
     bus.on('gerald:seen', () => {
       if (v) v.banners.show(t('banner.gerald'), t('banner.gerald.sub'));
       kit.toast('toast.gerald', undefined, 'epic');
+      // The camera holds on his face with the miner low in frame: the bottom HUD steps aside
+      // and cards wait, so Gerald's scale reference stays visible (QA R1-17).
+      revealLeft = ctx.balance.gerald.revealHoldS;
+      if (v) v.root.classList.add('is-reveal');
     });
     bus.on('rebirth:request', () => {
       closeHub();
@@ -452,6 +463,20 @@ export function createUi(ctx: Ctx): UiImpl {
   }
 
   // ---- per-frame + throttled passes --------------------------------------------------------
+
+  /** Overtake toasts: one per gap, merged, never over a full panel (QA R1-35, R1-18). */
+  function flushOvertakes(dt: number, hold: boolean): void {
+    const due = overtakes.update(dt, uiTime, hold);
+    if (due === OVERTAKE_PASS) {
+      const bonus = fmtCoins(overtakes.bonus);
+      if (overtakes.passes > 1 && has('toast.overtookMany')) kit.toast('toast.overtookMany', { n: overtakes.passes, bonus }, 'good');
+      else kit.toast('toast.overtook', { crew: overtakes.passCrew, bonus }, 'good');
+      overtakes.clearPass();
+    } else if (due === OVERTAKE_PASSED_BY) {
+      kit.toast('toast.overtaken', { crew: overtakes.byCrew }, 'warn');
+      overtakes.clearPassedBy();
+    }
+  }
 
   let panelClass = false;
   /** The miner left the lawn again since the last arrival (don't pop the hub over them). */
@@ -583,9 +608,16 @@ export function createUi(ctx: Ctx): UiImpl {
       v.hud.frame(d);
       v.toasts.update(d);
       v.banners.update(d);
-      v.mech.update(d);
+      // Mechanic hints wait (and step back) while a surface line covers their slot (QA R1-13).
+      v.mech.update(d, v.bubble.showingSurface);
       v.bubble.update(d);
-      v.cards.update(d);
+      if (revealLeft > 0) {
+        revealLeft -= d;
+        if (revealLeft <= 0) v.root.classList.remove('is-reveal');
+      }
+      const busyScreen = panels.any() || adBusy || cinematic;
+      v.cards.update(d, busyScreen || revealLeft > 0);
+      flushOvertakes(d, busyScreen);
       v.returnCard.update(d);
       v.hatch.update(d);
       if (grade.update(d)) {

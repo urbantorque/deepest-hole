@@ -3,6 +3,10 @@
  * duplicates show "+coins"), room note card (scrawled note), Hole Certificate card (stamped), and
  * fossil-set-complete card. Non-blocking: they slide in on the right, one at a time, and leave on
  * their own (or on tap). Cards never stop gameplay (DECISIONS.md, Lane D).
+ * While `hold` is true (a full panel is open, an ad is up, or the camera is on Gerald) no card
+ * starts, and a card already showing goes back to the front of the queue (QA R1-35: cards used to
+ * play out unseen behind the hub). A hidden card is parked out of the layout (`dh-park`) once it
+ * has slid out, so it never pushes the return card around in the cards column.
  */
 import { FINDS } from '../../content/finds';
 import { FOSSIL_SETS } from '../../content/fossils';
@@ -45,6 +49,8 @@ export class Cards {
   private kind: CardKind | '' = '';
   private left = 0;
   private gap = 0;
+  private cur: CardItem | null = null;
+  private held = false;
 
   constructor(kit: Kit) {
     const doc = kit.doc;
@@ -69,6 +75,7 @@ export class Cards {
     });
     this.vis = new Vis(this.el);
     this.vis.set(false);
+    this.el.classList.add('dh-park');
     this.kicker = new TextSlot(kicker);
     this.title = new TextSlot(title);
     this.body = new TextSlot(body);
@@ -81,7 +88,7 @@ export class Cards {
   private push(it: CardItem): void {
     if (this.queue.length >= QUEUE_MAX) this.queue.shift();
     this.queue.push(it);
-    if (this.left <= 0 && this.gap <= 0) this.next();
+    if (this.left <= 0 && this.gap <= 0 && !this.held) this.next();
   }
 
   get busy(): boolean {
@@ -153,9 +160,13 @@ export class Cards {
     const it = this.queue.shift();
     if (!it) {
       this.left = 0;
+      this.cur = null;
       this.vis.set(false);
+      this.el.classList.add('dh-park');
       return;
     }
+    this.cur = it;
+    this.el.classList.remove('dh-park');
     if (this.kind !== it.kind) {
       this.el.classList.toggle('is-room', it.kind === 'room');
       this.el.classList.toggle('is-cert', it.kind === 'cert');
@@ -177,18 +188,35 @@ export class Cards {
     this.left = it.dur;
   }
 
-  update(dt: number): void {
+  /** hold: a full panel / ad / camera moment is up (see header). */
+  update(dt: number, hold = false): void {
+    this.held = hold;
     if (this.left > 0) {
+      if (hold && this.cur) {
+        // Put the card back at the front: it plays in full once the panel has closed.
+        this.queue.unshift(this.cur);
+        if (this.queue.length > QUEUE_MAX) this.queue.pop();
+        this.cur = null;
+        this.left = 0;
+        this.vis.set(false);
+        this.gap = 0.35;
+        return;
+      }
       this.left -= dt;
       if (this.left <= 0) {
         // brief gap so the slide-out reads before the next card slides in
         this.vis.set(false);
+        this.cur = null;
         this.gap = 0.35;
       }
       return;
     }
-    if (this.queue.length === 0) return;
-    this.gap -= dt;
-    if (this.gap <= 0) this.next();
+    if (this.gap > 0) {
+      this.gap -= dt;
+      if (this.gap > 0) return;
+      if (this.queue.length === 0) this.el.classList.add('dh-park'); // slid out: leave the layout
+    }
+    if (this.queue.length === 0 || hold) return;
+    this.next();
   }
 }

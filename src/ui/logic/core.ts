@@ -284,6 +284,60 @@ export class ReturnCardLogic {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Overtake toasts (QA R1-35): rate-limited and merged so the first minute is not a toast wall
+// ---------------------------------------------------------------------------------------------
+
+export const OVERTAKE_NONE = 0;
+export const OVERTAKE_PASS = 1;
+export const OVERTAKE_PASSED_BY = 2;
+
+/**
+ * Collects 'rival:overtake' events and releases at most one overtake toast per gap: 15 s in the
+ * first 2 minutes of a session (crews start shallow, so a new player passes several at once),
+ * 6 s after that. Passes made while waiting are merged into one "You passed N crews! +total"
+ * toast; being passed shows the latest crew. Nothing is released while `hold` is true (a full
+ * panel, an ad or the cinematic is up): the toast waits instead of covering the hub header.
+ * No allocation: fields are overwritten and read by the caller right after update() reports.
+ */
+export class OvertakeBatch {
+  passes = 0;
+  bonus = 0;
+  passCrew = '';
+  passedBy = 0;
+  byCrew = '';
+  private wait = 0;
+  constructor(
+    readonly earlyGapS = 15,
+    readonly gapS = 6,
+    readonly earlyWindowS = 120,
+  ) {}
+  onPass(crew: string, bonus: number): void {
+    this.passes++;
+    this.bonus += bonus > 0 && Number.isFinite(bonus) ? bonus : 0;
+    this.passCrew = crew;
+  }
+  onPassedBy(crew: string): void {
+    this.passedBy++;
+    this.byCrew = crew;
+  }
+  /** Advance; returns OVERTAKE_PASS / OVERTAKE_PASSED_BY when that toast is due now (then call clear*). */
+  update(dt: number, sessionS: number, hold: boolean): number {
+    if (this.wait > 0) this.wait -= dt > 0 ? dt : 0;
+    if (hold || this.wait > 0) return OVERTAKE_NONE;
+    const due = this.passes > 0 ? OVERTAKE_PASS : this.passedBy > 0 ? OVERTAKE_PASSED_BY : OVERTAKE_NONE;
+    if (due !== OVERTAKE_NONE) this.wait = sessionS < this.earlyWindowS ? this.earlyGapS : this.gapS;
+    return due;
+  }
+  clearPass(): void {
+    this.passes = 0;
+    this.bonus = 0;
+  }
+  clearPassedBy(): void {
+    this.passedBy = 0;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Formatting helpers
 // ---------------------------------------------------------------------------------------------
 

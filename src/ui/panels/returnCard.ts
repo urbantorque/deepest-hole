@@ -26,6 +26,8 @@ export class ReturnCard {
   private readonly collectLabel: TextSlot;
   private readonly pair = newPair();
   private readonly pairEl: HTMLElement;
+  /** Seconds until the collected card (sliding out) is parked out of the cards column layout. */
+  private parkIn = 0;
 
   constructor(
     private readonly kit: Kit,
@@ -58,6 +60,7 @@ export class ReturnCard {
     add(this.el, title, passed, notice, this.pairEl, timer);
     this.vis = new Vis(this.el);
     this.vis.set(false);
+    this.el.classList.add('dh-park');
     this.title = new TextSlot(titleTxt);
     this.titleVis = new Vis(title);
     this.passed = new TextSlot(passed);
@@ -78,6 +81,8 @@ export class ReturnCard {
     this.passed.set(names ? t('return.passed', { crews: names }) : '');
     this.passedVis.set(names.length > 0);
     this.collectLabel.set(c > 0 ? t('return.collect') : t('return.ok'));
+    this.parkIn = 0;
+    this.el.classList.remove('dh-park');
     this.vis.set(true);
     this.update10();
   }
@@ -102,6 +107,7 @@ export class ReturnCard {
     if (r.coins > 0 && ctx.state.coins === before) ctx.economy.addCoins(r.coins, 'offline');
     if (r.coins > 0) this.onCollected(r.coins, this.el);
     this.vis.set(false);
+    this.parkIn = 0.3; // after the slide-out
     return true;
   }
 
@@ -111,6 +117,10 @@ export class ReturnCard {
   }
 
   update(dt: number): void {
+    if (this.parkIn > 0) {
+      this.parkIn -= dt;
+      if (this.parkIn <= 0) this.el.classList.add('dh-park');
+    }
     if (!this.logic.active) return;
     if (this.logic.update(dt, this.kit.ctx.ads.busy)) this.collect(false);
   }
