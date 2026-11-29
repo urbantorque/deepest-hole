@@ -594,6 +594,7 @@ export const en: Record<string, string> = {
   'unit.m': '{n}m',
   'ui.someone': 'Someone',
   'ui.close': 'Close',
+  'cine.skip': 'Skip ▶',
 
   // --- HUD (SPEC §15) ---
   'hud.surface': 'Surface',

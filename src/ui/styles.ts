@@ -23,6 +23,8 @@ color:var(--ink);--ink:#fff4e2;--ink-dim:#e8d5b8;--ink-dark:#2a1a0c;--edge:#120b
 color-scheme:dark;-webkit-font-smoothing:antialiased;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 .dh-ui.is-touch{--tap:52px}
 .dh-ui.is-capture{display:none!important}
+.dh-ui.is-cinematic>*:not(.dh-cineskip):not(.dh-toasts){opacity:0!important;pointer-events:none!important;transition:opacity .3s}
+.dh-cineskip{position:absolute;z-index:8;right:calc(var(--pad) + var(--sar));bottom:calc(var(--pad) + var(--sab));pointer-events:auto;min-height:48px;padding:0 1.1em}
 .dh-ui *{box-sizing:border-box}
 .dh-ui .dh-off{visibility:hidden!important;opacity:0!important;pointer-events:none!important}
 .dh-ui .dh-gone{display:none!important}

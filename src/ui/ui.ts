@@ -21,7 +21,7 @@ import { isDiggable } from '../core/field';
 import { FOSSIL_SETS } from '../content/fossils';
 import { Board } from './board';
 import { InspectorBubble } from './bubble';
-import { Vis, add, h, testid } from './dom';
+import { Vis, add, button, h, testid } from './dom';
 import { HintViews } from './hints';
 import { Hub, type TabId } from './hub';
 import { Hud } from './hud';
@@ -430,6 +430,7 @@ export function createUi(ctx: Ctx): UiImpl {
   // ---- per-frame + throttled passes --------------------------------------------------------
 
   let panelClass = false;
+  let cinematic = false;
   function tick10(dt: number): void {
     if (!v) return;
     tickCount++;
@@ -506,6 +507,21 @@ export function createUi(ctx: Ctx): UiImpl {
       root.appendChild(busy);
       parts.busy = new Vis(busy);
       parts.busy.set(adBusy);
+      // Rebirth cinematic (SPEC §12: skippable): HUD steps aside, one Skip button.
+      const skip = testid(button(doc, 'dh-cineskip dh-off', t('cine.skip'), () => ctx.characters.skipCinematic(), kit.unlock), 'cinematic-skip');
+      root.appendChild(skip);
+      const skipVis = new Vis(skip);
+      skipVis.set(false);
+      ctx.bus.on('rebirth:cinematicStart', () => {
+        cinematic = true;
+        root.classList.add('is-cinematic');
+        skipVis.set(true);
+      });
+      ctx.bus.on('rebirth:done', () => {
+        cinematic = false;
+        root.classList.remove('is-cinematic');
+        skipVis.set(false);
+      });
 
       parts.hud.coinCount.snap(ctx.state.coins);
       record.startTrip(ctx.state.recordDepth);
@@ -516,6 +532,10 @@ export function createUi(ctx: Ctx): UiImpl {
       if (win) {
         win.addEventListener('keydown', (e: Event) => {
           const k = e as KeyboardEvent;
+          if (cinematic && (k.code === 'Escape' || k.code === 'Space' || k.code === 'Enter')) {
+            ctx.characters.skipCinematic();
+            return;
+          }
           if (k.key !== 'Escape' && k.code !== 'Escape') return;
           if (!v) return;
           if (v.hatch.open) v.hatch.skip();

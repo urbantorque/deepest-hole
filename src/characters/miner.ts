@@ -144,6 +144,7 @@ export class MinerModel {
   private turn = 0;
   private t = 0;
   private walkPhase = 0;
+  private liftZ = 0;
   private swing = 0;
   private blinkIn = 2.5;
   private blinkT = 0;
@@ -225,7 +226,10 @@ export class MinerModel {
       sx += 0.22 * o.squash;
     }
     this.body.scale.set(sx, sy, sx);
-    r.position.set(fx, fy + bob, 0);
+    // Riding the lift underground: on the cut face, matching the cage (src/render/fx.ts LIFT_FACE_Z).
+    const zWant = mode === 'lift' && fy < -1.5 && !o.active ? 0.62 : 0;
+    this.liftZ += (zWant - this.liftZ) * (1 - Math.exp(-10 * dt));
+    r.position.set(fx, fy + bob, this.liftZ);
     r.rotation.z = o.active ? o.spin : walking ? Math.sin(this.walkPhase) * 0.05 : 0;
 
     // Blink.

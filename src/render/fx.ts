@@ -32,6 +32,9 @@ import { LIN_RARITY } from './palette';
 const PICKUP_CAP = 64;
 const FUSE_CAP = 16;
 /** Pulley wheel height of the lift towers (surface.ts builds the towers to match). */
+/** z of a riding lift cage and miner underground: just in front of the cut plane (z 0.5). */
+export const LIFT_FACE_Z = 0.62;
+
 export const TOWER_WHEEL_Y = 4.45;
 const PARKED_CAGE_Y = 2.5;
 
@@ -98,6 +101,7 @@ export class LiftCage {
   readonly cage: Mesh;
   readonly cable: Mesh;
   private cageY = PARKED_CAGE_Y;
+  private cageZ = 0;
   private cageX = SURFACE_LAYOUT.liftTowerX;
 
   constructor(lit: Material) {
@@ -131,10 +135,14 @@ export class LiftCage {
     const cageRow = -this.cageY;
     this.group.visible = riding || (visibleNearSurface && Math.abs(cageRow - cameraRow) < 40);
     if (!this.group.visible) return;
-    this.cage.position.set(this.cageX, this.cageY, 0);
+    // Underground rides run on the cut face (like rival lifts), so the cage never vanishes inside
+    // rock when the column above the miner is not fully dug.
+    const zWant = riding && this.cageY < -1.5 ? LIFT_FACE_Z : 0;
+    this.cageZ += (zWant - this.cageZ) * (1 - Math.exp(-10 * dt));
+    this.cage.position.set(this.cageX, this.cageY, this.cageZ);
     const top = this.cageY + 0.72;
     const len = Math.max(0.05, TOWER_WHEEL_Y - top);
-    this.cable.position.set(this.cageX, top, 0);
+    this.cable.position.set(this.cageX, top, this.cageZ);
     this.cable.scale.set(1, len, 1);
   }
 }
