@@ -5,10 +5,15 @@
  * Rules (SPEC §11.2, §20.2):
  *  - At most one line per BALANCE.inspector.minGapS (20 s) of game time, for every line.
  *    Lines that arrive inside the gap wait in a small queue; milestone triggers (content table
- *    `milestone: true`, plus one-off find lines) jump ahead of normal ones. Stale queued lines
- *    expire (a "nice Legendary" 40 s later would be odd) or are dropped once they no longer fit
- *    (QA R1-05): an event line after its event ended, "ten metres" once the field is past 15 m,
- *    a layer line once the miner left that layer, a room line once the miner is away from it.
+ *    `milestone: true`) jump ahead of normal ones, and one-off find lines (insp.find.<key>) go
+ *    to the very front, so a find line plays at the next free slot (QA R1-12; the gap stays
+ *    strict). Stale queued lines expire (a "nice Legendary" 40 s later would be odd) or are
+ *    dropped once they no longer fit (QA R1-05): an event line after its event ended, "ten
+ *    metres" once the field is past 15 m, a layer line once the miner left that layer, a room
+ *    line once the miner is away from it. The queue is checked for stale lines at 4 Hz, when a
+ *    line is queued and right before a queued line is spoken, never on every step (QA R1-11).
+ *  - Pet-only variants (content table `petVariants`) are skipped while no pet is equipped, and
+ *    `noPetVariant` is said first instead (QA R1-14: idle 0 mentions pets).
  *  - Session opener (QA R1-05, SPEC §13 "first-dig line fires on the first break"): in a fresh
  *    hole (field < 10 m at boot) every other line waits in the queue until the first dig, so the
  *    first line of the session is the first-dig line even when the game boots mid-event.
@@ -49,6 +54,13 @@ export const INSPECTOR_TUNING = {
   depthLineSlackM: 5,
   /** A queued room line is dropped once the miner is more than this many rows from the room. */
   roomLineMaxRows: 10,
+  /**
+   * Queued one-off find lines live this long (QA R1-12): they go to the front of the queue, so
+   * they play at the next free slot, even with another find line ahead of them.
+   */
+  findTtlS: Math.max(BALANCE.inspector.milestoneTtlS, 2 * BALANCE.inspector.minGapS),
+  /** The queue's stale/expiry sweep runs at this period (s), not every step (QA R1-11). */
+  expireEveryS: 0.25,
   /** Hole Grade score -> letter boundaries (score < t[0] = D, ... >= t[3] = S). */
   gradeThresholds: BALANCE.inspector.gradeThresholds as readonly number[],
   /** Expected metres gained per full trip, by layer (normalises the depth part of the grade). */
@@ -117,6 +129,8 @@ interface Pending {
   used: boolean;
   trigger: string;
   milestone: boolean;
+  /** One-off find line: front of the queue, ahead of milestones (QA R1-12). */
+  front: boolean;
   params: Record<string, string | number> | undefined;
   atS: number;
   /** World row the line is about (room lines), or -1. */
@@ -142,7 +156,7 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
 
   const spoken = new Set<string>();
   const queue: Pending[] = [];
-  for (let i = 0; i < T.queueCap; i++) queue.push({ used: false, trigger: '', milestone: false, params: undefined, atS: 0, row: -1 });
+  for (let i = 0; i < T.queueCap; i++) queue.push({ used: false, trigger: '', milestone: false, front: false, params: undefined, atS: 0, row: -1 });
   // Trigger ids whose queued lines can go stale (looked up without building strings per step).
   const eventOf = new Map<string, EventKind>();
   // (Wendy's line is past tense, spoken on 'wendy:end': it never depends on the event still running.)
@@ -155,6 +169,8 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
   let showing = false;
   let lastSpokeS = Number.NEGATIVE_INFINITY;
   let muted = false;
+  /** Game seconds since the last periodic queue sweep (QA R1-11). */
+  let expireAcc = 0;
 
   // Session flags (a line set per session; variants make sure nothing repeats).
   let firstDigDone = false;
@@ -172,12 +188,22 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
 
   const now = (): number => ctx.clock.gameS;
 
-  /** Fill `cand` with the unused, existing line keys of a trigger. */
+  /** The player has at least one pet in an equip slot (state.equipped: pet id per slot, -1 = empty). */
+  function hasPet(): boolean {
+    const eq = ctx.state.equipped;
+    if (!eq) return false;
+    for (let i = 0; i < eq.length; i++) if (eq[i] >= 0) return true;
+    return false;
+  }
+
+  /** Fill `cand` with the unused, existing line keys of a trigger (pet-only lines need a pet). */
   function candidates(trigger: string): number {
     cand.length = 0;
     const def = table.get(trigger);
     if (def) {
+      const petOnly = def.petVariants && def.petVariants.length > 0 && !hasPet() ? def.petVariants : null;
       for (let n = 0; n < def.variants; n++) {
+        if (petOnly && petOnly.indexOf(n) >= 0) continue;
         const k = 'insp.' + trigger + '.' + n;
         if (!spoken.has(k) && hasKey(k)) cand.push(k);
       }
@@ -192,7 +218,12 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
   function isMilestone(trigger: string): boolean {
     const def = table.get(trigger);
     if (def) return def.milestone;
-    return trigger.startsWith('find.');
+    return isOneOffFind(trigger);
+  }
+
+  /** insp.find.<key>: a find's own one-off line (the 'find' trigger itself is the duplicates' pool). */
+  function isOneOffFind(trigger: string): boolean {
+    return !table.has(trigger) && trigger.startsWith('find.');
   }
 
   function canSpeak(): boolean {
@@ -214,10 +245,16 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     return cand.length === 1 ? cand[0] : cand[Math.floor(rng.next() * cand.length)];
   }
 
-  /** Variant that fits the current situation better than variant 0, or -1. */
+  /**
+   * Variant that fits the current situation better than variant 0, or -1. pick() only takes it
+   * while it is still unsaid (it must be in `cand`).
+   */
   function preferredVariant(trigger: string): number {
     // "firstDig" variant 3 is written for a fresh field after a rebirth.
     if (trigger === 'firstDig' && ctx.state.rebirths > 0) return 3;
+    // No pet yet: the pet-free twin of the seed line goes first (QA R1-14).
+    const def = table.get(trigger);
+    if (def && def.noPetVariant !== undefined && !hasPet()) return def.noPetVariant;
     return -1;
   }
 
@@ -238,8 +275,8 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
   }
 
   /**
-   * A queued line that no longer fits the moment (QA R1-05). No strings are built here: it runs
-   * every step while lines wait behind the session opener.
+   * A queued line that no longer fits the moment (QA R1-05). No strings are built here: the queue
+   * sweep runs it at 4 Hz while lines wait (behind the gap or the session opener).
    */
   function isStale(trigger: string, row: number): boolean {
     const p = ctx.player;
@@ -258,8 +295,15 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     return false;
   }
 
-  function enqueue(trigger: string, milestone: boolean, params: Record<string, string | number> | undefined, row: number): void {
+  /** Queue order: one-off find lines (2), then milestones (1), then normal lines (0). */
+  function rankOf(q: Pending): number {
+    return q.front ? 2 : q.milestone ? 1 : 0;
+  }
+
+  function enqueue(trigger: string, milestone: boolean, front: boolean, params: Record<string, string | number> | undefined, row: number): void {
+    expire();
     if (isStale(trigger, row)) return;
+    const rank = front ? 2 : milestone ? 1 : 0;
     let slot: Pending | null = null;
     for (const q of queue) if (q.used && q.trigger === trigger) slot = q;
     if (!slot) for (const q of queue) if (!q.used) {
@@ -267,37 +311,59 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
       break;
     }
     if (!slot) {
-      // Full: replace the oldest normal entry (milestones are never pushed out by normals).
-      let oldest: Pending | null = null;
-      for (const q of queue) if (!q.milestone && (!oldest || q.atS < oldest.atS)) oldest = q;
-      if (!oldest && milestone) for (const q of queue) if (!oldest || q.atS < oldest.atS) oldest = q;
-      if (!oldest || (oldest.milestone && !milestone)) return;
-      slot = oldest;
+      // Full: replace the lowest-ranked, oldest entry, never one that outranks the newcomer
+      // (milestones are never pushed out by normal lines, find lines by neither).
+      let victim: Pending | null = null;
+      for (const q of queue) {
+        if (!victim) victim = q;
+        else {
+          const rq = rankOf(q);
+          const rv = rankOf(victim);
+          if (rq < rv || (rq === rv && q.atS < victim.atS)) victim = q;
+        }
+      }
+      if (!victim || rankOf(victim) > rank) return;
+      slot = victim;
     }
     slot.used = true;
     slot.trigger = trigger;
     slot.milestone = milestone;
+    slot.front = front;
     slot.params = params;
     slot.atS = now();
     slot.row = row;
   }
 
+  /** True while any line waits in the queue (a few slots, no allocation). */
+  function anyQueued(): boolean {
+    for (let i = 0; i < queue.length; i++) if (queue[i].used) return true;
+    return false;
+  }
+
   /** Drop expired and stale queued lines (lines with no variants left are skipped when spoken). */
   function expire(): void {
     const t = now();
-    for (const q of queue) {
+    for (let i = 0; i < queue.length; i++) {
+      const q = queue[i];
       if (!q.used) continue;
-      const ttl = q.milestone ? T.milestoneTtlS : T.normalTtlS;
+      const ttl = q.front ? T.findTtlS : q.milestone ? T.milestoneTtlS : T.normalTtlS;
       if (t - q.atS > ttl || isStale(q.trigger, q.row)) q.used = false;
     }
   }
 
-  /** Best queued entry: milestones first, then oldest. */
+  /** Best queued entry: one-off find lines first, then milestones, then the oldest. */
   function nextQueued(): Pending | null {
     let best: Pending | null = null;
-    for (const q of queue) {
+    for (let i = 0; i < queue.length; i++) {
+      const q = queue[i];
       if (!q.used) continue;
-      if (!best || (q.milestone && !best.milestone) || (q.milestone === best.milestone && q.atS < best.atS)) best = q;
+      if (!best) {
+        best = q;
+        continue;
+      }
+      const rq = rankOf(q);
+      const rb = rankOf(best);
+      if (rq > rb || (rq === rb && q.atS < best.atS)) best = q;
     }
     return best;
   }
@@ -308,7 +374,7 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     if (candidates(trigger) === 0) return false;
     // Before the session's first dig in a fresh hole, only the first-dig line may open.
     if (canSpeak() && (!openerPending || trigger === 'firstDig')) return speak(trigger, milestone, params);
-    enqueue(trigger, milestone, params, row);
+    enqueue(trigger, milestone, isOneOffFind(trigger), params, row);
     return false;
   }
 
@@ -515,7 +581,7 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
 
   const api: InspectorImpl = {
     spoken,
-    update(_dt: number): void {
+    update(dt: number): void {
       const t = now();
       if (showing && t >= cur.untilS) showing = false;
       // Safety net: never stay muted once no cinematic is running.
@@ -532,10 +598,17 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
       }
       // The opener only waits for a fresh hole's first dig (a teleport past 10 m ends the wait).
       if (openerPending && (firstDigDone || ctx.state.fieldMaxDepth >= 10)) openerPending = false;
-      if (!canSpeak()) return;
+      // Periodic sweep of stale / expired lines (4 Hz, not every step: QA R1-11).
+      if (dt > 0) expireAcc += dt;
+      if (expireAcc >= T.expireEveryS) {
+        expireAcc -= T.expireEveryS;
+        if (expireAcc >= T.expireEveryS) expireAcc = 0; // a long step: no backlog of sweeps
+        if (anyQueued()) expire();
+      }
+      if (!canSpeak() || openerPending || !anyQueued()) return;
+      // About to speak from the queue: drop what no longer fits first.
       expire();
-      if (openerPending) return;
-      // Milestones first, then the oldest; a line with no variants left is skipped.
+      // Find lines first, then milestones, then the oldest; a line with no variants left is skipped.
       for (let guard = 0; guard < queue.length; guard++) {
         const q = nextQueued();
         if (!q) return;

@@ -9,6 +9,10 @@
  *            at the bottom, and Wendy's tunnels (ring of the last few, revealed as her head passes);
  *  - `crew`  (lit, slightly emissive so a crew reads in the dark): badge colour strip, miner body +
  *            helmet in crew colour, lift cage bars and cable.
+ * Gerald's cavern (rows cavernTopRow .. +cavernRows) is open air across the field: shafts and lift
+ * cables stop at its roof and resume below its floor, cages park at the roof when they cannot hang
+ * below the floor and are hidden while riding through it, so nothing crosses Gerald's face (QA
+ * R1-20). Only a crew whose depth lies inside the cavern stands on its floor.
  * Only the part within ±VIEW_ROWS of the camera is emitted; instances are packed every frame
  * (mesh.count), writing matrices/colours straight into the attribute arrays: zero allocations.
  * Built lazily on the first update (ctx.render.scene / createLitMaterial exist by then).
@@ -38,6 +42,8 @@ export interface RivalSource {
 /** Gerald's cavern rows are open air: rival shafts stop at its roof and resume below its floor. */
 const CAVERN_TOP = BALANCE.gerald.cavernTopRow;
 const CAVERN_END = BALANCE.gerald.cavernTopRow + BALANCE.gerald.cavernRows;
+/** Rows a parked lift cage needs below its shaft bottom's top (cage ~1.2 rows tall). */
+const CAGE_ROWS = 1.2;
 const N = RIVAL_LANES.length;
 const Z = 0.512;
 const SHAFT_W = 3;
@@ -340,20 +346,35 @@ export function createRivalRender(ctx: Ctx, src: RivalSource): RivalRender {
         const bottom = depth > CAVERN_TOP && depth < CAVERN_END ? -CAVERN_END : -depth;
         // Loose dirt at the bottom of the shaft.
         if (bottom + 0.2 >= viewBot && bottom <= viewTop) darkBox(cx, bottom + 0.1, Z + 0.006, SHAFT_W - RIM_W * 2, 0.2, C_DIRT);
-        // Lift cage + cable (right side of the shaft).
-        const cyCage = cageY(i, -bottom);
+        // Lift cage + cable (right side of the shaft). Nothing of the lift is ever drawn inside
+        // Gerald's cavern (QA R1-20: cables crossed his face in the reveal, the cinematic and the
+        // hero shot): a crew whose cage cannot hang below the cavern floor parks it at the roof,
+        // the cable stops at the roof and resumes below the floor, and a riding cage is hidden
+        // while it passes through the open cavern.
+        const cageDepth = depth > CAVERN_TOP && depth < CAVERN_END + CAGE_ROWS ? CAVERN_TOP : depth;
+        const cyCage = cageY(i, cageDepth);
         const cageX = cx + 0.75;
-        if (cyCage - 0.6 <= viewTop && cyCage + 0.6 >= viewBot) {
+        const cageHidden = cyCage - 0.55 < -CAVERN_TOP && cyCage + 0.55 > -CAVERN_END;
+        if (!cageHidden && cyCage - 0.6 <= viewTop && cyCage + 0.6 >= viewBot) {
           crewBox(cageX, cyCage + 0.55, Z + 0.02, 0.92, 0.07, 0.06, C_STEEL.r, C_STEEL.g, C_STEEL.b);
           crewBox(cageX, cyCage - 0.55, Z + 0.02, 0.92, 0.07, 0.06, C_STEEL.r, C_STEEL.g, C_STEEL.b);
           crewBox(cageX - 0.43, cyCage, Z + 0.02, 0.07, 1.1, 0.06, C_STEEL.r, C_STEEL.g, C_STEEL.b);
           crewBox(cageX + 0.43, cyCage, Z + 0.02, 0.07, 1.1, 0.06, C_STEEL.r, C_STEEL.g, C_STEEL.b);
         }
+        const cageTop = cyCage + 0.58;
+        // Upper cable: from the head frame down to the cage, never past the cavern roof.
         const cableTop = Math.min(0.8, viewTop);
-        const cableBot = Math.max(cyCage + 0.58, viewBot);
+        const cableBot = Math.max(cageTop, -CAVERN_TOP, viewBot);
         if (cableTop > cableBot) crewBox(cageX, (cableTop + cableBot) * 0.5, Z + 0.015, 0.04, cableTop - cableBot, 0.02, C_CABLE.r, C_CABLE.g, C_CABLE.b);
-        // The miner: digging at the bottom, or riding in the cage.
+        // Lower cable: a cage below the cavern floor hangs from the floor down.
+        if (cageTop < -CAVERN_END) {
+          const lowTop = Math.min(-CAVERN_END, viewTop);
+          const lowBot = Math.max(cageTop, viewBot);
+          if (lowTop > lowBot) crewBox(cageX, (lowTop + lowBot) * 0.5, Z + 0.015, 0.04, lowTop - lowBot, 0.02, C_CABLE.r, C_CABLE.g, C_CABLE.b);
+        }
+        // The miner: digging at the bottom, or riding in the cage (hidden with it in the cavern).
         const riding = phase[i] !== 0;
+        if (riding && cageHidden) continue;
         const mx = riding ? cageX : cx - 0.55;
         const bob = riding ? 0 : Math.abs(Math.sin(time * 6 + i * 1.7)) * 0.06;
         const my = riding ? cyCage - 0.18 : bottom + 0.2 + 0.3 + bob;

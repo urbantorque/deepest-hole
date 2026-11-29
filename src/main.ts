@@ -11,13 +11,13 @@
 import { BALANCE } from './config/balance';
 import type { Ctx } from './core/context';
 import { SPAWN_X, depthOfRow, rowOfDepth } from './core/field';
-import type { EventKind } from './core/ids';
+import { RARITY, SPECIAL, type EventKind } from './core/ids';
 import { FixedLoop } from './core/loop';
 import { GameClock } from './core/time';
 import { createGame } from './game';
 import { createPlatform } from './platform/platform';
 import { createSessionShell } from './platform/session';
-import { setLocale } from './ui/i18n';
+import { setLocale, t } from './ui/i18n';
 
 /** Per-frame JS timings for the e2e perf probe (ring buffer, no allocation per frame). */
 class PerfProbe {
@@ -60,6 +60,9 @@ async function boot(): Promise<void> {
 
   const canvas = document.getElementById('game') as HTMLCanvasElement;
   const uiRoot = document.getElementById('ui') as HTMLElement;
+  // Player-visible strings come from the string table (QA R1-21), not index.html.
+  document.title = t('ui.title');
+  canvas.setAttribute('aria-label', t('ui.playfield'));
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   ctx.render.init(canvas);
   ctx.input.init(canvas);
@@ -149,23 +152,65 @@ async function boot(): Promise<void> {
 }
 
 /**
+ * Hero-shot ore beside the shaft (QA R1-20): [columns from SPAWN_X, rows from the miner's row,
+ * rarity], rarity -1 = a crystal cluster. The pet pocket (SPAWN_X + 1) and the shaft stay clear.
+ */
+const CAPTURE_GLINTS: readonly (readonly [number, number, number])[] = [
+  [-1, -2, RARITY.Legendary],
+  [2, -1, RARITY.Epic],
+  [2, 1, RARITY.Mythic],
+  [-3, -2, RARITY.Rare],
+  [-2, 0, -1],
+];
+
+/**
+ * Rival depths for the hero shot, by rival index (lanes 0, 1, 2, 4, 5, 6, 7). The neighbours
+ * (lanes 2 and 4) dig just above the cavern roof beside the miner, as do lanes 0 and 6 (seen on
+ * wide screens). Lanes 1, 5 and 7 are inside the cavern: their crews stand on its floor (below the
+ * frame) and their lifts park at the roof, so no cable crosses Gerald's face (QA R1-20).
+ */
+const CAPTURE_RIVAL_DEPTHS: readonly number[] = [998, 1004, 997, 999, 1011, 996, 1007];
+
+/**
  * ?capture=1 hero shot (SPEC §21): the cutaway with several shafts, glowing ore, a pet, and Gerald's
  * sleeping face filling the bottom of the frame. Uses a throwaway state (no save) and a paused sim.
+ * The miner stands two rows above the cavern roof, so the camera fit (CameraRig.frameCapture)
+ * frames him, his pet and Gerald's face tightly.
  */
 function stageCapture(ctx: Ctx): void {
   const s = ctx.state;
-  const bottom = BALANCE.gerald.cavernTopRow - 5;
+  const bottom = BALANCE.gerald.cavernTopRow - 2;
   for (let y = bottom - 26; y <= bottom; y++) ctx.world.breakCell(SPAWN_X, y, 'debug');
+  // A 4-row pocket beside the shaft for the pet.
   for (let y = bottom - 3; y <= bottom; y++) ctx.world.breakCell(SPAWN_X + 1, y, 'debug');
   ctx.player.teleport(SPAWN_X, bottom);
   s.recordDepth = s.fieldMaxDepth = depthOfRow(bottom);
   // A Legendary Mole Pup trots beside the miner.
   s.pets.push({ id: 9001, species: 0, rarity: 4, stars: 0 });
   s.equipped[0] = 9001;
-  // Rival shafts reach into Gerald's cavern on both sides (rows() initialises the crews first).
+  // Glowing ore (SPEC §21): the generator puts little Rare+ ore in these few rows, so the capture
+  // dresses a handful of solid cells beside the shaft through the world's cell lookup, which the
+  // renderer samples. Capture only: the state is throwaway, nothing is saved and the sim is paused.
+  const world = ctx.world;
+  const baseGetCell = world.getCell.bind(world);
+  world.getCell = (x, y, out) => {
+    baseGetCell(x, y, out);
+    if (y < bottom - 3 || y > bottom + 1 || !out.solid || !out.diggable || out.special !== SPECIAL.None || out.roomId >= 0) return out;
+    for (let i = 0; i < CAPTURE_GLINTS.length; i++) {
+      const g = CAPTURE_GLINTS[i];
+      if (x !== SPAWN_X + g[0] || y !== bottom + g[1]) continue;
+      if (g[2] < 0) {
+        out.special = SPECIAL.Crystal;
+        out.crystalColor = 1;
+        out.ore = RARITY.Epic;
+      } else out.ore = g[2];
+      break;
+    }
+    return out;
+  };
+  // Rival shafts on both sides (rows() initialises the crews first).
   ctx.rivals.rows();
-  const d = [1004, 992, 1009, 1006, 997, 1012, 988];
-  for (let i = 0; i < d.length; i++) s.rivals.depths[i] = d[i];
+  for (let i = 0; i < CAPTURE_RIVAL_DEPTHS.length; i++) s.rivals.depths[i] = CAPTURE_RIVAL_DEPTHS[i];
   ctx.gameplay.block('capture');
 }
 

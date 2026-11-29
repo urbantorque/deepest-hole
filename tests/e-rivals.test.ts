@@ -4,11 +4,12 @@
  * expected curve, overtakes (+ bonus), offline advance, the board model, new fields after rebirth,
  * and the rival shaft renderer stays within its instance budget.
  */
+import type { InstancedMesh } from 'three';
 import { describe, expect, it } from 'vitest';
 import { BALANCE } from '../src/config/balance';
 import type { EconomyApi, EventsApi } from '../src/core/contracts';
 import type { GameEvents } from '../src/core/events';
-import { PLAYER_LANE, fieldSeed } from '../src/core/field';
+import { PLAYER_LANE, RIVAL_LANES, fieldSeed, laneCenterX } from '../src/core/field';
 import { createInitialState } from '../src/core/state';
 import { createTestCtx, noopEconomy, noopEvents } from '../src/core/testing';
 import { CREWS } from '../src/rivals/crews';
@@ -174,8 +175,11 @@ describe('overtakes', () => {
     // Every other crew far ahead, so only the target changes places with you.
     for (let i = 0; i < 7; i++) if (i !== target && i !== rivals.nemesis) ctx.state.rivals.depths[i] = 100;
     ctx.state.fieldMaxDepth = Math.floor(rivals.depthOf(target)) + 2;
-    ctx.clock.advance(1 / 60);
-    rivals.update(1 / 60);
+    // Overtakes are checked at 5 Hz (QA R1-11): the pass shows within one check period.
+    for (let i = 0; i < Math.ceil(T.overtakeCheckEveryS * 60) + 1; i++) {
+      ctx.clock.advance(1 / 60);
+      rivals.update(1 / 60);
+    }
     expect(overtakes.length).toBe(1);
     expect(overtakes[0].crewId).toBe(target);
     expect(overtakes[0].byPlayer).toBe(true);
@@ -193,6 +197,31 @@ describe('overtakes', () => {
     expect(back.length).toBe(1);
     expect(back[0].bonus).toBe(0);
     expect(coins.length).toBe(1);
+  });
+
+  it('checks at 5 Hz (QA R1-11): a pass fires exactly once, within one check period', () => {
+    const { ctx, rivals, overtakes } = rig();
+    rivals.update(0);
+    const target = [0, 1, 2, 3, 4, 5, 6].filter((i) => i !== rivals.nemesis).sort((a, b) => rivals.depthOf(a) - rivals.depthOf(b))[0];
+    for (let i = 0; i < 7; i++) if (i !== target && i !== rivals.nemesis) ctx.state.rivals.depths[i] = 300;
+    ctx.state.fieldMaxDepth = Math.floor(rivals.depthOf(target)) + 30; // well past it for the whole test
+    const period = Math.ceil(T.overtakeCheckEveryS * 60);
+    let firstStep = -1;
+    for (let s = 1; s <= 60 * 30; s++) {
+      ctx.clock.advance(1 / 60);
+      rivals.update(1 / 60);
+      if (firstStep < 0 && overtakes.length > 0) firstStep = s;
+    }
+    expect(overtakes.length).toBe(1);
+    expect(overtakes[0].crewId).toBe(target);
+    expect(overtakes[0].byPlayer).toBe(true);
+    // Not on the very first step (not checked every step), but within one check period.
+    expect(firstStep).toBeGreaterThan(1);
+    expect(firstStep).toBeLessThanOrEqual(period + 1);
+    // A long frame (dt over the period) checks once and builds no backlog.
+    ctx.state.rivals.depths[target] = ctx.state.fieldMaxDepth + 5;
+    for (let s = 0; s < 3; s++) rivals.update(T.overtakeCrewCooldownS);
+    expect(overtakes.filter((o) => o.crewId === target && !o.byPlayer).length).toBe(1);
   });
 
   it('rate-limits a burst (debug teleport past every crew) into spaced toasts', () => {
@@ -403,5 +432,65 @@ describe('rival shafts renderer', () => {
     ctx.render.camera.position.set(25, -10, 20);
     for (let i = 0; i < 60 * 120; i++) rivals.frame(1 / 60);
     expect(rr.counts()[1]).toBeLessThanOrEqual(112);
+  });
+
+  it("never draws a lift through Gerald's cavern (QA R1-20): cables split at roof and floor", () => {
+    const { ctx, rivals } = rig({ render: true });
+    rivals.update(0);
+    const top = BALANCE.gerald.cavernTopRow;
+    const end = top + BALANCE.gerald.cavernRows;
+    // Below the cavern, inside it, just above it, and just under its floor.
+    const depths = [end + 16, top + 4, top - 3, end + 26, top + 11, end - 0.5, end + 0.6];
+    for (let i = 0; i < 7; i++) ctx.state.rivals.depths[i] = depths[i];
+    const camY = -(top + 7);
+    ctx.render.camera.position.set(25, camY, 20);
+    rivals.frame(1 / 60); // every lift is still parked (first ride after 4 s or more)
+    const meshes = ctx.render.scene.children.filter((c) => c.name === 'rivalShafts' || c.name === 'rivalCrews') as InstancedMesh[];
+    const crewMesh = meshes.find((m) => m.name === 'rivalCrews')!;
+    const boxes = (m: InstancedMesh) => {
+      const a = m.instanceMatrix.array as Float32Array;
+      const out: { x: number; y: number; sx: number; sy: number }[] = [];
+      for (let i = 0; i < m.count; i++) out.push({ x: a[i * 16 + 12], y: a[i * 16 + 13], sx: a[i * 16], sy: a[i * 16 + 5] });
+      return out;
+    };
+    const cageX = (i: number) => laneCenterX(RIVAL_LANES[i]) + 0.5 + 0.75;
+    const cables = (i: number) =>
+      boxes(crewMesh)
+        .filter((b) => Math.abs(b.x - cageX(i)) < 1e-3 && Math.abs(b.sx - 0.04) < 1e-3)
+        .map((b) => ({ top: b.y + b.sy / 2, bot: b.y - b.sy / 2 }))
+        .sort((p, q) => q.top - p.top);
+    // A cage below the floor: one cable down to the roof, one from the floor down to the cage.
+    const deep = cables(0);
+    expect(deep.length).toBe(2);
+    expect(deep[0].top).toBeCloseTo(camY + 28, 2);
+    expect(deep[0].bot).toBeCloseTo(-top, 2);
+    expect(deep[1].top).toBeCloseTo(-end, 2);
+    expect(deep[1].bot).toBeCloseTo(-depths[0] + 0.6 + 0.58, 2);
+    // A crew inside the cavern (and one whose cage cannot fit under the floor) parks at the roof.
+    for (const i of [1, 5, 6]) {
+      const c = cables(i);
+      expect(c.length, `crew ${i}`).toBe(1);
+      expect(c[0].bot, `crew ${i}`).toBeCloseTo(-top + 0.6 + 0.58, 2);
+    }
+    // The crew inside the cavern stands on its floor.
+    const minerX = laneCenterX(RIVAL_LANES[1]) + 0.5 - 0.55;
+    const miner = boxes(crewMesh).find((b) => Math.abs(b.x - minerX) < 1e-3 && Math.abs(b.sx - 0.38) < 1e-3)!;
+    expect(miner.y - miner.sy / 2).toBeGreaterThanOrEqual(-end);
+    expect(miner.y - miner.sy / 2).toBeLessThan(-end + 0.3);
+    // Three minutes of lifts riding up and down: nothing of any crew or shaft is ever drawn across
+    // the cavern (only the cavern crews' miners stand on its floor, below Gerald's face).
+    let checked = 0;
+    for (let f = 0; f < 30 * 180; f++) {
+      rivals.frame(1 / 30);
+      for (const m of meshes) {
+        for (const b of boxes(m)) {
+          const lo = b.y - b.sy / 2;
+          const hi = b.y + b.sy / 2;
+          if (lo < -top - 0.05 && hi > -end + 1.5) throw new Error(`${m.name} box at y ${lo.toFixed(2)}..${hi.toFixed(2)} crosses the cavern (frame ${f})`);
+          checked++;
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(1000);
   });
 });

@@ -288,3 +288,177 @@ describe('Inspector timing (QA R1-05): the first-dig line opens the session; sta
     expect(said.map((s) => s.key)).toEqual(['insp.firstDig.0', 'insp.a.0', 'insp.layer.clay.0']);
   });
 });
+
+describe('Inspector pet lines (QA R1-14): pet-only variants wait for a pet', () => {
+  const PETS: InspectorTrigger[] = [
+    ...TRIGGERS,
+    { id: 'idle', variants: 8, milestone: false, petVariants: [0], noPetVariant: 7 },
+    { id: 'welcomeBack', variants: 3, milestone: true, petVariants: [0] },
+  ];
+  const PET_KEYS = new Set(KEYS);
+  for (const t of PETS) for (let n = 0; n < t.variants; n++) PET_KEYS.add(`insp.${t.id}.${n}`);
+
+  /** Goes idle `n` times underground (60 s without input each); returns the idle keys said. */
+  function idleLines(s: ReturnType<typeof setup>, n: number): string[] {
+    s.ctx.player.teleport(25, 30);
+    const input = s.ctx.input as { lastActivityS: number };
+    for (let i = 0; i < n; i++) {
+      input.lastActivityS = s.ctx.clock.gameS;
+      s.step(BALANCE.inspector.idleS + 1);
+    }
+    return s.said.map((x) => x.key).filter((k) => k.startsWith('insp.idle.'));
+  }
+
+  it('with no pet equipped, idle never says variant 0 and says the pet-free twin (7) first', () => {
+    const s = setup({ triggers: PETS, keys: PET_KEYS });
+    expect(s.ctx.state.equipped.every((id) => id < 0)).toBe(true);
+    const idle = idleLines(s, 9);
+    expect(idle[0]).toBe('insp.idle.7');
+    expect(idle).not.toContain('insp.idle.0');
+    expect(idle.length).toBe(7); // variants 1..7 once each, then the trigger is exhausted
+    expect(new Set(idle).size).toBe(idle.length);
+  });
+
+  it('with a pet equipped, the seed line (variant 0) comes first', () => {
+    const s = setup({ triggers: PETS, keys: PET_KEYS });
+    s.ctx.state.equipped[0] = 5;
+    expect(idleLines(s, 1)).toEqual(['insp.idle.0']);
+  });
+
+  it('equipping a pet later unlocks the pet line', () => {
+    const s = setup({ triggers: PETS, keys: PET_KEYS });
+    expect(idleLines(s, 1)).toEqual(['insp.idle.7']);
+    s.ctx.state.equipped[1] = 3;
+    expect(idleLines(s, 1)).toEqual(['insp.idle.7', 'insp.idle.0']);
+  });
+
+  it('welcomeBack skips its pet line while no pet is equipped', () => {
+    const s = setup({ triggers: PETS, keys: PET_KEYS });
+    s.ctx.bus.emit('offline:earnings', { coins: 10, awayS: 600, cappedS: 600, passedBy: [] });
+    expect(s.said.length).toBe(1);
+    expect(s.said[0].key).toMatch(/^insp\.welcomeBack\.[12]$/);
+  });
+
+  it('on the real content table, a pet-less player first hears the pet-free idle line', async () => {
+    const { INSPECTOR_TRIGGERS } = await import('../src/content/inspector');
+    const { has } = await import('../src/ui/i18n');
+    const def = INSPECTOR_TRIGGERS.find((t) => t.id === 'idle')!;
+    expect(def.noPetVariant).toBeDefined();
+    expect(def.petVariants).toContain(0);
+    expect(has('insp.idle.' + def.noPetVariant)).toBe(true);
+    const ctx = createTestCtx();
+    ctx.state.fieldMaxDepth = 40; // a returning player: no session opener
+    const insp = createInspector(ctx, { seed: 3 });
+    const said: string[] = [];
+    ctx.bus.on('inspector:say', (p) => said.push(p.key));
+    ctx.player.teleport(25, 30);
+    for (let i = 0; i < 61 * 60; i++) {
+      ctx.clock.advance(1 / 60);
+      insp.update(1 / 60);
+    }
+    expect(said).toEqual(['insp.idle.' + def.noPetVariant]);
+  });
+});
+
+describe('Inspector one-off find lines (QA R1-12): front of the queue, the 20 s gap stays strict', () => {
+  const FIND_KEYS = new Set(KEYS);
+  FIND_KEYS.add('insp.find.carKeys'); // FINDS[1]
+  const found = (id: number) => ({ id, duplicate: false, coins: 0, x: 25, y: 6 });
+
+  it('a queued find line plays at the next free slot, ahead of older milestones and normal lines', () => {
+    const { ctx, insp, said, step } = setup({ keys: FIND_KEYS });
+    expect(insp.trigger('a')).toBe(true); // 0 s
+    step(11);
+    expect(insp.trigger('m')).toBe(false); // milestone, queued at 11 s
+    expect(insp.trigger('b')).toBe(false); // normal, queued at 11 s
+    step(1);
+    ctx.bus.emit('find:found', found(0)); // 12 s: waits for the gap, but at the front
+    step(8.1);
+    expect(said.map((s) => s.key)).toEqual(['insp.a.0', 'insp.find.rubberDuck']);
+    expect(said[1].priority).toBe(true);
+    expect(said[1].t).toBeGreaterThanOrEqual(BALANCE.inspector.minGapS - 1e-6);
+    expect(said[1].t).toBeLessThan(BALANCE.inspector.minGapS + 0.1);
+    step(20);
+    // The milestone follows at the next free slot; the normal line has expired by then.
+    expect(said.map((s) => s.key)).toEqual(['insp.a.0', 'insp.find.rubberDuck', 'insp.m.0']);
+    for (let i = 1; i < said.length; i++) expect(said[i].t - said[i - 1].t).toBeGreaterThanOrEqual(BALANCE.inspector.minGapS - 1e-6);
+  });
+
+  it('two finds inside one gap both play, one per free slot, oldest first', () => {
+    const { ctx, insp, said, step } = setup({ keys: FIND_KEYS });
+    expect(insp.trigger('a')).toBe(true);
+    step(1);
+    ctx.bus.emit('find:found', found(0));
+    step(1);
+    ctx.bus.emit('find:found', found(1));
+    step(45);
+    expect(said.map((s) => s.key)).toEqual(['insp.a.0', 'insp.find.rubberDuck', 'insp.find.carKeys']);
+    expect(said[2].t - said[1].t).toBeGreaterThanOrEqual(BALANCE.inspector.minGapS - 1e-6);
+    expect(said[2].t).toBeLessThan(2 * BALANCE.inspector.minGapS + 0.1);
+  });
+
+  it('find lines never break the gap, even in a burst of milestones', () => {
+    const { ctx, insp, said, step } = setup({ keys: FIND_KEYS });
+    const ids = ['m', 'certificate', 'a', 'm', 'b'];
+    let foundAt = -1;
+    for (let i = 0; i < 200; i++) {
+      insp.trigger(ids[i % ids.length]);
+      if (i === 30) {
+        foundAt = ctx.clock.gameS;
+        ctx.bus.emit('find:found', found(0));
+      }
+      if (i === 31) ctx.bus.emit('find:found', found(1));
+      step(0.5);
+    }
+    const keys = said.map((s) => s.key);
+    const duck = keys.indexOf('insp.find.rubberDuck');
+    expect(duck).toBeGreaterThan(0);
+    // Nothing jumps the find lines: they are the next two lines after the finds.
+    expect(keys[duck + 1]).toBe('insp.find.carKeys');
+    expect(said[duck].t - foundAt).toBeLessThanOrEqual(BALANCE.inspector.minGapS + 1e-6);
+    for (let i = 1; i < said.length; i++) expect(said[i].t - said[i - 1].t).toBeGreaterThanOrEqual(BALANCE.inspector.minGapS - 1e-6);
+  });
+});
+
+describe('Inspector queue sweep (QA R1-11): stale checks at 4 Hz, not every step', () => {
+  const EV: InspectorTrigger[] = [...TRIGGERS, { id: 'firstDig', variants: 2, milestone: true }, { id: 'event.goldRush', variants: 2, milestone: false }];
+  const EV_KEYS = new Set(KEYS);
+  for (const t of EV) for (let n = 0; n < t.variants; n++) EV_KEYS.add(`insp.${t.id}.${n}`);
+
+  it('a line waiting behind the session opener is checked a few times a second, not every step', () => {
+    const { ctx, said, step } = setup({ opener: true, triggers: EV, keys: EV_KEYS });
+    let calls = 0;
+    ctx.events.isActive = (k) => {
+      calls++;
+      return k === 'goldRush';
+    };
+    ctx.bus.emit('event:start', { kind: 'goldRush', endsAt: 90_000 });
+    calls = 0;
+    step(2); // 120 steps
+    expect(calls).toBeGreaterThan(0);
+    expect(calls).toBeLessThanOrEqual(2 / INSPECTOR_TUNING.expireEveryS + 1);
+    ctx.bus.emit('block:broken', DIG_BREAK);
+    expect(said.map((s) => s.key)).toEqual(['insp.firstDig.0']);
+  });
+
+  it('an empty queue is never swept, and a line gone stale is still never spoken', () => {
+    const { ctx, insp, said, step } = setup({ triggers: EV, keys: EV_KEYS });
+    let calls = 0;
+    let live = true;
+    ctx.events.isActive = (k) => {
+      calls++;
+      return live && k === 'goldRush';
+    };
+    step(30);
+    expect(calls).toBe(0);
+    expect(insp.trigger('a')).toBe(true); // 30 s
+    step(11);
+    ctx.bus.emit('event:start', { kind: 'goldRush', endsAt: 90_000 }); // 41 s: fresh until 51 s
+    step(8.95);
+    live = false; // ends just before the gap does (50 s): the line is dropped, never spoken
+    step(10);
+    expect(said.map((s) => s.key)).toEqual(['insp.firstDig.0', 'insp.a.0']); // firstDig: setup's dig at 0 s
+    // ~9 s of waiting at 4 Hz (not 540 per-step checks).
+    expect(calls).toBeLessThan(9 / INSPECTOR_TUNING.expireEveryS + 6);
+  });
+});

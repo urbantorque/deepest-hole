@@ -13,6 +13,7 @@
  *    + offlineMaxLeadM (QA R1-24); advanceOffline() returns the names of crews that passed you.
  *  - Overtakes compare whole metres (as the board shows them): 'rival:overtake' (+ a small coin
  *    bonus when you pass a crew), rate-limited per crew and globally so the toasts stay readable.
+ *    They are checked at 5 Hz (RIVAL_TUNING.overtakeCheckEveryS), not every step (QA R1-11).
  *  - Player hole depth = state.fieldMaxDepth (riding up to sell never drops you down the board).
  * Allocation-free per step; rows() reuses its 8 row objects (read them, don't keep them).
  */
@@ -45,6 +46,8 @@ export const RIVAL_TUNING = {
   overtakeGapS: BALANCE.rivals.overtakeGapS,
   /** Crews start a field this far into their curve (s): already digging when you spawn. */
   startTauS: BALANCE.rivals.startTauS,
+  /** Overtakes are checked at this period (5 Hz), not every step (QA R1-11). */
+  overtakeCheckEveryS: 0.2,
   /** Board colour of your row. */
   playerColor: 0xffd24a,
 } as const;
@@ -163,6 +166,8 @@ export function createRivals(ctx: Ctx, opts: { render?: boolean } = {}): RivalsI
   let leadPhase = 0;
   /** Seconds of rival simulation this session (noise, lead drift, overtake spacing). */
   let simS = 0;
+  /** Seconds since the last overtake check (checked at 5 Hz, QA R1-11). */
+  let overtakeAcc = 0;
   const offBefore = new Float64Array(N);
   const offStart = new Float64Array(N);
   let bound: RivalState | null = null;
@@ -299,7 +304,14 @@ export function createRivals(ctx: Ctx, opts: { render?: boolean } = {}): RivalsI
       const nem = r.nemesis;
       r.depths[nem] = nemesisStep(r.depths[nem], p, nemesisLead(gs, leadPhase, tuning), dt, tuning);
       r.lastUpdate = ctx.clock.now();
-      detectOvertakes(r, p, gs);
+      // Overtakes at 5 Hz (QA R1-11): the ahead flags flip once per pass whenever it is checked,
+      // so each pass still fires exactly once, at most one check period late.
+      if (dt > 0) overtakeAcc += dt;
+      if (overtakeAcc >= T.overtakeCheckEveryS - 1e-9) {
+        overtakeAcc -= T.overtakeCheckEveryS;
+        if (overtakeAcc < 0 || overtakeAcc >= T.overtakeCheckEveryS) overtakeAcc = 0;
+        detectOvertakes(r, p, gs);
+      }
       if (renderer && !framesDriven) renderer.update(dt);
     },
 
