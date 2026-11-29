@@ -17,7 +17,8 @@ import { Group, Mesh, type Material } from 'three';
 import type { Ctx } from '../core/context';
 import type { GameEvents } from '../core/events';
 import { SPAWN_X } from '../core/field';
-import { GERALD_BODY, GERALD_FACE, bodySurfaceZ, buildGeraldHat, buildGeraldParts } from './geraldModel';
+import type { IdleJobs } from '../render/idle';
+import { GERALD_BODY, GERALD_FACE, bodySurfaceZ, buildGeraldHat, buildGeraldParts, type GeraldParts } from './geraldModel';
 
 /** Lane F tunables (requested for BALANCE in CONTRACT_CHANGES.md; same values). */
 export const GERALD_TUNING = {
@@ -30,6 +31,8 @@ export const GERALD_TUNING = {
   syncHoldS: BALANCE.gerald.syncHoldS,
   /** Camera rows around the cavern where Gerald exists. */
   nearAboveRows: 34,
+  /** His geometry is built in idle time once the camera is this many rows above the cavern (QA R1-11). */
+  prebuildRows: 260,
   nearBelowRows: 40,
   /** Reveal focus on his face. */
   revealHoldS: BALANCE.gerald.revealHoldS,
@@ -64,8 +67,16 @@ export class Gerald {
   private readonly root: { x: number; y: number; z: number };
 
   private mat: Material | null = null;
+  private parts: GeraldParts | null = null;
+  private prepQueued = false;
+  private readonly prepare = (): void => {
+    if (!this.parts) this.parts = buildGeraldParts();
+  };
 
-  constructor(private readonly ctx: Ctx) {
+  constructor(
+    private readonly ctx: Ctx,
+    private readonly jobs: IdleJobs | null = null,
+  ) {
     const G = ctx.balance.gerald;
     this.root = geraldRoot(G.cavernTopRow, G.cavernRows);
     const bus = ctx.bus;
@@ -124,9 +135,15 @@ export class Gerald {
     return Math.max(0.2, Math.min(1, 1.3 - d / 40));
   }
 
+  /** Geometry is ready (built ahead of the reveal). */
+  get prepared(): boolean {
+    return this.parts !== null;
+  }
+
   private build(): void {
     if (this.group || !this.mat) return;
-    const parts = buildGeraldParts();
+    this.prepare(); // a teleport can beat the idle build
+    const parts = this.parts as GeraldParts;
     const g = new Group();
     g.name = 'gerald';
     g.position.set(this.root.x, this.root.y, this.root.z);
@@ -199,6 +216,11 @@ export class Gerald {
       camY = 0;
     }
     const top = -G.cavernTopRow;
+    // QA R1-11: build him in idle time on the way down, not in the frame of the reveal.
+    if (!this.parts && !this.prepQueued && this.jobs && camY < top + GERALD_TUNING.prebuildRows) {
+      this.prepQueued = true;
+      this.jobs.add(this.prepare);
+    }
     const near = this.forceVisible || (camY < top + GERALD_TUNING.nearAboveRows && camY > top - G.cavernRows - GERALD_TUNING.nearBelowRows);
     if (near) this.build();
     if (this.group) this.group.visible = near;

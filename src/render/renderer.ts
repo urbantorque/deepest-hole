@@ -7,7 +7,20 @@
  * zero allocations in render(). The WebGLRenderer is created in init(canvas); before that (and in
  * Node tests) render() still runs the whole update path, it just skips the GPU draw.
  */
-import { AmbientLight, Color, DirectionalLight, Group, Mesh, Scene, Vector3, WebGLRenderer, type Material } from 'three';
+import {
+  AmbientLight,
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  DirectionalLight,
+  Group,
+  InstancedMesh,
+  Mesh,
+  Scene,
+  Vector3,
+  WebGLRenderer,
+  type Material,
+} from 'three';
 import type { Ctx } from '../core/context';
 import type { CellInfo, ParticlesApi, RenderApi, RoomPlacement } from '../core/contracts';
 import { DIG_MAX_X, DIG_MIN_X, FIELD_COLS, PLAYER_LANE, RIVAL_LANES, SPAWN_X, layerOfRow } from '../core/field';
@@ -18,6 +31,7 @@ import { buildCavernGeometry } from './cavern';
 import { ChunkManager } from './chunks';
 import { Blobs, CrackOverlay, LiftCage } from './fx';
 import { ContentLayer } from './gems';
+import { IdleJobs, browserIdle } from './idle';
 import { createLampUniforms, createLitMaterial, createTerrainMaterial, MAX_LIGHTS } from './materials';
 import type { CellSampler } from './mesher';
 import { CRYSTAL_COLORS, FAULT_GLOW, LIN_AMBIENT, LIN_BG, LAYER_PALETTES, blockColorHex } from './palette';
@@ -31,12 +45,40 @@ const COOL = new Color(0.95, 0.99, 1.1);
 const WHITE = new Color(1, 1, 1);
 const SUN_WARM = new Color(0xffe2a0);
 const PI = Math.PI;
+/** Gerald's cavern shell is built in idle time once the camera is this many rows above it. */
+export const CAVERN_PREBUILD_ROWS = 240;
+/** Hero shot framing: rows shown above the miner's centre, and Gerald's chin above the cavern floor. */
+export const CAPTURE_HEADROOM = 3.2;
+export const CAPTURE_CHIN_ABOVE_FLOOR = 4.2;
+/** Hero shot lighting: lamp pool radius around the miner, and the light floor elsewhere. */
+const CAPTURE_LAMP_RADIUS = 7;
+const CAPTURE_MIN_LIGHT = 0.5;
+/** The hero shot fits the miner when he is staged within this many rows above the cavern roof. */
+const CAPTURE_STAGE_ROWS = 24;
 
 export interface RenderInternals {
   chunks: ChunkManager;
   rig: CameraRig;
   particles: Particles;
   contents: ContentLayer;
+  /** Idle-time one-off builds (QA R1-11). */
+  jobs: IdleJobs;
+  /** The cavern shell geometry is built (ahead of need). */
+  cavernReady(): boolean;
+  /** GPU programs compiled so far (perf checks; 0 without WebGL). */
+  programs(): number;
+}
+
+/**
+ * A tiny triangle with position/normal/colour (the attribute layout every lit model uses), for the
+ * program warm-up meshes.
+ */
+function warmGeometry(): BufferGeometry {
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array([0, 0, -50, 0.01, 0, -50, 0, 0.01, -50]), 3));
+  g.setAttribute('normal', new BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), 3));
+  g.setAttribute('color', new BufferAttribute(new Float32Array([1, 1, 1, 1, 1, 1, 1, 1, 1]), 3));
+  return g;
 }
 
 export function createRender(ctx: Ctx): RenderApi & { readonly internals: RenderInternals } {
@@ -72,6 +114,12 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
   const surface = new Surface(propsMat);
   scene.add(surface.group);
   let cavern: Mesh | null = null;
+  let cavernGeo: BufferGeometry | null = null;
+  let cavernQueued = false;
+  const jobs = new IdleJobs(browserIdle(1000));
+  let warmed = false;
+  /** Warm-up meshes stay referenced (removing them must not release their programs). */
+  let warmGroup: Group | null = null;
 
   const ambientLight = new AmbientLight(0xffffff, 0.52 * PI);
   const sun = new DirectionalLight(0xffffff, 0.78 * PI);
@@ -399,11 +447,13 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     const p = ctx.player;
     let target = ctx.economy.lampRadius() + ctx.mechanics.lampBonus();
     if (!Number.isFinite(target) || target <= 0) target = 3;
-    if (capture) target = 16;
+    // Hero shot (QA R1-20): a lamp pool around the miner so the ore and crystals around it glint
+    // in the dimmer rock (glints only show outside the lamp); Gerald is lit by his cavern light.
+    if (capture) target = CAPTURE_LAMP_RADIUS;
     lamp.radius += (target - lamp.radius) * (1 - Math.exp(-5 * dt));
     // Hero shot: light the framed cutaway, not wherever the miner happens to stand.
-    lamp.x = capture ? rig.tx : p.renderX;
-    lamp.y = capture ? rig.ty : p.renderY;
+    lamp.x = p.renderX;
+    lamp.y = p.renderY;
     uniforms.uLampPos.value.set(lamp.x, lamp.y);
     uniforms.uLampRadius.value = lamp.radius;
     const heat = Math.max(ctx.mechanics.heat01(), fxHeat);
@@ -416,7 +466,7 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     const layer = layerOfRow(Math.floor(row));
     const k = 1 - Math.exp(-2 * dt);
     let ml = LAYER_PALETTES[layer].minLight;
-    if (capture) ml = Math.max(ml, 0.42);
+    if (capture) ml = Math.max(ml, CAPTURE_MIN_LIGHT);
     minLight += (ml - minLight) * k;
     uniforms.uMinLight.value = minLight;
     if (surfaceVisible) bgTarget.copy(SKY_CLEAR);
@@ -428,16 +478,56 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     if (gl) gl.setClearColor(bg, 1);
   }
 
+  const buildCavern = (): void => {
+    if (!cavernGeo) cavernGeo = buildCavernGeometry(G.cavernTopRow, G.cavernRows);
+  };
+
   function updateCavern(): void {
     const mid = G.cavernTopRow + G.cavernRows * 0.5;
     const near = Math.abs(rig.centerRow - mid) < rig.viewRows * 2 + G.cavernRows;
+    // QA R1-11: build the shell in idle time long before the reveal, not in the frame it appears.
+    if (!cavernGeo && !cavernQueued && rig.centerRow > G.cavernTopRow - CAVERN_PREBUILD_ROWS) {
+      cavernQueued = true;
+      jobs.add(buildCavern);
+    }
     if (near && !cavern) {
-      cavern = new Mesh(buildCavernGeometry(G.cavernTopRow, G.cavernRows), terrainMat);
+      buildCavern(); // teleports (debug, hero shot) can arrive before the idle build ran
+      cavern = new Mesh(cavernGeo as BufferGeometry, terrainMat);
       cavern.name = 'gerald-cavern';
       cavern.matrixAutoUpdate = false;
       scene.add(cavern);
     }
     if (cavern) cavern.visible = near;
+  }
+
+  /**
+   * QA R1-11: compile every GPU program the session will need at the first frame (behind the
+   * loading screen) instead of the first time each kind of object shows up. Everything already in
+   * the scene is covered by renderer.compile (it walks invisible objects too); the warm group adds
+   * the variants that only appear later: instanced lit meshes (pets) and instanced lit meshes with
+   * per-instance colour (Wendy, rival lifts). Gerald and room props use the plain lit program.
+   */
+  function warmPrograms(): void {
+    warmed = true;
+    if (!gl) return;
+    if (!warmGroup) {
+      const geo = warmGeometry();
+      const lit = createLitMaterial(uniforms);
+      const im = new InstancedMesh(geo, lit, 1);
+      const imc = new InstancedMesh(geo, lit, 1);
+      imc.setColorAt(0, WHITE);
+      warmGroup = new Group();
+      warmGroup.name = 'program-warmup';
+      warmGroup.visible = false;
+      warmGroup.add(im, imc);
+    }
+    scene.add(warmGroup);
+    try {
+      gl.compile(scene, rig.camera);
+    } catch (err) {
+      console.warn('[render] program warm-up failed', err);
+    }
+    scene.remove(warmGroup);
   }
 
   function updateDpr(frameMs: number, dt: number): void {
@@ -458,12 +548,21 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     if (resizePending) applySize();
     updateDpr(frameMs, dt);
     chunks.setSeed(ctx.world.seed);
+    jobs.tick();
 
     const p = ctx.player;
     camIn.px = p.renderX;
     camIn.py = p.renderY;
     camIn.dt = dt;
     camIn.realTime = realTime;
+    // Hero shot (QA R1-20): from just above the staged miner down to Gerald's chin (when the miner
+    // is staged near the cavern roof, as main.ts does; otherwise the rig's default framing).
+    if (capture) {
+      const top = p.renderY + CAPTURE_HEADROOM;
+      if (top < -(G.cavernTopRow - CAPTURE_STAGE_ROWS) && top > -G.cavernTopRow) {
+        rig.frameCapture(SPAWN_X + 0.5, top, -(G.cavernTopRow + G.cavernRows) + CAPTURE_CHIN_ABOVE_FLOOR);
+      }
+    }
     updateWendyFocus();
     rig.update(camIn);
     const centerRow = rig.centerRow;
@@ -508,7 +607,15 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     camera: rig.camera,
     particles: publicParticles,
     lamp,
-    internals: { chunks, rig, particles, contents },
+    internals: {
+      chunks,
+      rig,
+      particles,
+      contents,
+      jobs,
+      cavernReady: () => cavernGeo !== null,
+      programs: () => (gl ? gl.info.programs?.length ?? 0 : 0),
+    },
 
     init(canvas: HTMLCanvasElement): void {
       canvasEl = canvas;
@@ -544,6 +651,8 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     render(_alpha: number, frameMs: number): void {
       if (typeof document !== 'undefined' && document.hidden) return;
       frame(frameMs);
+      // First frame (systems have added their models by now): compile all programs up front.
+      if (!warmed) warmPrograms();
       if (gl) gl.render(scene, rig.camera);
     },
 

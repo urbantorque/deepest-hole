@@ -43,7 +43,7 @@ function tremolo(e: AudioEngine, v: Voice, dest: AudioNode, type: OscillatorType
 }
 
 /** Small random variation, deterministic (own PRNG: never touches gameplay rolls). */
-function jitter(e: AudioEngine, amount: number): number {
+export function jitter(e: AudioEngine, amount: number): number {
   return 1 - amount + e.rng.next() * amount * 2;
 }
 
@@ -54,32 +54,45 @@ const HIT_HZ: readonly number[] = [380, 520, 1500, 1100, 2600, 850, 1700];
 const HIT_Q: readonly number[] = [1.5, 2, 3, 2.6, 4, 2.2, 1.4];
 const BREAK_LP: readonly number[] = [900, 1100, 2600, 2000, 3800, 1800, 2400];
 
-/** Dig hit ('block:hit'): filtered noise, pitch by layer and hardness, a little higher as the block gives. */
-export function digHit(e: AudioEngine, layer: number, hardness: number, progress: number): Voice | null {
+/** Dig-hit pitch factor for hardness and break progress (baked hits replay at this playback rate). */
+export function digHitRate(hardness: number, progress: number): number {
+  const hard = 1 + 0.12 * Math.log2(hardness > 1 ? hardness : 1);
+  return hard * (1 + 0.25 * clamp(progress, 0, 1));
+}
+
+/**
+ * Dig hit ('block:hit'): filtered noise, pitch by layer and hardness, a little higher as the block
+ * gives. `jit` false renders the plain recipe (the baked version; audio.ts adds the jitter as rate).
+ */
+export function digHit(e: AudioEngine, layer: number, hardness: number, progress: number, jit = true): Voice | null {
   const v = e.voice(BUS.sfx, PRIO.hit, e.t0());
   if (!v) return null;
   const t = v.start;
   const L = layerIdx(layer);
-  const j = jitter(e, 0.06);
-  const hard = 1 + 0.12 * Math.log2(hardness > 1 ? hardness : 1);
-  const hz = HIT_HZ[L] * hard * (1 + 0.25 * clamp(progress, 0, 1)) * j;
+  const j = jit ? jitter(e, 0.06) : 1;
+  const hz = HIT_HZ[L] * digHitRate(hardness, progress) * j;
   e.burst(v, t, 'bandpass', hz, HIT_Q[L], 0.001, 0.13, 0.05);
   if (L <= LAYER.Clay) e.tone(v, 'sine', 150 * j, t, 0.002, 0.07, 0.05, undefined, 90, 0.05);
   else e.tone(v, 'triangle', hz, t, 0.001, 0.022 * loudness(hz), 0.035);
   return v;
 }
 
+/** Glassy shatter (crystal, frost geode) instead of crunch + thump. */
+export function breakShatters(special: number): boolean {
+  return special === SPECIAL.Crystal || special === SPECIAL.Frost;
+}
+
 /** Block break ('block:broken'): crunch + thump; glassy shatter for crystals and frost geodes. */
-export function blockBreak(e: AudioEngine, layer: number, special: number, volume: number): Voice | null {
+export function blockBreak(e: AudioEngine, layer: number, special: number, volume: number, jit = true): Voice | null {
   const v = e.voice(BUS.sfx, PRIO.low, e.t0());
   if (!v) return null;
   const t = v.start;
   const L = layerIdx(layer);
-  const j = jitter(e, 0.08);
+  const j = jit ? jitter(e, 0.08) : 1;
   const lp = BREAK_LP[L] * j;
   e.burst(v, t, 'lowpass', lp, 0.9, 0.002, 0.22 * volume, 0.14, undefined, lp * 0.35);
   e.tone(v, 'sine', 150 * j, t, 0.002, 0.18 * volume, 0.12, undefined, 60, 0.1);
-  if (special === SPECIAL.Crystal || special === SPECIAL.Frost) {
+  if (breakShatters(special)) {
     e.burst(v, t, 'highpass', 3500, 0.8, 0.001, 0.1 * volume, 0.22);
     for (let i = 0; i < 3; i++) e.tone(v, 'sine', 2600 + e.rng.next() * 1800, t + 0.02 + i * 0.03, 0.001, 0.035 * volume, 0.12);
   } else if (L >= LAYER.Stone) {

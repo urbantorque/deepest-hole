@@ -225,3 +225,41 @@ export class FakeAudioContext {
 export function fakeContextFactory(fake: FakeAudioContext): () => AudioContext {
   return () => fake as unknown as AudioContext;
 }
+
+/**
+ * Fake OfflineAudioContext for the SoundBank (bank.ts) tests: records the graph like the fake
+ * realtime context and "renders" a buffer whose audible part spans [0.01 s, min(end, length)), so
+ * trimming can be checked.
+ */
+export class FakeOfflineAudioContext extends FakeAudioContext {
+  rendered = false;
+  /** Seconds of audible fake output (default: the whole render minus the lead-in). */
+  audibleS = -1;
+  constructor(
+    readonly channels: number,
+    readonly length: number,
+    sampleRate: number,
+  ) {
+    super(sampleRate);
+  }
+  startRendering(): Promise<FakeBuffer> {
+    if (this.rendered) return Promise.reject(new Error('startRendering twice'));
+    this.rendered = true;
+    const b = new FakeBuffer(this.channels, this.length, this.sampleRate);
+    const d = b.getChannelData(0);
+    const a = Math.floor(0.01 * this.sampleRate);
+    const end = this.audibleS >= 0 ? Math.min(this.length, a + Math.floor(this.audibleS * this.sampleRate)) : this.length;
+    for (let i = a; i < end; i++) d[i] = 0.25 * Math.sin(i * 0.3);
+    return Promise.resolve(b);
+  }
+}
+
+/** OfflineFactory over fakes; `made` lists every offline context created (inspect graphs). */
+export function fakeOfflineFactory(made: FakeOfflineAudioContext[] = [], audibleS = -1): (ch: number, len: number, sr: number) => OfflineAudioContext {
+  return (ch, len, sr) => {
+    const c = new FakeOfflineAudioContext(ch, len, sr);
+    c.audibleS = audibleS;
+    made.push(c);
+    return c as unknown as OfflineAudioContext;
+  };
+}

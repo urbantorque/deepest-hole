@@ -85,6 +85,14 @@ function copyU32(dst: Uint32Array, src: Uint32Array, n: number): void {
   for (let i = 0; i < n; i++) dst[i] = src[i];
 }
 
+/** Flag the first `n` array elements for upload (a fresh buffer uploads whole on first use anyway). */
+function markUsed(a: BufferAttribute, n: number): void {
+  a.clearUpdateRanges();
+  if (n <= 0) return;
+  a.addUpdateRange(0, n);
+  a.needsUpdate = true;
+}
+
 export class ChunkManager {
   readonly active: Chunk[] = [];
   private readonly pool: Chunk[] = [];
@@ -287,12 +295,14 @@ export class ChunkManager {
     copyF32(glow.array as Float32Array, b.glow, nv);
     copyF32(phase.array as Float32Array, b.phase, nv);
     copyU32(idx.array as Uint32Array, b.idx, ni);
-    pos.needsUpdate = true;
-    nor.needsUpdate = true;
-    col.needsUpdate = true;
-    glow.needsUpdate = true;
-    phase.needsUpdate = true;
-    idx.needsUpdate = true;
+    // Upload only the used part of the (capacity-sized) buffers (QA R1-11: a rebuild used to send
+    // every attribute's full capacity to the GPU).
+    markUsed(pos, nv * 3);
+    markUsed(nor, nv * 3);
+    markUsed(col, nv * 3);
+    markUsed(glow, nv);
+    markUsed(phase, nv);
+    markUsed(idx, ni);
     g.setDrawRange(0, ni);
     const s = g.boundingSphere as Sphere;
     const half = this.opts.chunkRows * 0.5;

@@ -3,6 +3,7 @@
  * rebirth orchestration order + refusal before geraldSeen + skip, Gerald's reveal and knocking,
  * every pet model builds, the models animate without throwing.
  */
+import { InstancedMesh, Matrix4, Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { createCharacters } from '../src/characters/characters';
 import { CINEMATIC } from '../src/characters/cinematic';
@@ -195,5 +196,60 @@ describe('Gerald behaviour (SPEC §12)', () => {
     expect(names).toContain('miner');
     expect(names).toContain('gerald');
     expect(names).toContain('inspector');
+  });
+});
+
+describe('Phase 4 perf + framing (QA R1-11, R1-20)', () => {
+  it("Gerald's geometry is built in idle time on the way down, before he is on screen", () => {
+    const ctx = createTestCtx();
+    const ch = createCharacters(ctx);
+    ch.init();
+    const g = ch.internals.gerald;
+    const top = -BALANCE.gerald.cavernTopRow;
+    ctx.render.camera.position.set(25, top + 600, 20);
+    for (let i = 0; i < 5; i++) ch.update(1 / 60, 1);
+    expect(g.prepared).toBe(false);
+    // ~200 rows above the cavern: queued, then built by the next idle tick (inline in Node).
+    ctx.render.camera.position.set(25, top + 200, 20);
+    ch.update(1 / 60, 1);
+    ch.update(1 / 60, 1);
+    expect(g.prepared).toBe(true);
+    expect(g.exists).toBe(false);
+    // Near the cavern he only has to be added to the scene.
+    ctx.render.camera.position.set(25, top - 5, 20);
+    ch.update(1 / 60, 1);
+    expect(g.exists).toBe(true);
+  });
+
+  it("Wendy's geometry is prepared in idle time after init, not on her first pass", () => {
+    const ctx = createTestCtx();
+    const ch = createCharacters(ctx);
+    ch.init();
+    expect(ch.internals.wendy?.prepared).toBe(false);
+    ch.update(1 / 60, 1);
+    expect(ch.internals.wendy?.prepared).toBe(true);
+  });
+
+  it('in the ?capture=1 hero shot the pet sits beside the miner, bigger and forward', () => {
+    const ctx = createTestCtx();
+    ctx.flags.capture = true;
+    ctx.pets.equippedPets = () => [{ id: 9001, species: 0, rarity: 4, stars: 0 }];
+    const ch = createCharacters(ctx);
+    ch.init();
+    for (let i = 0; i < 10; i++) ch.update(1 / 60, 1);
+    let pet: InstancedMesh | null = null;
+    ctx.render.scene.traverse((o) => {
+      if (o.name.startsWith('pet-') && o instanceof InstancedMesh) pet = o;
+    });
+    expect(pet).not.toBeNull();
+    const m = new Matrix4();
+    const p = pet as unknown as InstancedMesh;
+    expect(p.count).toBe(1);
+    p.getMatrixAt(0, m);
+    const pos = new Vector3();
+    const scl = new Vector3();
+    m.decompose(pos, new Quaternion(), scl);
+    expect(pos.x - ctx.player.renderX).toBeGreaterThan(0.6);
+    expect(scl.x).toBeGreaterThan(1.5);
   });
 });

@@ -55,6 +55,8 @@ export function buildWendySegment(): import('three').BufferGeometry {
 export class Wendy {
   private head: Mesh | null = null;
   private body: InstancedMesh | null = null;
+  private headGeo: import('three').BufferGeometry | null = null;
+  private segGeo: import('three').BufferGeometry | null = null;
   private phase = 0;
   private dirtT = 0;
   private readonly m = new Matrix4();
@@ -67,11 +69,22 @@ export class Wendy {
     private readonly mat: Material | null,
   ) {}
 
+  /** Build her geometry ahead of her first pass (idle time, QA R1-11). */
+  prepare(): void {
+    if (!this.headGeo) this.headGeo = buildWendyHead();
+    if (!this.segGeo) this.segGeo = buildWendySegment();
+  }
+
+  get prepared(): boolean {
+    return this.headGeo !== null && this.segGeo !== null;
+  }
+
   private build(): void {
     if (this.head || !this.mat) return;
-    this.head = new Mesh(buildWendyHead(), this.mat);
+    this.prepare();
+    this.head = new Mesh(this.headGeo as import('three').BufferGeometry, this.mat);
     this.head.name = 'wendy-head';
-    this.body = new InstancedMesh(buildWendySegment(), this.mat, WENDY_SEGMENTS);
+    this.body = new InstancedMesh(this.segGeo as import('three').BufferGeometry, this.mat, WENDY_SEGMENTS);
     this.body.name = 'wendy-body';
     this.body.frustumCulled = false;
     const c = new Color();

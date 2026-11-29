@@ -44,6 +44,8 @@ export interface Voice {
   start: number;
   end: number;
   prio: number;
+  /** Bus the voice plays on. */
+  bus: BusId;
   /** 0 free, 1 playing, 2 releasing (stolen or faded out early). */
   phase: 0 | 1 | 2;
   serial: number;
@@ -75,6 +77,8 @@ export class AudioEngine {
   readonly rng = new Rng(0x51e5);
   private failed = false;
   private muted = false;
+  /** Bound to an OfflineAudioContext for a bake (bank.ts): voices start while it is not 'running'. */
+  private offline = false;
   private master: GainNode | null = null;
   private muteGain: GainNode | null = null;
   private readonly buses: GainNode[] = [];
@@ -84,7 +88,7 @@ export class AudioEngine {
   private serial = 0;
 
   constructor(private readonly factory: ContextFactory) {
-    for (let i = 0; i < ENGINE.poolSize; i++) this.pool.push({ out: null, srcs: [], start: 0, end: 0, prio: 0, phase: 0, serial: 0 });
+    for (let i = 0; i < ENGINE.poolSize; i++) this.pool.push({ out: null, srcs: [], start: 0, end: 0, prio: 0, bus: BUS.music, phase: 0, serial: 0 });
   }
 
   /** A context exists (it may still be suspended until a user gesture). */
@@ -188,7 +192,51 @@ export class AudioEngine {
     this.brown = this.noiseBuffer(ac, 2, true);
   }
 
-  private noiseBuffer(ac: AudioContext, seconds: number, brown: boolean): AudioBuffer {
+  /**
+   * Bake mode (bank.ts): render into `ac` (an OfflineAudioContext). Every bus is one unity gain into
+   * the destination: bus levels, reverb, compression and mute are applied by the live graph the
+   * baked buffer is later played into. Noise buffers are shared across bakes when given.
+   */
+  bindOffline(ac: BaseAudioContext, white: AudioBuffer | null, brown: AudioBuffer | null): void {
+    this.ac = ac as AudioContext;
+    this.offline = true;
+    this.failed = false;
+    this.muted = false;
+    this.master = null;
+    this.muteGain = null;
+    const g = ac.createGain();
+    g.connect(ac.destination);
+    this.buses.length = 0;
+    for (let i = 0; i < ENGINE.busGain.length; i++) this.buses.push(g);
+    this.white = white ?? this.noiseBuffer(ac, 1, false);
+    this.brown = brown ?? this.noiseBuffer(ac, 2, true);
+    for (let i = 0; i < this.pool.length; i++) {
+      const v = this.pool[i];
+      v.out = null;
+      v.srcs.length = 0;
+      v.phase = 0;
+    }
+  }
+
+  /** Drop the bake context (the engine keeps its noise buffers). */
+  unbindOffline(): void {
+    if (!this.offline) return;
+    this.ac = null;
+    this.buses.length = 0;
+    for (let i = 0; i < this.pool.length; i++) {
+      const v = this.pool[i];
+      v.out = null;
+      v.srcs.length = 0;
+      v.phase = 0;
+    }
+  }
+
+  /** The shared white/brown noise buffers (null before a graph exists). */
+  noiseBuffers(): { white: AudioBuffer | null; brown: AudioBuffer | null } {
+    return { white: this.white, brown: this.brown };
+  }
+
+  private noiseBuffer(ac: BaseAudioContext, seconds: number, brown: boolean): AudioBuffer {
     const n = Math.max(1, Math.floor(ac.sampleRate * seconds));
     const b = ac.createBuffer(1, n, ac.sampleRate);
     const d = b.getChannelData(0);
@@ -204,7 +252,7 @@ export class AudioEngine {
   }
 
   /** Stereo cave reverb: decaying noise with a soft early build-up. */
-  private impulse(ac: AudioContext, seconds: number): AudioBuffer {
+  private impulse(ac: BaseAudioContext, seconds: number): AudioBuffer {
     const n = Math.max(1, Math.floor(ac.sampleRate * seconds));
     const b = ac.createBuffer(2, n, ac.sampleRate);
     for (let c = 0; c < 2; c++) {
@@ -293,7 +341,7 @@ export class AudioEngine {
    */
   voice(bus: BusId, prio: number, t0: number): Voice | null {
     const ac = this.ac;
-    if (!ac || this.muted || ac.state !== 'running') return null;
+    if (!ac || this.muted || (!this.offline && ac.state !== 'running')) return null;
     const now = ac.currentTime;
     this.reclaim();
     if (this.playing() >= ENGINE.maxVoices) this.steal(now);
@@ -324,6 +372,7 @@ export class AudioEngine {
     v.start = t0 > now ? t0 : now;
     v.end = v.start;
     v.prio = prio;
+    v.bus = bus;
     v.phase = 1;
     v.serial = ++this.serial;
     this.created++;
@@ -435,6 +484,27 @@ export class AudioEngine {
     v.srcs.push(o);
     if (t1 + 0.02 > v.end) v.end = t1 + 0.02;
     return o;
+  }
+
+  /**
+   * Play a pre-rendered buffer (bank.ts) on `v`: ONE source node instead of the 5-100 nodes of the
+   * live recipe. `rate` shifts pitch (and length); `gain` sets the voice level.
+   */
+  playBuffer(v: Voice, buf: AudioBuffer, t0: number, rate = 1, gain = 1): AudioBufferSourceNode | null {
+    const ac = this.ac;
+    const out = v.out;
+    if (!ac || !out) return null;
+    const s = ac.createBufferSource();
+    s.buffer = buf;
+    const r = rate > 0.05 && Number.isFinite(rate) ? rate : 1;
+    if (r !== 1) s.playbackRate.value = r;
+    if (gain !== 1) out.gain.value = gain > 0 && Number.isFinite(gain) ? gain : 0;
+    s.connect(out);
+    s.start(t0);
+    v.srcs.push(s);
+    const end = t0 + buf.duration / r + 0.02;
+    if (end > v.end) v.end = end;
+    return s;
   }
 
   /** Looping noise source (white or brown) from a random offset. */

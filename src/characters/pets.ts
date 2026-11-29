@@ -23,6 +23,8 @@ const GAP = 0.58;
 const Z = 0.16;
 /** Model scale by pet rarity (Common..Legendary). */
 export const PET_SCALE = [0.62, 0.68, 0.75, 0.84, 0.95];
+/** ?capture=1 hero shot (QA R1-20): pets sit beside the miner, larger and a little forward. */
+export const CAPTURE_PET = { dx: 1.0, step: 0.95, scale: 1.75, dz: 0.3 } as const;
 const SPARK_EVERY = [0, 0, 2.4, 1.5, 0.8];
 
 interface PetLike {
@@ -357,6 +359,14 @@ export class PetFollowers {
           this.fx('sparkle', x, y + 0.3 * sc, RARITY_COLORS[s.rarity] ?? 0xffffff, s.rarity - 1);
         }
       }
+      let z = Z;
+      if (ctx.flags.capture) {
+        x = fx + CAPTURE_PET.dx + i * CAPTURE_PET.step;
+        y = fy;
+        sc *= CAPTURE_PET.scale;
+        z = Z + CAPTURE_PET.dz;
+        s.dir = -1;
+      }
       if (ballSlot === s) continue;
       const mesh = this.meshFor(s.species);
       if (!mesh) continue;
@@ -371,7 +381,7 @@ export class PetFollowers {
         this.qz.setFromAxisAngle(this.axisZ, roll);
         this.q.premultiply(this.qz);
       }
-      this.pos.set(x, y, Z);
+      this.pos.set(x, y, z);
       this.scl.set(sc, sc, sc);
       this.m.compose(this.pos, this.q, this.scl);
       mesh.setMatrixAt(mesh.count, this.m);

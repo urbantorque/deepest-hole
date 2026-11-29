@@ -12,6 +12,7 @@ import { layerOfRow } from '../src/core/field';
 import { SPECIAL, type BreakCause, type LayerId, type RarityId } from '../src/core/ids';
 import { createTestCtx, defaultFakeGen, FakeWorld, noopEconomy } from '../src/core/testing';
 import { createMuseum } from '../src/museum/museum';
+import { createMuseumRender } from '../src/museum/render';
 
 type Spec = Partial<CellInfo>;
 
@@ -191,6 +192,11 @@ describe('Museum collection % and lawn', () => {
     ctx.state.finds[0] = true;
     ctx.state.finds[39] = true;
     r!.refreshFinds();
+    // Deferred (QA R1-11): marking costs nothing; the work runs a unit at a time.
+    expect(r!.triangles()).toBe(base);
+    expect(r!.pendingWork()).toBe(1);
+    r!.flush();
+    expect(r!.pendingWork()).toBe(0);
     const withFinds = r!.triangles();
     expect(withFinds).toBeGreaterThan(base);
     ctx.state.fossils[2].fill(true);
@@ -200,6 +206,90 @@ describe('Museum collection % and lawn', () => {
     ctx.state.finds.fill(true);
     for (const s of ctx.state.fossils) s.fill(true);
     r!.refreshAll();
+    r!.flush();
+    expect(r!.triangles()).toBeGreaterThan(withFinds);
     expect(r!.triangles()).toBeLessThan(40000);
+  });
+});
+
+describe('Phase 4 perf: museum builds never run inside a discovery event (QA R1-11)', () => {
+  it('a find marks the plinths; the model is built a unit at a time in later updates', () => {
+    const { ctx, museum, brk } = setup({ '25,6': { special: SPECIAL.Find, findId: 0 } });
+    museum.init();
+    const r = museum.render!;
+    const base = r.triangles();
+    brk(25, 6);
+    expect(ctx.state.finds[0]).toBe(true);
+    // Nothing built in the event itself.
+    expect(r.triangles()).toBe(base);
+    expect(r.pendingWork()).toBe(1);
+    museum.update(1 / 60); // builds the find's model (one unit)
+    expect(r.triangles()).toBe(base);
+    museum.update(1 / 60); // merges it onto its plinth
+    expect(r.pendingWork()).toBe(0);
+    expect(r.triangles()).toBeGreaterThan(base);
+  });
+
+  it('a second find reuses the first one\'s cached model (only the new one is built)', () => {
+    const { ctx, museum } = setup({});
+    museum.init();
+    const r = museum.render!;
+    ctx.state.finds[3] = true;
+    r.refreshFinds();
+    r.flush();
+    const one = r.triangles();
+    ctx.state.finds[7] = true;
+    r.refreshFinds();
+    museum.update(1 / 60); // model of find 7
+    museum.update(1 / 60); // merge
+    expect(r.pendingWork()).toBe(0);
+    expect(r.triangles()).toBeGreaterThan(one);
+  });
+
+  it('room props are built one room per unit, and dropped on a new field', () => {
+    const { ctx, museum } = setup({});
+    const world = ctx.world as FakeWorld;
+    (world as unknown as { rooms: () => { roomId: number; x0: number; y0: number; w: number; h: number }[] }).rooms = () => [
+      { roomId: 0, x0: 22, y0: 40, w: 7, h: 5 },
+      { roomId: 1, x0: 22, y0: 120, w: 7, h: 5 },
+    ];
+    museum.init();
+    const r = museum.render!;
+    const base = r.triangles();
+    ctx.state.rooms[0] = true;
+    ctx.state.rooms[1] = true;
+    ctx.bus.emit('room:discovered', { roomId: 0, x: 25, y: 40 });
+    expect(r.triangles()).toBe(base);
+    museum.update(1 / 60);
+    const oneRoom = r.triangles();
+    expect(oneRoom).toBeGreaterThan(base);
+    museum.update(1 / 60);
+    expect(r.triangles()).toBeGreaterThan(oneRoom);
+    museum.update(1 / 60);
+    expect(r.pendingWork()).toBe(0);
+    // Rebirth: a new field has no discovered rooms.
+    ctx.state.rooms.fill(false);
+    ctx.state.fieldNumber += 1;
+    ctx.bus.emit('world:reset', { fieldNumber: ctx.state.fieldNumber });
+    r.flush();
+    expect(r.triangles()).toBeLessThan(oneRoom);
+  });
+
+  it('with an idle scheduler the work waits for idle time', () => {
+    const ctx = createTestCtx();
+    const idle: ((d: { didTimeout: boolean; timeRemaining(): number }) => void)[] = [];
+    const r = createMuseumRender(ctx, { idle: (fn) => idle.push(fn) });
+    const base = r.triangles();
+    ctx.state.finds[2] = true;
+    r.refreshFinds();
+    r.update(1 / 60);
+    r.update(1 / 60);
+    expect(idle.length).toBe(1);
+    expect(r.triangles()).toBe(base);
+    idle.shift()?.({ didTimeout: false, timeRemaining: () => 10 });
+    r.update(1 / 60);
+    idle.shift()?.({ didTimeout: false, timeRemaining: () => 10 });
+    expect(r.pendingWork()).toBe(0);
+    expect(r.triangles()).toBeGreaterThan(base);
   });
 });

@@ -15,6 +15,17 @@ export const MIN_VISIBLE_COLS = 14;
 export const MAX_VISIBLE_COLS = 44;
 /** Cut plane z (front faces). */
 const CUT_Z = 0.5;
+/**
+ * HUD-safe frame for the miner during focus pans (QA R1-17), as fractions of the visible height:
+ * the top HUD (depth panel, banners) and the bottom HUD (backpack plaque, touch buttons). The
+ * miner's centre also keeps MINER_PAD rows clear of those edges (he is about a row tall).
+ */
+export const SAFE_TOP = 0.16;
+export const SAFE_BOTTOM = 0.17;
+const SAFE_SIDE = 0.2;
+const MINER_PAD = 0.7;
+/** A focus pan may zoom out to this much to keep both its target and the miner in frame. */
+export const FOCUS_FIT_MAX_ZOOM = 2;
 
 /** Width (cells) visible at distance `d` along the view axis. */
 export function visibleColumnsAt(d: number, aspect: number, fovDeg: number = BALANCE.camera.fov): number {
@@ -77,10 +88,14 @@ export class CameraRig {
   private focusLeft = 0;
   private focusBlend = 0;
   capture = false;
-  /** Hero shot framing (rows ~984-1008: shafts, glowing ore, Gerald's face at the bottom). */
+  /** Hero shot framing (default: rows ~984-1008; frameCapture() fits it to the staged miner). */
   captureX = SPAWN_X + 0.5;
   captureY = -997.5;
   captureZoom = 1.5;
+  /** Keep the miner inside the HUD-safe frame during focus pans (QA R1-17). */
+  keepMinerInFocus = true;
+  /** Visible rows at zoom 1 for the current aspect (rows scale linearly with zoom). */
+  private rows1 = visibleRowsAt(viewDistance(16 / 9, 1));
   private readonly sinTilt = Math.sin(BALANCE.camera.tiltDeg * DEG);
   private readonly cosTilt = Math.cos(BALANCE.camera.tiltDeg * DEG);
 
@@ -92,7 +107,47 @@ export class CameraRig {
     this.aspect = aspect > 0 && Number.isFinite(aspect) ? aspect : 16 / 9;
     this.camera.aspect = this.aspect;
     this.camera.updateProjectionMatrix();
+    this.rows1 = visibleRowsAt(viewDistance(this.aspect, 1));
   }
+
+  /**
+   * Hero shot (QA R1-20): show rows from `topY` (just above the miner) down to `bottomY` (Gerald's
+   * chin), centred on x, zoomed so that span fills the frame height on any aspect.
+   */
+  frameCapture(x: number, topY: number, bottomY: number): void {
+    const span = Math.max(4, topY - bottomY);
+    this.captureX = x;
+    this.captureY = (topY + bottomY) * 0.5;
+    this.captureZoom = Math.min(2.5, Math.max(0.8, span / Math.max(1, this.rows1)));
+  }
+
+  /**
+   * During a focus pan, keep the miner at (px, py) inside the HUD-safe frame (QA R1-17): zoom out
+   * (up to FOCUS_FIT_MAX_ZOOM) when the target and the miner do not both fit, then clamp the
+   * centre so the miner sits between the top and bottom HUD. Writes the goal into this.fit.
+   */
+  private fitMiner(px: number, py: number, gx: number, gy: number, gz: number, blend: number): void {
+    const usable = 1 - SAFE_TOP - SAFE_BOTTOM;
+    const span = Math.abs(gy - py) + 2 * MINER_PAD;
+    const need = span / Math.max(1, this.rows1 * usable);
+    let z = gz;
+    if (need > z) z += (Math.min(FOCUS_FIT_MAX_ZOOM, need) - z) * blend;
+    const rows = this.rows1 * z;
+    const half = rows * 0.5;
+    const lo = py - half + SAFE_TOP * rows + MINER_PAD;
+    const hi = py + half - SAFE_BOTTOM * rows - MINER_PAD;
+    let y = gy;
+    if (lo <= hi) y = y < lo ? lo : y > hi ? hi : y;
+    else y = (lo + hi) * 0.5;
+    const halfW = rows * this.aspect * (0.5 - SAFE_SIDE) - MINER_PAD;
+    let x = gx;
+    if (halfW > 0) x = x < px - halfW ? px - halfW : x > px + halfW ? px + halfW : x;
+    this.fit.x = x;
+    this.fit.y = y;
+    this.fit.z = z;
+  }
+
+  private readonly fit = { x: 0, y: 0, z: 1 };
 
   /** Jump straight to the target next frame (teleport, rebirth, load). */
   snap(): void {
@@ -155,6 +210,12 @@ export class CameraRig {
         gx += (this.focusX - gx) * b;
         gy += (this.focusY - gy) * b;
         gz += (this.focusZoom - gz) * b;
+        if (this.keepMinerInFocus) {
+          this.fitMiner(inp.px, inp.py, gx, gy, gz, b);
+          gx = this.fit.x;
+          gy = this.fit.y;
+          gz = this.fit.z;
+        }
       }
     }
 
@@ -173,6 +234,17 @@ export class CameraRig {
       if (!this.capture && this.focusBlend < 0.05) {
         if (this.ty < gy - maxLag) this.ty = gy - maxLag;
         if (this.ty > gy + maxLag) this.ty = gy + maxLag;
+      } else if (!this.capture && this.keepMinerInFocus) {
+        // During a focus pan the smoothed camera obeys the HUD-safe band too (a fast fall into
+        // Gerald's cavern must not outrun the framing).
+        const rows = this.rows1 * this.zoom;
+        const half = rows * 0.5;
+        const lo = inp.py - half + SAFE_TOP * rows + MINER_PAD;
+        const hi = inp.py + half - SAFE_BOTTOM * rows - MINER_PAD;
+        if (lo <= hi) {
+          if (this.ty > hi) this.ty = hi;
+          if (this.ty < lo) this.ty = lo;
+        }
       }
     }
 

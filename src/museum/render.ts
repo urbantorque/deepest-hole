@@ -7,9 +7,15 @@
  *  - props inside discovered Buried Rooms (hut, lantern, note, nest, bones, rowboat...), behind
  *    the cut plane, from ctx.world.rooms() + ROOM_DEFS props.
  * Surface groups exist only while the camera is near the surface; room props only near their room.
- * Geometry is rebuilt only when the collection changes (rare); update() is allocation-free.
+ *
+ * Perf (QA R1-11): nothing is built inside a discovery event. refreshFinds/refreshRooms/... only
+ * mark work; update() does at most ONE unit of it (one find model, one room's props, the skeletons,
+ * or the final plinth merge), from requestIdleCallback when the browser has one (else inline).
+ * Each find's model is built once and cached as typed arrays, so a new find costs one small model
+ * plus a memcpy merge instead of rebuilding every plinth. The model code is JIT-warmed at init.
+ * flush() finishes all pending work at once (boot, tests). update() allocates nothing when idle.
  */
-import { BufferGeometry, Group, Mesh, type Material } from 'three';
+import { BufferAttribute, BufferGeometry, Group, Mesh, type Material } from 'three';
 import { FINDS } from '../content/finds';
 import { ROOM_DEFS } from '../content/rooms';
 import type { Ctx } from '../core/context';
@@ -33,8 +39,33 @@ export interface MuseumRender {
   refreshSkeletons(): void;
   refreshRooms(): void;
   refreshAll(): void;
+  /** Finish every pending rebuild now (boot, tests). */
+  flush(): void;
+  /** Rebuild work still waiting (0 = up to date). */
+  pendingWork(): number;
   /** Triangles currently built (tests / budget checks). */
   triangles(): number;
+}
+
+/** requestIdleCallback-like scheduler; null = do the work inline in update(). */
+export type MuseumIdle = (fn: (deadline: { didTimeout: boolean; timeRemaining(): number }) => void) => void;
+
+function defaultIdle(): MuseumIdle | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as { requestIdleCallback?: (fn: IdleRequestCallback, o?: IdleRequestOptions) => number };
+  const ric = w.requestIdleCallback;
+  if (typeof ric !== 'function') return null;
+  const opts: IdleRequestOptions = { timeout: 400 };
+  return (fn) => {
+    ric.call(window, fn, opts);
+  };
+}
+
+/** One find's plinth + model, built once (world space) and merged into the plinths mesh. */
+interface FindPart {
+  pos: Float32Array;
+  nor: Float32Array;
+  col: Float32Array;
 }
 
 /** World x of plinth slot `id` (0..39). */
@@ -70,7 +101,8 @@ interface RoomMesh {
   glow: Mesh | null;
 }
 
-export function createMuseumRender(ctx: Ctx): MuseumRender {
+export function createMuseumRender(ctx: Ctx, opts: { idle?: MuseumIdle | null } = {}): MuseumRender {
+  const idle: MuseumIdle | null = opts.idle !== undefined ? opts.idle : defaultIdle();
   const scene = ctx.render.scene;
   const mat: Material = ctx.render.createLitMaterial();
   const glowMat: Material = ctx.render.createLitMaterial({ emissive: 0xc0a050 });
@@ -107,6 +139,13 @@ export function createMuseumRender(ctx: Ctx): MuseumRender {
   let roomSig = -1;
   let checkT = 0;
   const roomMeshes: RoomMesh[] = [];
+  const findParts: (FindPart | null)[] = [];
+  for (let i = 0; i < FINDS.length; i++) findParts.push(null);
+  let findsDirty = false;
+  let setsDirty = false;
+  let roomsDirty = false;
+  let idleQueued = false;
+  let builtField = -1;
 
   function findSignature(): number {
     const f = ctx.state.finds;
@@ -133,21 +172,62 @@ export function createMuseumRender(ctx: Ctx): MuseumRender {
     return (h + Math.imul(ctx.state.fieldNumber, 977)) | 0;
   }
 
-  function rebuildFinds(): void {
-    findSig = findSignature();
+  function buildFindPart(id: number): FindPart {
     const b = new GeoBuilder();
+    const def = FINDS[id];
+    const x = plinthX(id) + plinthXOffset(id);
+    const z = plinthZ(id);
+    const top = buildPlinth(b, x, z, def.tier);
+    buildFindModel(b, def.icon, def.tier, x, top, z, 1);
+    const g = b.build();
+    const part: FindPart = {
+      pos: g.getAttribute('position').array as Float32Array,
+      nor: g.getAttribute('normal').array as Float32Array,
+      col: g.getAttribute('color').array as Float32Array,
+    };
+    g.dispose();
+    return part;
+  }
+
+  /** The next found find without a cached model, or -1. */
+  function missingFind(): number {
     const f = ctx.state.finds;
+    for (let id = 0; id < f.length && id < FINDS.length; id++) if (f[id] && !findParts[id]) return id;
+    return -1;
+  }
+
+  /** Merge the cached parts of every found find into the plinths mesh (one draw call). */
+  function mergeFinds(): void {
+    findSig = findSignature();
+    const f = ctx.state.finds;
+    let n = 0;
     for (let id = 0; id < f.length && id < FINDS.length; id++) {
-      if (!f[id]) continue;
-      const def = FINDS[id];
-      const x = plinthX(id) + plinthXOffset(id);
-      const z = plinthZ(id);
-      const top = buildPlinth(b, x, z, def.tier);
-      buildFindModel(b, def.icon, def.tier, x, top, z, 1);
+      const p = findParts[id];
+      if (f[id] && p) n += p.pos.length;
+    }
+    const pos = new Float32Array(n);
+    const nor = new Float32Array(n);
+    const col = new Float32Array(n);
+    let o = 0;
+    for (let id = 0; id < f.length && id < FINDS.length; id++) {
+      const p = findParts[id];
+      if (!f[id] || !p) continue;
+      pos.set(p.pos, o);
+      nor.set(p.nor, o);
+      col.set(p.col, o);
+      o += p.pos.length;
+    }
+    const g = new BufferGeometry();
+    g.setAttribute('position', new BufferAttribute(pos, 3));
+    g.setAttribute('normal', new BufferAttribute(nor, 3));
+    g.setAttribute('color', new BufferAttribute(col, 3));
+    if (n > 0) {
+      g.computeBoundingSphere();
+      g.computeBoundingBox();
     }
     plinths.geometry.dispose();
-    plinths.geometry = b.build();
-    plinths.visible = b.vertexCount > 0;
+    plinths.geometry = g;
+    plinths.visible = n > 0;
   }
 
   function rebuildSkeletons(): void {
@@ -207,17 +287,81 @@ export function createMuseumRender(ctx: Ctx): MuseumRender {
     return rm;
   }
 
-  function rebuildRooms(): void {
-    roomSig = roomSignature();
-    disposeRooms();
-    let placements: readonly RoomPlacement[] = [];
+  function placements(): readonly RoomPlacement[] {
     try {
-      placements = ctx.world.rooms();
+      return ctx.world.rooms();
     } catch {
-      placements = [];
+      return [];
     }
+  }
+
+  function hasRoom(roomId: number): boolean {
+    for (let i = 0; i < roomMeshes.length; i++) if (roomMeshes[i].roomId === roomId) return true;
+    return false;
+  }
+
+  /**
+   * One unit of room work: drop every room after a field change (new placements), else build the
+   * props of ONE newly discovered room. Returns true when the rooms are up to date.
+   */
+  function stepRooms(): boolean {
+    const field = ctx.state.fieldNumber;
     const seen = ctx.state.rooms;
-    for (const pl of placements) if (seen[pl.roomId]) roomMeshes.push(buildRoom(pl));
+    if (field !== builtField) {
+      disposeRooms();
+      builtField = field;
+    }
+    // A room no longer discovered (state replaced on load): rebuild from scratch.
+    for (let i = 0; i < roomMeshes.length; i++) {
+      if (!seen[roomMeshes[i].roomId]) {
+        disposeRooms();
+        break;
+      }
+    }
+    const pls = placements();
+    for (let i = 0; i < pls.length; i++) {
+      const pl = pls[i];
+      if (seen[pl.roomId] && !hasRoom(pl.roomId)) {
+        roomMeshes.push(buildRoom(pl));
+        return false;
+      }
+    }
+    roomSig = roomSignature();
+    return true;
+  }
+
+  /** Do ONE unit of pending work (rooms first: they are on screen when discovered). */
+  function workOne(): void {
+    if (roomsDirty) {
+      if (stepRooms()) roomsDirty = false;
+      return;
+    }
+    if (setsDirty) {
+      rebuildSkeletons();
+      setsDirty = false;
+      return;
+    }
+    if (findsDirty) {
+      const id = missingFind();
+      if (id >= 0) findParts[id] = buildFindPart(id);
+      else {
+        mergeFinds();
+        findsDirty = false;
+      }
+    }
+  }
+
+  function pendingWork(): number {
+    return (roomsDirty ? 1 : 0) + (setsDirty ? 1 : 0) + (findsDirty ? 1 : 0);
+  }
+
+  function flush(): void {
+    for (let guard = 0; guard < 400 && pendingWork() > 0; guard++) workOne();
+  }
+
+  function onIdle(): void {
+    idleQueued = false;
+    workOne();
   }
 
   function camY(): number {
@@ -236,9 +380,13 @@ export function createMuseumRender(ctx: Ctx): MuseumRender {
     }
   }
 
-  rebuildFinds();
-  rebuildSkeletons();
-  rebuildRooms();
+  // Boot: build what the save already holds. A throwaway model JIT-warms the model code so the
+  // first find of the session is not built by cold code.
+  buildFindPart(0);
+  findsDirty = true;
+  setsDirty = true;
+  roomsDirty = true;
+  flush();
   updateVisibility();
 
   return {
@@ -248,20 +396,35 @@ export function createMuseumRender(ctx: Ctx): MuseumRender {
       if (checkT <= 0) {
         // Cheap change detection (state may be replaced wholesale on load / rebirth).
         checkT = 0.5;
-        if (findSignature() !== findSig) rebuildFinds();
-        if (setSignature() !== setSig) rebuildSkeletons();
-        if (roomSignature() !== roomSig) rebuildRooms();
+        if (findSignature() !== findSig) findsDirty = true;
+        if (setSignature() !== setSig) setsDirty = true;
+        if (roomSignature() !== roomSig) roomsDirty = true;
+      }
+      if (pendingWork() > 0) {
+        if (!idle) workOne();
+        else if (!idleQueued) {
+          idleQueued = true;
+          idle(onIdle);
+        }
       }
       updateVisibility();
     },
-    refreshFinds: rebuildFinds,
-    refreshSkeletons: rebuildSkeletons,
-    refreshRooms: rebuildRooms,
-    refreshAll(): void {
-      rebuildFinds();
-      rebuildSkeletons();
-      rebuildRooms();
+    refreshFinds(): void {
+      findsDirty = true;
     },
+    refreshSkeletons(): void {
+      setsDirty = true;
+    },
+    refreshRooms(): void {
+      roomsDirty = true;
+    },
+    refreshAll(): void {
+      findsDirty = true;
+      setsDirty = true;
+      roomsDirty = true;
+    },
+    flush,
+    pendingWork,
     triangles(): number {
       let n = 0;
       const add = (m: Mesh | null) => {

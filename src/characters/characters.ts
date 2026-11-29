@@ -13,6 +13,7 @@ import type { Material } from 'three';
 import type { Ctx } from '../core/context';
 import type { CharactersApi } from '../core/contracts';
 import { SURFACE_LAYOUT } from '../core/field';
+import { IdleJobs, browserIdle } from '../render/idle';
 import { RebirthCinematic, type CinematicCast } from './cinematic';
 import { Gerald } from './gerald';
 import { InspectorModel } from './inspectorModel';
@@ -27,6 +28,8 @@ const SURFACE_CAM_Y = -26;
 
 export interface CharactersInternals {
   readonly gerald: Gerald;
+  /** Idle-time model builds (Gerald, Wendy) so they never build in the frame they appear (QA R1-11). */
+  readonly jobs: IdleJobs;
   readonly cinematic: RebirthCinematic;
   readonly cast: CinematicCast;
   wendy: Wendy | null;
@@ -34,11 +37,12 @@ export interface CharactersInternals {
 
 export type CharactersImpl = CharactersApi & { readonly internals: CharactersInternals };
 
-export function createCharacters(ctx: Ctx): CharactersImpl {
-  const gerald = new Gerald(ctx);
+export function createCharacters(ctx: Ctx, opts: { jobs?: IdleJobs } = {}): CharactersImpl {
+  const jobs = opts.jobs ?? new IdleJobs(browserIdle(1000));
+  const gerald = new Gerald(ctx, jobs);
   const cast: CinematicCast = { miner: null, gerald, pets: null, inspector: null };
   const cinematic = new RebirthCinematic(ctx, cast);
-  const internals: CharactersInternals = { gerald, cinematic, cast, wendy: null };
+  const internals: CharactersInternals = { gerald, jobs, cinematic, cast, wendy: null };
   let ready = false;
 
   ctx.bus.on('rebirth:request', () => {
@@ -78,7 +82,9 @@ export function createCharacters(ctx: Ctx): CharactersImpl {
       scene.add(insp.root);
       cast.inspector = insp;
       cast.pets = new PetFollowers(ctx, mat, glowMat);
-      internals.wendy = new Wendy(ctx, mat);
+      const wendy = new Wendy(ctx, mat);
+      internals.wendy = wendy;
+      jobs.add(() => wendy.prepare());
       gerald.attach(mat);
       // Skippable (SPEC §12): any tap, click, Esc, Space or Enter after a short beat skips the
       // cinematic (input is disabled while gameplay is blocked, so listen on the window directly).
@@ -98,6 +104,7 @@ export function createCharacters(ctx: Ctx): CharactersImpl {
 
     update(dt: number, _alpha: number): void {
       const step = Math.min(0.1, Math.max(0, dt));
+      jobs.tick();
       cinematic.update(step);
       const p = ctx.player;
       const miner = cast.miner;

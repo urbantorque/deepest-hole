@@ -7,6 +7,9 @@
  *                    rarity jumps, crystal combo steps and the x5 chord.
  *  - instruments.ts  timbres (marimba, pluck, bell, mallet, glass, brass, pad) and sparkles.
  *  - sfx.ts          every effect.   - ambient.ts  P2 per-layer drone.   - mute.ts  mute priority.
+ *  - bank.ts/baked.ts pre-rendered stings and dig sounds (QA R1-11): a sound whose recipe is baked
+ *                    plays as one buffer source instead of 5-100 live nodes; bakes run in idle time,
+ *                    the live recipe plays until a bake is ready.
  *
  * Mute: the in-game toggle is state.muted (saved by Lane C). CrazyGames settings.muteAudio
  * (platformMuted / onPlatformMuteChange) wins over it, the ad manager mutes only while an ad plays
@@ -23,6 +26,8 @@ import type { GameEvents } from '../core/events';
 import { layerOfRow } from '../core/field';
 import { SPECIAL } from '../core/ids';
 import { Drone } from './ambient';
+import { BAKED, BREAK_VARIANTS, HIT_VARIANTS, SELL_MAX, SELL_MIN, SHOWER_MAX, SHOWER_MIN, type BakedRef } from './baked';
+import { SoundBank, defaultOfflineFactory, type OfflineFactory } from './bank';
 import { AudioEngine, BUS, PRIO, defaultContextFactory, type ContextFactory, type Voice } from './engine';
 import { playNote, sparkle } from './instruments';
 import { MuteState } from './mute';
@@ -48,6 +53,24 @@ export interface AudioOptions {
   gestureTarget?: GestureTarget | null;
   /** Visibility source (default: document; null = none). */
   visibility?: VisibilitySource | null;
+  /** OfflineAudioContext factory for baking (default: window.OfflineAudioContext; null = always live). */
+  createOffline?: OfflineFactory | null;
+  /** Idle scheduler for bakes (default: requestIdleCallback; null = bake from update()). */
+  idle?: IdleScheduler | null;
+}
+
+/** requestIdleCallback-like scheduler (injectable for tests). */
+export type IdleScheduler = (fn: (deadline: { didTimeout: boolean; timeRemaining(): number }) => void) => void;
+
+function defaultIdle(): IdleScheduler | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as { requestIdleCallback?: (fn: IdleRequestCallback, o?: IdleRequestOptions) => number };
+  const ric = w.requestIdleCallback;
+  if (typeof ric !== 'function') return null;
+  const opts: IdleRequestOptions = { timeout: 400 };
+  return (fn) => {
+    ric.call(window, fn, opts);
+  };
 }
 
 export interface AudioStats {
@@ -58,6 +81,9 @@ export interface AudioStats {
   effectiveMuted: boolean;
   reason: 'platform' | 'ad' | 'hidden' | 'user' | null;
   droneLayer: number;
+  /** Baked sounds ready / waiting (QA R1-11). */
+  baked: number;
+  bakesPending: number;
 }
 
 /** AudioApi plus inspection hooks (tests, debug). */
@@ -66,6 +92,7 @@ export interface AudioImpl extends AudioApi {
   readonly engine: AudioEngine;
   readonly singing: SingingHole;
   readonly mute: MuteState;
+  readonly bank: SoundBank;
   stats(): AudioStats;
 }
 
@@ -95,6 +122,8 @@ const GESTURES: readonly string[] = ['pointerdown', 'touchend', 'mousedown', 'ke
 
 export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
   const engine = new AudioEngine(opts.createContext ?? defaultContextFactory);
+  const bank = new SoundBank(opts.createOffline !== undefined ? opts.createOffline : defaultOfflineFactory());
+  const idle: IdleScheduler | null = opts.idle !== undefined ? opts.idle : defaultIdle();
   const singing = new SingingHole();
   const mute = new MuteState();
   const drone = new Drone(engine);
@@ -128,6 +157,12 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
   let fossilSerial = 0;
   let hatchStartS = -1e9;
   let hatchDelay = 0;
+  // Baking (QA R1-11).
+  let hitVariant = 0;
+  let breakVariant = 0;
+  let prewarmLayer = -2;
+  let idleQueued = false;
+  let pumpSkip = 0;
 
   function wallS(): number {
     return ctx.clock.now() / 1000;
@@ -138,6 +173,105 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
     if (now - gates[id] < minGapS) return false;
     gates[id] = now;
     return true;
+  }
+
+  // ---- baked sounds (QA R1-11) ---------------------------------------------------------------
+
+  /**
+   * Play baked sound `r` (one buffer source) if it is ready: returns its voice (null = silent now).
+   * Not ready yet: queues the bake and returns undefined, and the caller plays the live recipe.
+   */
+  function baked(r: BakedRef, delayS: number, gain: number, rate: number): Voice | null | undefined {
+    const b = bank.get(r.key);
+    if (!b) {
+      bank.request(r.key, r.spec, true);
+      return undefined;
+    }
+    const v = engine.voice(b.bus, b.prio, engine.t0() + delayS);
+    if (!v) return null;
+    engine.playBuffer(v, b.buf, v.start, rate, gain);
+    return v;
+  }
+
+  function want(r: BakedRef, urgent = false): void {
+    bank.request(r.key, r.spec, urgent);
+  }
+
+  /** Queue the bakes the player is about to need: this layer's and the next layer's sounds. */
+  function prewarm(layer: number): void {
+    const L = layer < 0 ? 0 : layer > 6 ? 6 : layer;
+    const first = prewarmLayer === -2;
+    prewarmLayer = L;
+    const next = L < 6 ? L + 1 : 6;
+    // Most frequent first: this layer's dig sounds, then the stings, then the next layer.
+    for (let k = BREAK_VARIANTS - 1; k >= 0; k--) want(BAKED.brk[L][0][k], true);
+    for (let k = HIT_VARIANTS - 1; k >= 0; k--) want(BAKED.hit[L][k], true);
+    if (first) {
+      // The discovery stings any session can hit early.
+      want(BAKED.find[0]);
+      want(BAKED.worm);
+      want(BAKED.squelch);
+      want(BAKED.overtake[0]);
+      want(BAKED.overtake[1]);
+      want(BAKED.cert);
+      want(BAKED.stamp[0]);
+      want(BAKED.egg);
+      want(BAKED.purchase);
+      want(BAKED.fossil[0]);
+    }
+    want(BAKED.room[L]);
+    want(BAKED.layer[next]);
+    want(BAKED.room[next]);
+    for (let k = 0; k < HIT_VARIANTS; k++) want(BAKED.hit[next][k]);
+    for (let k = 0; k < BREAK_VARIANTS; k++) want(BAKED.brk[next][0][k]);
+    // Fault-line chains (Stone): the ticks of a short chain and its crumble.
+    if (L === 2 || next === 2) {
+      for (let i = 0; i < 6; i++) want(BAKED.faultTick[i]);
+      for (let i = 0; i < 6; i++) want(BAKED.faultCrumble[i]);
+    }
+    // Crystal and frost geodes shatter (Crystal Caverns, Magma).
+    if (next >= 4 && next <= 5) for (let k = 0; k < BREAK_VARIANTS; k++) want(BAKED.brk[next][1][k]);
+    // Gerald's knocking starts in the Crystal Caverns; snores and the reveal follow.
+    if (next >= 4) {
+      want(BAKED.knock[0]);
+      want(BAKED.knock[1]);
+      want(BAKED.snore);
+      want(BAKED.reveal);
+    }
+  }
+
+  /**
+   * Bakes need no AudioContext (OfflineAudioContext is not gated by autoplay), so they start from
+   * boot and the first dig of the session already plays baked sounds; not while the player or the
+   * platform keeps the game muted (nothing would be heard).
+   */
+  function bakeAllowed(): boolean {
+    return bank.enabled && !mute.user && !mute.platform;
+  }
+
+  function onIdle(deadline: { didTimeout: boolean; timeRemaining(): number }): void {
+    idleQueued = false;
+    if (!bakeAllowed()) return;
+    // Building a recipe costs about what playing it live did: bake while the idle period has room,
+    // and at least one when the scheduler timed out (a page that is never idle still gets there).
+    if (deadline.didTimeout) bank.pump();
+    else while (bank.pending > 0 && deadline.timeRemaining() > 4) bank.pump();
+  }
+
+  /** Per frame: start pending bakes from idle time (or every few frames without an idle scheduler). */
+  function pumpBakes(): void {
+    if (bank.pending === 0 || !bakeAllowed()) return;
+    if (idle) {
+      if (!idleQueued) {
+        idleQueued = true;
+        idle(onIdle);
+      }
+      return;
+    }
+    if (++pumpSkip >= 3) {
+      pumpSkip = 0;
+      bank.pump();
+    }
   }
 
   function apply(): void {
@@ -208,7 +342,10 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
     if (!gate(G.hit, 0.05)) return;
     const L = ctx.balance.layers[p.layer];
     const base = L && L.hp > 0 ? L.hp : 1;
-    sfx.digHit(engine, p.layer, p.hp / base, p.progress);
+    const li = p.layer < 0 ? 0 : p.layer > 6 ? 6 : p.layer;
+    hitVariant = (hitVariant + 1) % HIT_VARIANTS;
+    const rate = sfx.digHitRate(p.hp / base, p.progress) * sfx.jitter(engine, 0.06);
+    if (baked(BAKED.hit[li][hitVariant], 0, 1, rate) === undefined) sfx.digHit(engine, p.layer, p.hp / base, p.progress);
   });
 
   bus.on('block:broken', (c) => {
@@ -217,7 +354,10 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
     if (!gate(G.brk, 0.035)) return;
     let vol = c.cause === 'dig' ? 1 : c.cause === 'pet' ? 0.6 : c.cause === 'chain' ? 0.45 : 0.35;
     if (c.special === SPECIAL.Pot || c.special === SPECIAL.Worm) vol *= 0.6;
-    sfx.blockBreak(engine, c.layer, c.special, vol);
+    const li = c.layer < 0 ? 0 : c.layer > 6 ? 6 : c.layer;
+    breakVariant = (breakVariant + 1) % BREAK_VARIANTS;
+    const r = BAKED.brk[li][sfx.breakShatters(c.special) ? 1 : 0][breakVariant];
+    if (baked(r, 0, vol, sfx.jitter(engine, 0.08)) === undefined) sfx.blockBreak(engine, c.layer, c.special, vol);
   });
 
   bus.on('ore:collected', (p) => {
@@ -233,22 +373,24 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
   });
 
   bus.on('backpack:full', () => {
-    if (gate(G.full, 1.5)) sfx.backpackFull(engine);
+    if (gate(G.full, 1.5) && baked(BAKED.backpackFull, 0, 1, 1) === undefined) sfx.backpackFull(engine);
   });
 
   bus.on('sell', (p) => {
-    sfx.sell(engine, p.count);
+    const n = Math.round(p.count);
+    const i = (n < SELL_MIN ? SELL_MIN : n > SELL_MAX ? SELL_MAX : n) - SELL_MIN;
+    if (baked(BAKED.sell[i], 0, 1, 1) === undefined) sfx.sell(engine, p.count);
   });
 
   bus.on('coins:changed', (p) => {
     if (!(p.delta > 0)) return;
     const s = p.source;
     if (s === 'sell' || s === 'pot' || s === 'chest' || s === 'spend') return;
-    if (gate(G.coins, 0.12)) sfx.coinsGained(engine);
+    if (gate(G.coins, 0.12) && baked(BAKED.coinsGained, 0, 1, 1) === undefined) sfx.coinsGained(engine);
   });
 
   bus.on('purchase', () => {
-    sfx.purchase(engine);
+    if (baked(BAKED.purchase, 0, 1, 1) === undefined) sfx.purchase(engine);
   });
 
   bus.on('hatch:start', () => {
@@ -267,7 +409,7 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
   });
 
   bus.on('egg:found', () => {
-    sfx.eggFound(engine);
+    if (baked(BAKED.egg, 0, 1, 1) === undefined) sfx.eggFound(engine);
   });
 
   bus.on('rumble:start', (p) => {
@@ -279,7 +421,7 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
   bus.on('rumble:escaped', () => {
     engine.fade(rumbleV, rumbleSerial, 0.15);
     rumbleV = null;
-    sfx.nearMiss(engine);
+    if (baked(BAKED.nearMiss, 0, 1, 1) === undefined) sfx.nearMiss(engine);
   });
 
   bus.on('cavein', (p) => {
@@ -289,44 +431,60 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
   });
 
   bus.on('event:start', (p) => {
-    if (gate(G.event, 1)) sfx.eventSting(engine, p.kind);
+    if (!gate(G.event, 1)) return;
+    const i = p.kind === 'goldRush' ? 0 : p.kind === 'crystalRain' ? 1 : 2;
+    if (baked(BAKED.event[i], 0, 1, 1) === undefined) sfx.eventSting(engine, p.kind);
   });
 
   bus.on('layer:entered', (p) => {
-    if (p.first && gate(G.layer, 0.5)) sfx.layerSting(engine, p.layer);
+    if (p.first && gate(G.layer, 0.5)) {
+      const li = p.layer < 0 ? 0 : p.layer > 6 ? 6 : p.layer;
+      if (baked(BAKED.layer[li], 0, 1, 1) === undefined) sfx.layerSting(engine, p.layer);
+    }
   });
 
   bus.on('room:discovered', (p) => {
-    sfx.roomSting(engine, layerOfRow(p.y));
+    const layer = layerOfRow(p.y);
+    if (baked(BAKED.room[layer], 0, 1, 1) === undefined) sfx.roomSting(engine, layer);
   });
 
+  /** Coin shower (chest, pot): baked by note count; the count follows sfx.coinShower's rule. */
+  function shower(coins: number, crack: boolean): void {
+    const n = Math.round(4 + Math.log2((coins > 0 ? coins : 0) + 1));
+    const i = (n < SHOWER_MIN ? SHOWER_MIN : n > SHOWER_MAX ? SHOWER_MAX : n) - SHOWER_MIN;
+    if (baked(BAKED.shower[crack ? 1 : 0][i], 0, 1, 1) === undefined) sfx.coinShower(engine, coins, crack);
+  }
+
   bus.on('room:chest', (p) => {
-    if (p.coins > 0) sfx.coinShower(engine, p.coins, false);
+    if (p.coins > 0) shower(p.coins, false);
   });
 
   bus.on('find:found', (p) => {
-    sfx.findChime(engine, p.duplicate);
+    if (baked(BAKED.find[p.duplicate ? 1 : 0], 0, 1, 1) === undefined) sfx.findChime(engine, p.duplicate);
   });
 
   bus.on('fossil:found', () => {
-    fossilV = sfx.fossil(engine, false);
+    const v = baked(BAKED.fossil[0], 0, 1, 1);
+    fossilV = v === undefined ? sfx.fossil(engine, false) : v;
     fossilSerial = fossilV ? fossilV.serial : 0;
   });
 
   bus.on('fossil:setComplete', () => {
     engine.fade(fossilV, fossilSerial, 0.08);
     fossilV = null;
-    sfx.fossil(engine, true);
+    if (baked(BAKED.fossil[1], 0, 1, 1) === undefined) sfx.fossil(engine, true);
   });
 
   bus.on('certificate', () => {
-    sfx.certificate(engine);
-    sfx.stamp(engine, 0.95, null);
+    if (baked(BAKED.cert, 0, 1, 1) === undefined) sfx.certificate(engine);
+    if (baked(BAKED.stamp[0], 0.95, 1, 1) === undefined) sfx.stamp(engine, 0.95, null);
   });
 
   bus.on('grade:stamped', (p) => {
     // The UI stamp ring lands ~0.3 s into its 0.5 s thump (src/ui/styles.ts dh-thump).
-    sfx.stamp(engine, 0.3, p.grade);
+    const g = p.grade;
+    const r = BAKED.stamp[g === 'S' ? 1 : g === 'A' ? 2 : g === 'D' ? 3 : 0];
+    if (baked(r, 0.3, 1, 1) === undefined) sfx.stamp(engine, 0.3, g);
   });
 
   bus.on('gas:fuse', (p) => {
@@ -337,39 +495,43 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
   bus.on('gas:blast', () => {
     engine.fade(fuseV, fuseSerial, 0.04);
     fuseV = null;
-    if (gate(G.poof, 0.08)) sfx.gasPoof(engine);
+    if (gate(G.poof, 0.08) && baked(BAKED.gasPoof, 0, 1, 1) === undefined) sfx.gasPoof(engine);
   });
 
   bus.on('fault:chain', (p) => {
-    sfx.faultCrumble(engine, p.cells);
+    const n = Math.round(p.cells);
+    const i = (n < 1 ? 1 : n > 12 ? 12 : n) - 1;
+    if (baked(BAKED.faultCrumble[i], 0, 1, 1) === undefined) sfx.faultCrumble(engine, p.cells);
   });
 
   bus.on('fault:ripple', (p) => {
-    if (gate(G.ripple, 0.025)) sfx.faultTick(engine, p.index);
+    if (!gate(G.ripple, 0.025)) return;
+    const i = p.index < 0 ? 0 : p.index > 9 ? 9 : p.index | 0;
+    if (baked(BAKED.faultTick[i], 0, 1, 1) === undefined) sfx.faultTick(engine, p.index);
   });
 
   bus.on('worm:boost', () => {
-    sfx.wormBoost(engine);
+    if (baked(BAKED.worm, 0, 1, 1) === undefined) sfx.wormBoost(engine);
   });
 
   bus.on('pot:burst', (p) => {
-    sfx.coinShower(engine, p.coins, true);
+    shower(p.coins, true);
   });
 
   bus.on('heat:full', () => {
-    sfx.heatFull(engine);
+    if (baked(BAKED.heatFull, 0, 1, 1) === undefined) sfx.heatFull(engine);
   });
 
   bus.on('heat:cooled', (p) => {
-    if (p.by === 'frost') sfx.frostCool(engine);
+    if (p.by === 'frost' && baked(BAKED.frostCool, 0, 1, 1) === undefined) sfx.frostCool(engine);
   });
 
   bus.on('phase:blocked', () => {
-    if (gate(G.phase, 0.4)) sfx.phaseBonk(engine);
+    if (gate(G.phase, 0.4) && baked(BAKED.phaseBonk, 0, 1, 1) === undefined) sfx.phaseBonk(engine);
   });
 
   bus.on('void:float', () => {
-    if (gate(G.float, 0.35)) sfx.voidFloat(engine);
+    if (gate(G.float, 0.35) && baked(BAKED.voidFloat, 0, 1, 1) === undefined) sfx.voidFloat(engine);
   });
 
   bus.on('wendy:start', (p) => {
@@ -390,19 +552,24 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
   });
 
   bus.on('gerald:snore', (p) => {
-    if (gate(G.snore, 1.5)) sfx.geraldSnore(engine, p.strength);
+    if (!gate(G.snore, 1.5)) return;
+    // The recipe's levels scale linearly with strength (clamped like sfx.geraldSnore).
+    const s = Number.isFinite(p.strength) ? Math.min(1, Math.max(0.15, p.strength)) : 0.5;
+    if (baked(BAKED.snore, 0, s, 1) === undefined) sfx.geraldSnore(engine, p.strength);
   });
 
   bus.on('gerald:knock', (p) => {
-    if (gate(G.knock, 0.12)) sfx.geraldKnock(engine, p.strength, p.synced);
+    if (!gate(G.knock, 0.12)) return;
+    const s = Number.isFinite(p.strength) ? Math.min(1, Math.max(0.1, p.strength)) : 0.5;
+    if (baked(BAKED.knock[p.synced ? 1 : 0], 0, s, 1) === undefined) sfx.geraldKnock(engine, p.strength, p.synced);
   });
 
   bus.on('gerald:seen', () => {
-    sfx.geraldReveal(engine);
+    if (baked(BAKED.reveal, 0, 1, 1) === undefined) sfx.geraldReveal(engine);
   });
 
   bus.on('lift:called', () => {
-    sfx.liftClank(engine);
+    if (baked(BAKED.liftClank, 0, 1, 1) === undefined) sfx.liftClank(engine);
   });
 
   bus.on('lift:rideStart', (p) => {
@@ -419,23 +586,24 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
   bus.on('lift:arrived', (p) => {
     engine.fade(liftV, liftSerial, 0.25);
     liftV = null;
-    sfx.liftDing(engine, p.where === 'surface');
+    const surface = p.where === 'surface';
+    if (baked(BAKED.liftDing[surface ? 1 : 0], 0, 1, 1) === undefined) sfx.liftDing(engine, surface);
   });
 
   bus.on('ui:panel', (p) => {
     // Hatch, cave-in, find and certificate panels have their own sounds.
     if (p.panel !== 'hub' && p.panel !== 'rebirth' && p.panel !== 'museumCard') return;
-    if (gate(G.ui, 0.06)) sfx.uiClick(engine, p.open);
+    if (gate(G.ui, 0.06) && baked(BAKED.uiClick[p.open ? 1 : 0], 0, 1, 1) === undefined) sfx.uiClick(engine, p.open);
   });
 
   bus.on('inspector:say', () => {
     // Underground he talks over the walkie-talkie (SPEC §11.1); at the surface he is right there.
     const pl = ctx.player;
-    if (pl && !pl.atSurface) sfx.walkieSquelch(engine);
+    if (pl && !pl.atSurface && baked(BAKED.squelch, 0, 1, 1) === undefined) sfx.walkieSquelch(engine);
   });
 
   bus.on('rival:overtake', (p) => {
-    if (gate(G.overtake, 1)) sfx.overtake(engine, p.byPlayer);
+    if (gate(G.overtake, 1) && baked(BAKED.overtake[p.byPlayer ? 1 : 0], 0, 1, 1) === undefined) sfx.overtake(engine, p.byPlayer);
   });
 
   bus.on('reward:granted', () => {
@@ -486,6 +654,7 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
     engine,
     singing,
     mute,
+    bank,
 
     init(): void {
       if (initDone) return;
@@ -568,6 +737,13 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
       if (singing.poll(wallS(), cadOut)) playCadence(cadOut);
       engine.reclaim();
       drone.update(dt, droneLayer(), true);
+      // Bakes: queue the sounds of the player's layer (and the next), start them from idle time.
+      if (bakeAllowed()) {
+        const p = ctx.player;
+        const layer = p && p.y > 0 ? layerOfRow(p.y) : 0;
+        if (layer !== prewarmLayer) prewarm(layer);
+      }
+      pumpBakes();
     },
 
     stats(): AudioStats {
@@ -579,6 +755,8 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
         effectiveMuted: mute.effective,
         reason: mute.reason(),
         droneLayer: drone.layer,
+        baked: bank.ready,
+        bakesPending: bank.pending,
       };
     },
   };

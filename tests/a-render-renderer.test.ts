@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { BALANCE } from '../src/config/balance';
 import { FakeWorld, createTestCtx, noopEconomy, noopMechanics, noopPlayer } from '../src/core/testing';
-import { createRender } from '../src/render/renderer';
+import { Vector3 } from 'three';
+import { CAVERN_PREBUILD_ROWS, createRender } from '../src/render/renderer';
 
 function setup() {
   const ctx = createTestCtx();
@@ -113,6 +114,43 @@ describe('renderer without WebGL (Node)', () => {
     r.setCaptureMode(false);
     frames(2);
     expect(r.internals.rig.centerRow).toBeLessThan(100);
+  });
+
+  it("capture mode fits the staged miner, his pet's ledge and Gerald's face (QA R1-20)", () => {
+    const { r, place, frames } = setup();
+    const G = BALANCE.gerald;
+    place(25, G.cavernTopRow - 5); // where main.ts stages the hero shot
+    frames(2);
+    r.setCaptureMode(true);
+    frames(2);
+    const cam = r.internals.rig.camera;
+    const frac = (x: number, y: number) => {
+      const v = new Vector3(x, y, 0.5).project(cam);
+      return { x: (v.x + 1) / 2, y: (1 - v.y) / 2 };
+    };
+    const miner = frac(25.5, -(G.cavernTopRow - 5 + 0.5));
+    expect(miner.y).toBeGreaterThan(0.08);
+    expect(miner.y).toBeLessThan(0.35);
+    // Gerald's mouth (local y 5.25 above the cavern floor) is inside the frame, not cropped.
+    const mouth = frac(25.5, -(G.cavernTopRow + G.cavernRows) + 5.25);
+    expect(mouth.y).toBeGreaterThan(0.6);
+    expect(mouth.y).toBeLessThan(0.97);
+  });
+
+  it("builds Gerald's cavern shell in idle time on the way down, before it is on screen (QA R1-11)", () => {
+    const { r, place, frames } = setup();
+    const G = BALANCE.gerald;
+    place(25, G.cavernTopRow - CAVERN_PREBUILD_ROWS - 40);
+    frames(3);
+    expect(r.internals.cavernReady()).toBe(false);
+    place(25, G.cavernTopRow - CAVERN_PREBUILD_ROWS + 20);
+    frames(1); // queued this frame...
+    frames(1); // ...built by the next idle tick (inline in Node)
+    expect(r.internals.cavernReady()).toBe(true);
+    expect(r.scene.getObjectByName('gerald-cavern')).toBeUndefined();
+    place(25, G.cavernTopRow - 2);
+    frames(2);
+    expect(r.scene.getObjectByName('gerald-cavern')).toBeDefined();
   });
 
   it('createLitMaterial returns a vertex-colour material', () => {
