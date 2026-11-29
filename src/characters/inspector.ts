@@ -1,12 +1,515 @@
 /**
- * Lane F. InspectorApi: trigger -> line director (rate limit, no repeats), Hole Grade (SPEC §11).
- * STUB (Phase 0): replace with the real implementation. Contract: src/core/contracts.ts InspectorApi.
+ * Lane F. The Hole Inspector's director (SPEC §11): trigger -> line, rate limit, no repeats,
+ * Hole Grade on surface return, Hole Certificates at 100/250/500/1000 m.
+ *
+ * Rules (SPEC §11.2, §20.2):
+ *  - At most one line per BALANCE.inspector.minGapS (20 s) of game time, for every line.
+ *    Lines that arrive inside the gap wait in a small queue; milestone triggers (content table
+ *    `milestone: true`, plus one-off find lines) jump ahead of normal ones. Stale queued lines
+ *    expire (a "nice Legendary" 40 s later would be odd).
+ *  - No line key repeats within a session. Each trigger picks randomly among its unused variants
+ *    that exist in the string table (`insp.<trigger>.<n>`); one-off find lines are
+ *    `insp.find.<key>` (DECISIONS: Phase 0).
+ *  - Speech bubble lasts BALANCE.inspector.bubbleS (3 s); 'inspector:say' {key, trigger, priority}
+ *    tells the UI, current() carries the params (crew names).
+ * Game time (ctx.clock.gameS) drives the gap and the bubble, so nothing piles up behind menus.
+ * Variant counts and milestone flags are read from src/content/inspector.ts at runtime.
  */
+import { FINDS } from '../content/finds';
+import { GRADE_VARIANTS, INSPECTOR_TRIGGERS, type InspectorTrigger } from '../content/inspector';
+import { ROOM_DEFS } from '../content/rooms';
 import type { Ctx } from '../core/context';
 import type { InspectorApi } from '../core/contracts';
-import { noopInspector } from '../core/testing';
+import type { GameEvents } from '../core/events';
+import { layerOfDepth } from '../core/field';
+import { GRADES, LAYER_KEYS, type Grade, type LayerId, type MechanicId, type RarityId } from '../core/ids';
+import { Rng } from '../core/rng';
+import { ROOM_IDS } from '../core/state';
+import { has } from '../ui/i18n';
 
-export function createInspector(ctx: Ctx): InspectorApi {
-  void ctx;
-  return noopInspector(); // STUB
+/** Lane F tunables (requested for BALANCE in CONTRACT_CHANGES.md; same values). */
+export const INSPECTOR_TUNING = {
+  /** Queued milestone lines expire after this many game seconds. */
+  milestoneTtlS: 30,
+  /** Queued normal lines expire after this many game seconds. */
+  normalTtlS: 10,
+  queueCap: 6,
+  /** Nervous Gerald lines: at most one per this many game seconds on slow / synced knocks. */
+  knockLineEveryS: 75,
+  nearLineEveryS: 60,
+  /** A record line only once the previous record is at least this deep (the first trip beats 0 m). */
+  recordLineMinPrevM: 10,
+  /** Hole Grade score -> letter boundaries (score < t[0] = D, ... >= t[3] = S). */
+  gradeThresholds: [0.3, 0.6, 0.95, 1.35] as readonly number[],
+  /** Expected metres gained per full trip, by layer (normalises the depth part of the grade). */
+  depthPerTrip: [8, 10, 10, 12, 12, 14, 14] as readonly number[],
+  gradeWeights: { ore: 0.5, depth: 0.3, find: 0.2 },
+  gradeCaps: { ore: 2.5, depth: 1.5, finds: 2 },
+};
+
+export interface InspectorOptions {
+  /** Trigger table override (tests). Default: INSPECTOR_TRIGGERS. */
+  triggers?: readonly InspectorTrigger[];
+  /** String-table lookup override (tests). Default: i18n has(). */
+  hasKey?: (key: string) => boolean;
+  /** Grade verdict variants per letter. Default: GRADE_VARIANTS. */
+  gradeVariants?: number;
+  /** Seed for variant picks (tests). Default: from ctx.rng. */
+  seed?: number;
 }
+
+export interface GradeTrip {
+  depthGained: number;
+  oreValue: number;
+  finds: number;
+  /** Deepest metre of the trip (picks the layer the grade is normalised by). */
+  maxDepth?: number;
+}
+
+/** Expected value of one ore in `layer` (rarity weights x valueOf). */
+export function expectedOreValue(
+  layer: LayerId,
+  weights: readonly (readonly number[])[],
+  valueOf: (rarity: number, layer: LayerId) => number,
+): number {
+  const w = weights[layer] ?? weights[0];
+  let tot = 0;
+  let sum = 0;
+  for (let r = 0; r < w.length; r++) {
+    tot += w[r];
+    if (w[r] > 0) sum += w[r] * valueOf(r, layer);
+  }
+  return tot > 0 ? sum / tot : 1;
+}
+
+/**
+ * Hole Grade score (SPEC §11.2): ore value vs a full backpack of average ore of that layer, depth
+ * gained vs a typical trip in that layer, plus finds. ~0.8 is an ordinary good trip (B).
+ */
+export function gradeScore(trip: GradeTrip, orePerTrip: number, depthPerTrip: number): number {
+  const T = INSPECTOR_TUNING;
+  const ore = Math.min(T.gradeCaps.ore, Math.max(0, trip.oreValue) / Math.max(1e-6, orePerTrip));
+  const depth = Math.min(T.gradeCaps.depth, Math.max(0, trip.depthGained) / Math.max(1e-6, depthPerTrip));
+  const finds = Math.min(T.gradeCaps.finds, Math.max(0, trip.finds));
+  return T.gradeWeights.ore * ore + T.gradeWeights.depth * depth + T.gradeWeights.find * finds;
+}
+
+export function gradeOfScore(score: number): Grade {
+  const t = INSPECTOR_TUNING.gradeThresholds;
+  if (!(score >= t[0])) return 'D';
+  if (score < t[1]) return 'C';
+  if (score < t[2]) return 'B';
+  if (score < t[3]) return 'A';
+  return 'S';
+}
+
+interface Pending {
+  used: boolean;
+  trigger: string;
+  milestone: boolean;
+  params: Record<string, string | number> | undefined;
+  atS: number;
+}
+
+export type InspectorImpl = InspectorApi & {
+  /** Keys spoken this session (tests / QA). */
+  readonly spoken: ReadonlySet<string>;
+  /** Grade with the trip's deepest metre (surface:arrived carries it), which picks the layer. */
+  grade(trip: GradeTrip): { grade: Grade; verdictKey: string };
+};
+
+export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): InspectorImpl {
+  const B = ctx.balance;
+  const T = INSPECTOR_TUNING;
+  const triggers = opts.triggers ?? INSPECTOR_TRIGGERS;
+  const hasKey = opts.hasKey ?? has;
+  const gradeVariants = opts.gradeVariants ?? GRADE_VARIANTS;
+  const rng = new Rng(opts.seed ?? ((ctx.rng.next() * 0x7fffffff) | 0) + 1);
+  const table = new Map<string, InspectorTrigger>();
+  for (const tr of triggers) table.set(tr.id, tr);
+
+  const spoken = new Set<string>();
+  const queue: Pending[] = [];
+  for (let i = 0; i < T.queueCap; i++) queue.push({ used: false, trigger: '', milestone: false, params: undefined, atS: 0 });
+  const cand: string[] = [];
+  const sayEv: GameEvents['inspector:say'] = { key: '', trigger: '', priority: false };
+  const cur = { key: '', params: undefined as Record<string, string | number> | undefined, untilS: 0 };
+  let showing = false;
+  let lastSpokeS = Number.NEGATIVE_INFINITY;
+  let muted = false;
+
+  // Session flags (a line set per session; variants make sure nothing repeats).
+  let firstDigDone = false;
+  let depth10Done = false;
+  let recordDoneThisTrip = false;
+  let lastActivity = Number.NaN;
+  let idleArmed = true;
+  const mechDone = new Set<string>();
+  let lastKnockLineS = Number.NEGATIVE_INFINITY;
+  let lastNearLineS = Number.NEGATIVE_INFINITY;
+  const usedVerdicts = new Set<string>();
+  let lastVerdict = '';
+
+  const now = (): number => ctx.clock.gameS;
+
+  /** Fill `cand` with the unused, existing line keys of a trigger. */
+  function candidates(trigger: string): number {
+    cand.length = 0;
+    const def = table.get(trigger);
+    if (def) {
+      for (let n = 0; n < def.variants; n++) {
+        const k = 'insp.' + trigger + '.' + n;
+        if (!spoken.has(k) && hasKey(k)) cand.push(k);
+      }
+    } else {
+      // One-off lines (insp.find.<key>): the trigger itself is the key.
+      const k = 'insp.' + trigger;
+      if (!spoken.has(k) && hasKey(k)) cand.push(k);
+    }
+    return cand.length;
+  }
+
+  function isMilestone(trigger: string): boolean {
+    const def = table.get(trigger);
+    if (def) return def.milestone;
+    return trigger.startsWith('find.');
+  }
+
+  function canSpeak(): boolean {
+    return now() - lastSpokeS >= B.inspector.minGapS;
+  }
+
+  /**
+   * Variant 0 is the canonical line (the SPEC §11.3 seeds): said the first time a trigger fires.
+   * After that, a random unused variant. `prefer` names a variant that suits the moment better.
+   */
+  function pick(trigger: string, prefer: number): string {
+    const base = 'insp.' + trigger + '.';
+    if (prefer >= 0) {
+      const k = base + prefer;
+      if (cand.indexOf(k) >= 0) return k;
+    }
+    const k0 = base + '0';
+    if (cand.indexOf(k0) >= 0) return k0;
+    return cand.length === 1 ? cand[0] : cand[Math.floor(rng.next() * cand.length)];
+  }
+
+  /** Variant that fits the current situation better than variant 0, or -1. */
+  function preferredVariant(trigger: string): number {
+    // "firstDig" variant 3 is written for a fresh field after a rebirth.
+    if (trigger === 'firstDig' && ctx.state.rebirths > 0) return 3;
+    return -1;
+  }
+
+  function speak(trigger: string, milestone: boolean, params: Record<string, string | number> | undefined): boolean {
+    if (candidates(trigger) === 0) return false;
+    const key = pick(trigger, preferredVariant(trigger));
+    spoken.add(key);
+    lastSpokeS = now();
+    showing = true;
+    cur.key = key;
+    cur.params = params;
+    cur.untilS = lastSpokeS + B.inspector.bubbleS;
+    sayEv.key = key;
+    sayEv.trigger = trigger;
+    sayEv.priority = milestone;
+    ctx.bus.emit('inspector:say', sayEv);
+    return true;
+  }
+
+  function enqueue(trigger: string, milestone: boolean, params: Record<string, string | number> | undefined): void {
+    let slot: Pending | null = null;
+    for (const q of queue) if (q.used && q.trigger === trigger) slot = q;
+    if (!slot) for (const q of queue) if (!q.used) {
+      slot = q;
+      break;
+    }
+    if (!slot) {
+      // Full: replace the oldest normal entry (milestones are never pushed out by normals).
+      let oldest: Pending | null = null;
+      for (const q of queue) if (!q.milestone && (!oldest || q.atS < oldest.atS)) oldest = q;
+      if (!oldest && milestone) for (const q of queue) if (!oldest || q.atS < oldest.atS) oldest = q;
+      if (!oldest || (oldest.milestone && !milestone)) return;
+      slot = oldest;
+    }
+    slot.used = true;
+    slot.trigger = trigger;
+    slot.milestone = milestone;
+    slot.params = params;
+    slot.atS = now();
+  }
+
+  function expire(): void {
+    const t = now();
+    for (const q of queue) {
+      if (!q.used) continue;
+      const ttl = q.milestone ? T.milestoneTtlS : T.normalTtlS;
+      if (t - q.atS > ttl || candidates(q.trigger) === 0) q.used = false;
+    }
+  }
+
+  /** Best queued entry: milestones first, then oldest. */
+  function nextQueued(): Pending | null {
+    let best: Pending | null = null;
+    for (const q of queue) {
+      if (!q.used) continue;
+      if (!best || (q.milestone && !best.milestone) || (q.milestone === best.milestone && q.atS < best.atS)) best = q;
+    }
+    return best;
+  }
+
+  function fire(trigger: string, priority?: boolean, params?: Record<string, string | number>): boolean {
+    if (muted) return false;
+    const milestone = priority ?? isMilestone(trigger);
+    if (candidates(trigger) === 0) return false;
+    if (canSpeak()) return speak(trigger, milestone, params);
+    enqueue(trigger, milestone, params);
+    return false;
+  }
+
+  // ---- certificates (SPEC §11.2) -------------------------------------------------------------
+  const certEv: GameEvents['certificate'] = { depth: 0 };
+  function checkCertificates(depth: number): void {
+    const st = ctx.state;
+    const depths = B.inspector.certificateDepths;
+    for (let i = 0; i < depths.length; i++) {
+      const d = depths[i];
+      if (depth >= d && st.certificates.indexOf(d) < 0) {
+        st.certificates.push(d);
+        certEv.depth = d;
+        ctx.bus.emit('certificate', certEv);
+        fire('certificate', true);
+        ctx.bus.emit('save:request', { reason: 'certificate' });
+      }
+    }
+  }
+
+  // ---- Hole Grade ---------------------------------------------------------------------------
+  function verdictFor(g: Grade): string {
+    const pool: string[] = [];
+    for (let n = 0; n < gradeVariants; n++) {
+      const k = 'grade.' + g + '.' + n;
+      if (hasKey(k)) pool.push(k);
+    }
+    if (pool.length === 0) return 'grade.' + g + '.0';
+    let fresh = pool.filter((k) => !usedVerdicts.has(k));
+    if (fresh.length === 0) {
+      for (const k of pool) usedVerdicts.delete(k);
+      fresh = pool.filter((k) => k !== lastVerdict);
+      if (fresh.length === 0) fresh = pool;
+    }
+    const key = fresh[Math.floor(rng.next() * fresh.length)];
+    usedVerdicts.add(key);
+    lastVerdict = key;
+    return key;
+  }
+
+  function grade(trip: GradeTrip): { grade: Grade; verdictKey: string } {
+    const st = ctx.state;
+    const maxDepth = trip.maxDepth ?? st.trip?.maxDepth ?? st.fieldMaxDepth ?? 0;
+    const layer = layerOfDepth(Math.max(1, maxDepth));
+    const eco = ctx.economy;
+    const per = expectedOreValue(layer, B.rarity.weightsByLayer, (r, l) => {
+      const v = eco.oreValue(r as RarityId, l, 0, false);
+      return Number.isFinite(v) && v > 0 ? v : B.rarity.baseValue[r] * B.layers[l].valueMult;
+    });
+    const capRaw = eco.backpackCapacity();
+    const cap = Number.isFinite(capRaw) && capRaw > 0 ? capRaw : B.upgrades.backpack.start;
+    const score = gradeScore(trip, cap * per, T.depthPerTrip[layer] ?? 10);
+    const g = gradeOfScore(score);
+    return { grade: g, verdictKey: verdictFor(g) };
+  }
+
+  // ---- bus wiring (handlers may call other systems) ------------------------------------------
+  const bus = ctx.bus;
+  bus.on('block:broken', (p) => {
+    if (p.cause !== 'dig' || firstDigDone) return;
+    firstDigDone = true;
+    if (ctx.state.fieldMaxDepth < 10) fire('firstDig');
+  });
+  bus.on('depth:changed', (p) => {
+    const st = ctx.state;
+    if (!depth10Done && p.depth >= 10) {
+      depth10Done = true;
+      // fieldMaxDepth is updated after this event: below 10 means this is the first time here.
+      if (st.fieldMaxDepth < 10) fire('depth10');
+    }
+  });
+  // Nervous Gerald lines "now and then" on the knocking (slow rhythm from 500 m, synced from 900 m).
+  bus.on('gerald:knock', (p) => {
+    const t = now();
+    if (p.synced) {
+      if (t - lastNearLineS < T.nearLineEveryS) return;
+      lastNearLineS = t;
+      fire('gerald.near');
+    } else {
+      if (t - lastKnockLineS < T.knockLineEveryS) return;
+      lastKnockLineS = t;
+      fire('gerald.knock');
+    }
+  });
+  bus.on('depth:record', (p) => {
+    checkCertificates(p.depth);
+    if (!recordDoneThisTrip && p.previous >= T.recordLineMinPrevM) {
+      recordDoneThisTrip = true;
+      fire('record');
+    }
+  });
+  bus.on('surface:left', () => {
+    recordDoneThisTrip = false;
+  });
+  // Once-ever beats are remembered in state.hints (saved string flags, namespaced 'insp.').
+  bus.on('sell', (p) => {
+    const h = ctx.state.hints;
+    if (p.amount <= 0 || h['insp.firstSell']) return;
+    h['insp.firstSell'] = true;
+    fire('firstSell');
+  });
+  bus.on('purchase', () => {
+    const h = ctx.state.hints;
+    if (h['insp.firstPurchase']) return;
+    h['insp.firstPurchase'] = true;
+    fire('firstPurchase');
+  });
+  bus.on('backpack:full', () => fire('backpackFull'));
+  bus.on('lift:rideStart', (p) => {
+    if (p.dir === 'up' && p.durationS > B.lift.skipRideMinS) fire('lift.ride');
+  });
+  bus.on('offline:earnings', (p) => {
+    if (p.coins > 0) fire('welcomeBack');
+  });
+  bus.on('egg:found', () => fire('eggFound'));
+  bus.on('layer:entered', (p) => {
+    if (p.first && p.layer > 0) fire('layer.' + LAYER_KEYS[p.layer]);
+  });
+  // Mechanic lines land on the mechanic's first payoff in a session (the chain, the blast...),
+  // not on first sight: the UI's one-line hint already explains it when it comes into view.
+  const mech = (m: MechanicId): void => {
+    if (mechDone.has(m)) return;
+    mechDone.add(m);
+    fire('mech.' + m);
+  };
+  bus.on('worm:boost', () => mech('worm'));
+  bus.on('pot:burst', () => mech('pot'));
+  bus.on('fault:chain', (p) => {
+    if (p.cells > 1) mech('fault');
+  });
+  bus.on('gas:blast', () => mech('gas'));
+  bus.on('combo', (p) => {
+    if (p.mult >= 2) mech('crystal');
+  });
+  bus.on('heat:full', () => {
+    if (mechDone.has('heat')) fire('heat.full');
+    else mech('heat');
+  });
+  bus.on('void:float', () => mech('void'));
+  bus.on('mechanic:first', (p) => {
+    // Heat and the Void have no single "payoff" break: speak on first appearance there.
+    if (p.mechanic === 'void') mech('void');
+  });
+  bus.on('rival:overtake', (p) => {
+    let crew = '';
+    try {
+      crew = ctx.rivals.nameOf(p.crewId);
+    } catch {
+      crew = '';
+    }
+    fire(p.byPlayer ? 'overtook' : 'overtaken', undefined, crew ? { crew } : undefined);
+  });
+  bus.on('rumble:escaped', () => fire('rumbleEscape'));
+  bus.on('cavein', (p) => {
+    if (p.guard && table.has('caveIn.guard')) fire('caveIn.guard');
+    else fire('caveIn');
+  });
+  bus.on('ore:collected', (p) => {
+    if (p.rarity >= 4) fire('rareOre');
+  });
+  bus.on('find:found', (p) => {
+    const def = FINDS[p.id];
+    if (!p.duplicate && def && hasKey('insp.find.' + def.key) && !spoken.has('insp.find.' + def.key)) fire('find.' + def.key, true);
+    else fire('find');
+  });
+  bus.on('fossil:found', (p) => {
+    if (p.duplicate) return;
+    // The piece that completes a set gets the fossilSet line instead (fossil:setComplete follows).
+    const set = ctx.state.fossils[p.set];
+    let complete = !!set && set.length > 0;
+    if (set) for (let i = 0; i < set.length; i++) if (!set[i]) complete = false;
+    if (!complete) fire('fossil');
+  });
+  bus.on('fossil:setComplete', () => fire('fossilSet'));
+  bus.on('room:discovered', (p) => {
+    const key = ROOM_DEFS[p.roomId]?.key ?? ROOM_IDS[p.roomId];
+    if (key) fire('room.' + key);
+  });
+  bus.on('event:start', (p) => {
+    // Wendy's line is about her passing ("That was Wendy"): it plays when her pass ends.
+    if (p.kind !== 'wormMigration') fire('event.' + p.kind);
+  });
+  bus.on('wendy:end', () => fire('event.wormMigration'));
+  bus.on('gerald:seen', () => fire('gerald.reveal', true));
+  // Quiet during the rebirth cinematic (teleports there would trip depth lines); back on rebirth:done.
+  bus.on('rebirth:cinematicStart', () => {
+    muted = true;
+    for (const q of queue) q.used = false;
+  });
+  bus.on('rebirth:done', () => {
+    muted = false;
+    // A fresh field: its first dig and first 10 m get their lines again (firstDig variant 3 fits).
+    firstDigDone = false;
+    depth10Done = false;
+    fire('rebirth', true);
+  });
+  bus.on('pet:hatched', () => fire('hatch'));
+  bus.on('surface:arrived', (p) => {
+    const g = grade(p);
+    ctx.bus.emit('grade:stamped', { grade: g.grade, verdictKey: g.verdictKey });
+  });
+
+  const api: InspectorImpl = {
+    spoken,
+    update(_dt: number): void {
+      const t = now();
+      if (showing && t >= cur.untilS) showing = false;
+      // Safety net: never stay muted once no cinematic is running.
+      if (muted && ctx.characters && !ctx.characters.cinematic) muted = false;
+      // Idle (SPEC §11.2: 60 s without input). Re-armed by any new input.
+      const act = ctx.input ? ctx.input.lastActivityS : 0;
+      if (act !== lastActivity) {
+        lastActivity = act;
+        idleArmed = true;
+      }
+      if (idleArmed && t - act >= B.inspector.idleS && !(ctx.player && ctx.player.atSurface)) {
+        idleArmed = false;
+        fire('idle');
+      }
+      if (!canSpeak()) return;
+      expire();
+      const q = nextQueued();
+      if (!q) return;
+      q.used = false;
+      speak(q.trigger, q.milestone, q.params);
+    },
+
+    trigger(trigger: string, o?: { priority?: boolean; params?: Record<string, string | number> }): boolean {
+      return fire(trigger, o?.priority, o?.params);
+    },
+
+    current() {
+      if (!showing || now() >= cur.untilS) return null;
+      return cur;
+    },
+
+    grade,
+  };
+
+  // Certificates the record already earned (older saves): award silently at boot.
+  {
+    const st = ctx.state;
+    for (const d of B.inspector.certificateDepths) if (st.recordDepth >= d && st.certificates.indexOf(d) < 0) st.certificates.push(d);
+  }
+  return api;
+}
+
+/** Grade letters worst..best (re-export for tests/UI). */
+export { GRADES };
