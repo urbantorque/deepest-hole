@@ -1,12 +1,601 @@
 /**
- * Lane A. RenderApi: three.js scene, camera, terrain chunks, lamp shader, particles, surface.
- * STUB (Phase 0): replace with the real implementation. Contract: src/core/contracts.ts RenderApi.
+ * Lane A render: RenderApi (src/core/contracts.ts). three.js scene, camera rig, terrain chunks,
+ * contents, lamp shader, particles, surface, lift cage, cavern shell and every §9/§3.1 event effect.
+ *
+ * Budget (SPEC §18): one terrain material, one ambient + one directional light, no shadows or
+ * post-processing, <= 1 chunk rebuild per frame, chunks only within ±2 screens, pooled particles,
+ * zero allocations in render(). The WebGLRenderer is created in init(canvas); before that (and in
+ * Node tests) render() still runs the whole update path, it just skips the GPU draw.
  */
+import { AmbientLight, Color, DirectionalLight, Group, Mesh, Scene, Vector3, WebGLRenderer, type Material } from 'three';
 import type { Ctx } from '../core/context';
-import type { RenderApi } from '../core/contracts';
-import { noopRender } from '../core/testing';
+import type { CellInfo, ParticlesApi, RenderApi, RoomPlacement } from '../core/contracts';
+import { DIG_MAX_X, DIG_MIN_X, FIELD_COLS, PLAYER_LANE, RIVAL_LANES, SPAWN_X, layerOfRow } from '../core/field';
+import { MUTATION, RARITY_COLORS, SPECIAL, type EventKind } from '../core/ids';
+import { CREWS } from '../rivals/crews';
+import { CameraRig } from './camera';
+import { buildCavernGeometry } from './cavern';
+import { ChunkManager } from './chunks';
+import { Blobs, CrackOverlay, LiftCage } from './fx';
+import { ContentLayer } from './gems';
+import { createLampUniforms, createLitMaterial, createTerrainMaterial, MAX_LIGHTS } from './materials';
+import type { CellSampler } from './mesher';
+import { CRYSTAL_COLORS, FAULT_GLOW, LIN_AMBIENT, LIN_BG, LAYER_PALETTES, blockColorHex } from './palette';
+import { Particles, type AmbientKind } from './particles';
+import { Surface } from './surface';
 
-export function createRender(ctx: Ctx): RenderApi {
-  void ctx;
-  return noopRender(); // STUB
+const EMPTY: readonly never[] = [];
+const SKY_CLEAR = new Color(0xd8f1ff);
+const WARM = new Color(1.1, 1.0, 0.8);
+const COOL = new Color(0.95, 0.99, 1.1);
+const WHITE = new Color(1, 1, 1);
+const SUN_WARM = new Color(0xffe2a0);
+const PI = Math.PI;
+
+export interface RenderInternals {
+  chunks: ChunkManager;
+  rig: CameraRig;
+  particles: Particles;
+  contents: ContentLayer;
+}
+
+export function createRender(ctx: Ctx): RenderApi & { readonly internals: RenderInternals } {
+  const B = ctx.balance;
+  const G = B.gerald;
+  const scene = new Scene();
+  scene.name = 'deepest-hole';
+  const rig = new CameraRig();
+  const uniforms = createLampUniforms();
+  const terrainMat = createTerrainMaterial(uniforms);
+  const propsMat = createLitMaterial(uniforms);
+
+  const sampler: CellSampler = (x: number, y: number, out: CellInfo) => ctx.world.getCell(x, y, out);
+  const terrain = new Group();
+  terrain.name = 'terrain';
+  scene.add(terrain);
+  const chunks = new ChunkManager(terrain, terrainMat, sampler, {
+    chunkRows: B.perf.chunkRows,
+    screens: B.perf.chunkScreensAround,
+    maxBuildsPerFrame: B.perf.maxChunkRebuildsPerFrame,
+    mesh: { seed: 1, cavernTop: G.cavernTopRow, cavernRows: G.cavernRows, decor: true },
+  });
+  const contents = new ContentLayer(uniforms);
+  scene.add(contents.group);
+  const particles = new Particles(B.perf.maxParticles);
+  scene.add(particles.mesh);
+  const crack = new CrackOverlay();
+  scene.add(crack.mesh);
+  const lift = new LiftCage(propsMat);
+  scene.add(lift.group);
+  const blobs = new Blobs(uniforms);
+  scene.add(blobs.pickups, blobs.fuses);
+  const surface = new Surface(propsMat);
+  scene.add(surface.group);
+  let cavern: Mesh | null = null;
+
+  const ambientLight = new AmbientLight(0xffffff, 0.52 * PI);
+  const sun = new DirectionalLight(0xffffff, 0.78 * PI);
+  sun.position.set(-0.32, 0.58, 0.75);
+  scene.add(ambientLight, sun);
+
+  // ---- mutable render state (all preallocated) ----
+  let gl: WebGLRenderer | null = null;
+  let canvasEl: HTMLCanvasElement | null = null;
+  let cssW = 1280;
+  let cssH = 720;
+  let dpr = 1;
+  let dprDropped = false;
+  let emaFrame = 16.7;
+  let slowS = 0;
+  let resizePending = false;
+  let realTime = 0;
+  let capture = false;
+  let fxHeat = 0;
+  let fxRumble = 0;
+  let fxTint: 'none' | 'gold' | 'crystal' = 'none';
+  let heatSmooth = 0;
+  let minLight = LAYER_PALETTES[0].minLight;
+  let externalAmbient: AmbientKind = 'none';
+  let eventKind: EventKind | null = null;
+  let eventPoll = 0;
+  let trailAcc = 0;
+  let lastChipS = -1;
+  let wendyActive = false;
+  let wendyY = 0;
+  let wendyDur = 8;
+  let wendyT0 = 0;
+  let wendyFocused = false;
+  let wendyLeft = 0;
+  let wendyStr = 0;
+  let cavernStr = 0;
+  let rooms: readonly RoomPlacement[] = EMPTY;
+  const roomLight = new Float32Array(8);
+  const rivalRow = new Int32Array(RIVAL_LANES.length).fill(-1);
+  let crewKey = 0;
+  const bg = new Color(LAYER_PALETTES[0].bg);
+  const bgTarget = new Color();
+  const amb = new Color(1, 1, 1);
+  const ambTarget = new Color();
+  const tintTarget = new Color(1, 1, 1);
+  const _v = new Vector3();
+  const _d = new Vector3();
+  const lamp = { x: SPAWN_X + 0.5, y: 0.5, radius: 3 };
+  const camIn = { px: SPAWN_X + 0.5, py: 0.5, dt: 0, realTime: 0 };
+
+  const publicParticles: ParticlesApi = {
+    burst: (wx, wy, color, count, speed) => particles.burst(wx, wy, color, count, speed),
+    sparkle: (wx, wy, color, count) => particles.sparkle(wx, wy, color, count),
+    ambient: (kind) => {
+      externalAmbient = kind;
+    },
+    poof: (wx, wy) => particles.poof(wx, wy),
+    trail: (wx, wy, color) => particles.trail(wx, wy, color),
+  };
+
+  // ---- helpers ----
+  function reloadRooms(): void {
+    try {
+      rooms = ctx.world.rooms();
+    } catch {
+      rooms = EMPTY;
+    }
+    const seen = ctx.state.rooms;
+    for (let i = 0; i < roomLight.length; i++) roomLight[i] = seen && seen[i] ? 1 : 0;
+  }
+
+  function roomById(id: number): RoomPlacement | null {
+    for (let i = 0; i < rooms.length; i++) if (rooms[i].roomId === id) return rooms[i];
+    return null;
+  }
+
+  function crewIdAt(ids: readonly number[] | undefined, i: number): number {
+    const id = ids && ids[i] !== undefined ? ids[i] : i;
+    return ((id % CREWS.length) + CREWS.length) % CREWS.length;
+  }
+
+  /** Tower flags follow the crews of this field (Lane E may assign crewIds after boot). Zero alloc unless changed. */
+  function refreshCrewColors(): void {
+    const ids = ctx.state.rivals?.crewIds;
+    const n = RIVAL_LANES.length;
+    let key = 7;
+    for (let i = 0; i < n; i++) key = (Math.imul(key, 31) + crewIdAt(ids, i) + 1) | 0;
+    if (key === crewKey) return;
+    crewKey = key;
+    const cols: number[] = [];
+    for (let i = 0; i < n; i++) cols.push(CREWS[crewIdAt(ids, i)]?.color ?? 0x888888);
+    surface.setCrewColors(cols);
+  }
+
+  /**
+   * P2 wall seams: the world reports the seam half next to a rival lane as mined out once that crew
+   * passes it (no event). When an adjacent crew moves, re-sample the rows it crossed in your walls.
+   */
+  function checkRivalSeams(): void {
+    const rv = ctx.rivals;
+    for (let i = 0; i < RIVAL_LANES.length; i++) {
+      const lane = rv.laneOf(i);
+      if (lane !== PLAYER_LANE - 1 && lane !== PLAYER_LANE + 1) continue;
+      const d = rv.depthOf(i);
+      if (!Number.isFinite(d)) continue;
+      const row = Math.max(0, Math.floor(d));
+      const prev = rivalRow[i];
+      rivalRow[i] = row;
+      if (prev < 0 || prev === row) continue;
+      chunks.resampleRect(DIG_MIN_X, DIG_MAX_X, Math.min(prev, row) - 1, Math.max(prev, row) + 1);
+    }
+  }
+
+  function setLight(i: number, x0: number, y0: number, x1: number, y1: number, str: number): void {
+    uniforms.uLightRect.value[i].set(x0, y0, x1, y1);
+    uniforms.uLightStr.value[i] = str;
+  }
+
+  function applySize(): void {
+    resizePending = false;
+    if (canvasEl) {
+      const w = canvasEl.clientWidth || (typeof innerWidth === 'number' ? innerWidth : 1280);
+      const h = canvasEl.clientHeight || (typeof innerHeight === 'number' ? innerHeight : 720);
+      cssW = Math.max(1, w);
+      cssH = Math.max(1, h);
+    }
+    if (gl) {
+      gl.setPixelRatio(dpr);
+      gl.setSize(cssW, cssH, false);
+    }
+    rig.setAspect(cssW / cssH);
+  }
+
+  const onResize = (): void => {
+    resizePending = true;
+  };
+
+  // ---- event effects (handlers may call other systems) ----
+  const bus = ctx.bus;
+  bus.on('block:broken', (p) => {
+    chunks.cellChanged(p.x, p.y);
+    if (p.cause === 'debug') return;
+    const wx = p.x + 0.5;
+    const wy = -(p.y + 0.5);
+    const n = p.cause === 'dig' ? 8 : p.cause === 'wendy' ? 3 : 6;
+    particles.burst(wx, wy, blockColorHex(p.layer, p.wall, p.special, p.crystalColor), n, 1);
+    if (p.ore >= 0 && p.ore <= 6) particles.burst(wx, wy, RARITY_COLORS[p.ore], 3, 0.8);
+    if (p.special === SPECIAL.Crystal && p.crystalColor >= 0 && p.crystalColor < 4) particles.sparkle(wx, wy, CRYSTAL_COLORS[p.crystalColor], 6);
+    if (p.cause === 'dig' || p.cause === 'pet') rig.shake(0.035, 0.1);
+    else if (p.cause === 'chain') rig.shake(0.05, 0.12);
+    else if (p.cause === 'blast') rig.shake(0.2, 0.35);
+  });
+  bus.on('block:hit', (p) => {
+    if (realTime - lastChipS < 0.12) return;
+    lastChipS = realTime;
+    particles.burst(p.x + 0.5, -(p.y + 0.5), blockColorHex(p.layer, false, 0, -1), 2, 0.5);
+  });
+  bus.on('ore:pulled', (p) => {
+    chunks.cellChanged(p.x, p.y);
+    // SPEC §3.1 Void drift / §7 Magnet: the ore visibly floats out of the block to the miner.
+    particles.drift(p.x + 0.5, -(p.y + 0.5), ctx.player.renderX, ctx.player.renderY, RARITY_COLORS[p.rarity] ?? 0xffffff, 3);
+  });
+  bus.on('ore:lost', (p) => particles.burst(p.x + 0.5, -(p.y + 0.5), 0x6b6b6b, 4, 0.6));
+  bus.on('player:shoved', (p) => particles.burst(p.toX + 0.5, -(p.y + 0.9), 0xe8e4d8, 5, 0.6));
+  bus.on('find:found', (p) => {
+    if (!p.duplicate) particles.sparkle(p.x + 0.5, -(p.y + 0.5), 0xfff2b0, 14);
+  });
+  bus.on('egg:found', (p) => particles.sparkle(p.x + 0.5, -(p.y + 0.5), 0xffb02e, 12));
+  bus.on('room:chest', (p) => {
+    const r = roomById(p.roomId);
+    if (r) particles.coins(r.x0 + r.w * 0.5, -(r.y0 + r.h - 1), 18);
+  });
+  bus.on('pet:ability', (p) => {
+    if (p.ability === 'magnet' || p.ability === 'digger' || p.ability === 'lucky') particles.sparkle(p.x + 0.5, -(p.y + 0.5), 0xfff2a8, 4);
+  });
+  bus.on('world:reset', () => {
+    chunks.invalidateAll();
+    rivalRow.fill(-1);
+    reloadRooms();
+    particles.clear();
+    rig.snap();
+    refreshCrewColors();
+  });
+  bus.on('room:discovered', (p) => {
+    if (p.roomId >= 0 && p.roomId < roomLight.length) roomLight[p.roomId] = 0;
+    if (rooms.length === 0) reloadRooms();
+    const r = roomById(p.roomId);
+    if (r) {
+      chunks.dirtyRows(r.y0 - 1, r.y0 + r.h);
+      const cx = r.x0 + r.w * 0.5;
+      const cy = -(r.y0 + r.h * 0.5);
+      rig.focus(cx, cy, 1.6, 0.85);
+      particles.sparkle(cx, cy, 0xffd23a, 14);
+    } else rig.focus(p.x + 0.5, -(p.y + 0.5), 1.4, 0.85);
+  });
+  bus.on('gas:fuse', (p) => particles.sparkle(p.x + 0.5, -(p.y + 0.5), 0x9cff5a, 5));
+  bus.on('gas:blast', (p) => {
+    particles.poof(p.x + 0.5, -(p.y + 0.5));
+    rig.shake(0.24, 0.4);
+  });
+  bus.on('fault:ripple', (p) => {
+    particles.flash(p.x + 0.5, -(p.y + 0.5), FAULT_GLOW);
+    particles.sparkle(p.x + 0.5, -(p.y + 0.5), FAULT_GLOW, 2);
+  });
+  bus.on('fault:chain', () => rig.shake(0.1, 0.3));
+  bus.on('pot:burst', (p) => particles.coins(p.x + 0.5, -(p.y + 0.5), 14));
+  bus.on('worm:boost', (p) => particles.sparkle(p.x + 0.5, -(p.y + 0.5), 0x7dff5a, 10));
+  bus.on('ore:collected', (p) => {
+    const wx = p.x + 0.5;
+    const wy = -(p.y + 0.5);
+    if (p.rarity >= 2) particles.sparkle(wx, wy, RARITY_COLORS[p.rarity], 4 + 2 * p.rarity);
+    // SPEC §4: mutated ore gets a distinct look (gold sheen, cycling rainbow, crystal facets).
+    if (p.mutation === MUTATION.Golden) particles.sparkle(wx, wy, 0xffd23a, 10);
+    else if (p.mutation === MUTATION.Crystal) particles.sparkle(wx, wy, 0x9ff6ff, 10);
+    else if (p.mutation === MUTATION.Rainbow) for (let i = 0; i < 4; i++) particles.sparkle(wx, wy, CRYSTAL_COLORS[i], 4);
+  });
+  bus.on('combo', (p) => {
+    const c = p.color >= 0 && p.color < 4 ? CRYSTAL_COLORS[p.color] : 0xffffff;
+    particles.sparkle(ctx.player.renderX, ctx.player.renderY + 0.3, c, 5 + Math.min(8, p.step));
+  });
+  bus.on('heat:cooled', (p) => {
+    if (p.by === 'frost') particles.burst(ctx.player.renderX, ctx.player.renderY, 0xbff4ff, 12, 1.2);
+  });
+  bus.on('void:float', (p) => particles.burst(p.x + 0.5, -(p.y + 1), 0x8a86a8, 3, 0.4));
+  bus.on('phase:blocked', (p) => particles.sparkle(p.x + 0.5, -(p.y + 0.5), 0x7fdcff, 5));
+  bus.on('rumble:start', (p) => rig.shake(0.09, Math.max(0.5, p.warnS)));
+  bus.on('cavein', () => {
+    rig.shake(0.5, 0.9);
+    particles.burst(ctx.player.renderX, ctx.player.renderY + 1.2, 0x8f6a48, 22, 1.3);
+  });
+  bus.on('gerald:snore', (p) => {
+    if (rig.centerRow > G.cavernTopRow - 45) rig.shake(0.05 * Math.max(0.2, Math.min(2, p.strength)), 0.9);
+  });
+  bus.on('gerald:knock', (p) => {
+    if (rig.centerRow > G.knockFromM - 5) rig.shake(0.012 * Math.max(0.2, Math.min(2, p.strength)), 0.15);
+  });
+  bus.on('wendy:start', (p) => {
+    wendyActive = true;
+    wendyY = p.y;
+    wendyDur = p.durationS > 0 ? p.durationS : B.events.wendyDurationS;
+    wendyT0 = realTime;
+    wendyFocused = false;
+    wendyLeft = wendyDur + 2;
+    rig.shake(0.03, Math.min(3, wendyDur));
+  });
+  bus.on('wendy:end', () => {
+    wendyActive = false;
+    wendyLeft = Math.min(wendyLeft, 2);
+  });
+  bus.on('event:start', (p) => {
+    eventKind = p.kind;
+  });
+  bus.on('event:end', () => {
+    eventKind = null;
+  });
+  bus.on('rebirth:done', () => rig.snap());
+
+  // ---- per-frame pieces ----
+  function updateLights(dt: number): void {
+    let n = 0;
+    const seen = ctx.state.rooms;
+    // Gerald's cavern: dim glow until he has been seen, fully lit after (and in the hero shot).
+    const cavTarget = capture || ctx.state.geraldSeen ? 1 : 0.4;
+    cavernStr += (cavTarget - cavernStr) * (1 - Math.exp(-2 * dt));
+    setLight(n++, -12, -(G.cavernTopRow + G.cavernRows), FIELD_COLS + 12, -G.cavernTopRow, cavernStr);
+    for (let i = 0; i < rooms.length && n < MAX_LIGHTS - 1; i++) {
+      const r = rooms[i];
+      const id = r.roomId;
+      if (id < 0 || id >= roomLight.length || !seen || !seen[id]) continue;
+      if (roomLight[id] < 1) roomLight[id] = Math.min(1, roomLight[id] + dt * 1.4);
+      setLight(n++, r.x0, -(r.y0 + r.h), r.x0 + r.w, -r.y0, roomLight[id] * 0.95);
+    }
+    // Wendy's tunnel row lights up while she passes (and fades out after).
+    if (wendyLeft > 0) wendyLeft -= dt;
+    const wTarget = wendyLeft > 0 ? 0.85 : 0;
+    wendyStr += (wTarget - wendyStr) * (1 - Math.exp(-3 * dt));
+    if (wendyStr > 0.01 && n < MAX_LIGHTS) setLight(n++, -2, -(wendyY + B.events.wendyTunnelRows), FIELD_COLS + 2, -wendyY, wendyStr);
+    uniforms.uLightCount.value = n;
+  }
+
+  function updateWendyFocus(): void {
+    if (!wendyActive || wendyFocused || capture) return;
+    let t = (realTime - wendyT0) / wendyDur;
+    const w = ctx.events.wendy();
+    if (w) t = w.t;
+    // She crosses the whole field left to right; frame her while she passes your lane.
+    if (t >= 0.14) {
+      wendyFocused = true;
+      rig.focus(ctx.player.renderX, -(wendyY + 1), Math.max(1.5, (0.68 - t) * wendyDur), 1.1);
+    }
+  }
+
+  function updateAmbientAndTint(dt: number): void {
+    eventPoll -= dt;
+    if (eventPoll <= 0) {
+      eventPoll = 1;
+      const a = ctx.events.active();
+      eventKind = a ? a.kind : null;
+      refreshCrewColors();
+      checkRivalSeams();
+    }
+    const warning = ctx.hazard.state === 'warning';
+    let mode: AmbientKind = 'none';
+    if (!capture) {
+      if (warning) mode = 'dust';
+      else if (externalAmbient !== 'none') mode = externalAmbient;
+      else if (eventKind === 'goldRush') mode = 'gold';
+      else if (eventKind === 'crystalRain') mode = 'crystal';
+    }
+    if (particles.ambientMode !== mode) particles.ambient(mode);
+    rig.shakeHold = capture ? 0 : Math.max(warning ? 0.06 : 0, fxRumble * 0.1);
+
+    const tint = fxTint !== 'none' ? fxTint : eventKind === 'goldRush' ? 'gold' : eventKind === 'crystalRain' ? 'crystal' : 'none';
+    tintTarget.copy(tint === 'gold' ? WARM : tint === 'crystal' ? COOL : WHITE);
+    const k = 1 - Math.exp(-2.5 * dt);
+    uniforms.uTint.value.lerp(tintTarget, k);
+    sun.color.lerp(tint === 'gold' ? SUN_WARM : WHITE, k);
+  }
+
+  function updateLamp(dt: number): void {
+    const p = ctx.player;
+    let target = ctx.economy.lampRadius() + ctx.mechanics.lampBonus();
+    if (!Number.isFinite(target) || target <= 0) target = 3;
+    if (capture) target = 16;
+    lamp.radius += (target - lamp.radius) * (1 - Math.exp(-5 * dt));
+    // Hero shot: light the framed cutaway, not wherever the miner happens to stand.
+    lamp.x = capture ? rig.tx : p.renderX;
+    lamp.y = capture ? rig.ty : p.renderY;
+    uniforms.uLampPos.value.set(lamp.x, lamp.y);
+    uniforms.uLampRadius.value = lamp.radius;
+    const heat = Math.max(ctx.mechanics.heat01(), fxHeat);
+    heatSmooth += (Math.min(1, Math.max(0, heat)) - heatSmooth) * (1 - Math.exp(-3 * dt));
+    uniforms.uHeat.value = capture ? 0 : heatSmooth * 0.85;
+  }
+
+  function updatePalette(dt: number, surfaceVisible: boolean): void {
+    const row = Math.max(0, rig.centerRow);
+    const layer = layerOfRow(Math.floor(row));
+    const k = 1 - Math.exp(-2 * dt);
+    let ml = LAYER_PALETTES[layer].minLight;
+    if (capture) ml = Math.max(ml, 0.42);
+    minLight += (ml - minLight) * k;
+    uniforms.uMinLight.value = minLight;
+    if (surfaceVisible) bgTarget.copy(SKY_CLEAR);
+    else bgTarget.setRGB(LIN_BG[layer * 3], LIN_BG[layer * 3 + 1], LIN_BG[layer * 3 + 2]);
+    bg.lerp(bgTarget, surfaceVisible ? 1 : k);
+    ambTarget.setRGB(LIN_AMBIENT[layer * 3], LIN_AMBIENT[layer * 3 + 1], LIN_AMBIENT[layer * 3 + 2]);
+    amb.lerp(ambTarget, k);
+    ambientLight.color.copy(amb);
+    if (gl) gl.setClearColor(bg, 1);
+  }
+
+  function updateCavern(): void {
+    const mid = G.cavernTopRow + G.cavernRows * 0.5;
+    const near = Math.abs(rig.centerRow - mid) < rig.viewRows * 2 + G.cavernRows;
+    if (near && !cavern) {
+      cavern = new Mesh(buildCavernGeometry(G.cavernTopRow, G.cavernRows), terrainMat);
+      cavern.name = 'gerald-cavern';
+      cavern.matrixAutoUpdate = false;
+      scene.add(cavern);
+    }
+    if (cavern) cavern.visible = near;
+  }
+
+  function updateDpr(frameMs: number, dt: number): void {
+    emaFrame += (frameMs - emaFrame) * 0.1;
+    if (dprDropped || dpr <= 1) return;
+    if (emaFrame > B.perf.dprDropFrameMs) slowS += dt;
+    else slowS = 0;
+    if (slowS >= B.perf.dprDropAfterS) {
+      dprDropped = true;
+      dpr = 1;
+      applySize();
+    }
+  }
+
+  function frame(frameMs: number): void {
+    const dt = Math.min(0.1, Math.max(0, frameMs / 1000));
+    realTime += dt;
+    if (resizePending) applySize();
+    updateDpr(frameMs, dt);
+    chunks.setSeed(ctx.world.seed);
+
+    const p = ctx.player;
+    camIn.px = p.renderX;
+    camIn.py = p.renderY;
+    camIn.dt = dt;
+    camIn.realTime = realTime;
+    updateWendyFocus();
+    rig.update(camIn);
+    const centerRow = rig.centerRow;
+    const surfaceVisible = centerRow - rig.viewRows * 0.5 < 7;
+
+    chunks.update(centerRow, rig.viewRows);
+    contents.refresh(chunks.active, chunks.contentVersion, chunks.opts.mesh.seed);
+
+    updateLamp(dt);
+    updateLights(dt);
+    updateAmbientAndTint(dt);
+    updatePalette(dt, surfaceVisible);
+    updateCavern();
+
+    crack.update(p.digTarget);
+    lift.update(p.lift, p.renderX, dt, surfaceVisible, centerRow);
+    const win = rig.viewRows * B.perf.chunkScreensAround;
+    blobs.update(ctx.state.pickups ?? EMPTY, ctx.mechanics.fuses ?? EMPTY, centerRow - win, centerRow + win, realTime);
+    surface.update(realTime, surfaceVisible);
+
+    // Worm Boost: green trail behind the miner.
+    if (ctx.mechanics.wormBoostLeft() > 0 && !capture) {
+      trailAcc += dt;
+      while (trailAcc >= 0.04) {
+        trailAcc -= 0.04;
+        particles.trail(p.renderX, p.renderY - 0.15, 0x7dff5a);
+      }
+    } else trailAcc = 0;
+    const v = particles.view;
+    v.cx = rig.tx;
+    v.cy = rig.ty;
+    v.halfW = rig.viewCols * 0.5;
+    v.halfH = rig.viewRows * 0.5;
+    particles.update(dt);
+
+    uniforms.uTime.value = ctx.clock.gameS;
+    uniforms.uRealTime.value = realTime;
+  }
+
+  const api: RenderApi & { readonly internals: RenderInternals } = {
+    scene,
+    camera: rig.camera,
+    particles: publicParticles,
+    lamp,
+    internals: { chunks, rig, particles, contents },
+
+    init(canvas: HTMLCanvasElement): void {
+      canvasEl = canvas;
+      const deviceDpr = typeof devicePixelRatio === 'number' && devicePixelRatio > 0 ? devicePixelRatio : 1;
+      dpr = Math.min(deviceDpr, B.perf.dprMax);
+      try {
+        gl = new WebGLRenderer({
+          canvas,
+          antialias: deviceDpr <= 1,
+          alpha: false,
+          stencil: false,
+          depth: true,
+          powerPreference: 'high-performance',
+          preserveDrawingBuffer: false,
+        });
+        gl.shadowMap.enabled = false;
+        gl.setClearColor(bg, 1);
+        canvas.addEventListener('webglcontextlost', (e) => e.preventDefault(), false);
+      } catch (err) {
+        console.error('[render] WebGL unavailable', err);
+        gl = null;
+      }
+      if (typeof addEventListener === 'function') {
+        addEventListener('resize', onResize);
+        addEventListener('orientationchange', onResize);
+      }
+      reloadRooms();
+      refreshCrewColors();
+      applySize();
+      rig.snap();
+    },
+
+    render(_alpha: number, frameMs: number): void {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      frame(frameMs);
+      if (gl) gl.render(scene, rig.camera);
+    },
+
+    resize(): void {
+      applySize();
+    },
+
+    worldToScreen(wx: number, wy: number, out: { x: number; y: number }): boolean {
+      _v.set(wx, wy, 0.5).project(rig.camera);
+      out.x = (_v.x * 0.5 + 0.5) * cssW;
+      out.y = (-_v.y * 0.5 + 0.5) * cssH;
+      if (_v.z < -1 || _v.z > 1) return false;
+      return _v.x >= -1 && _v.x <= 1 && _v.y >= -1 && _v.y <= 1;
+    },
+
+    screenToCell(px: number, py: number, out: { x: number; y: number }): void {
+      const cam = rig.camera;
+      _v.set((px / cssW) * 2 - 1, -(py / cssH) * 2 + 1, 0.5).unproject(cam);
+      _d.copy(_v).sub(cam.position);
+      const dz = _d.z;
+      const t = Math.abs(dz) > 1e-6 ? (0.5 - cam.position.z) / dz : 0;
+      const hx = cam.position.x + _d.x * t;
+      const hy = cam.position.y + _d.y * t;
+      out.x = Math.floor(hx);
+      out.y = Math.floor(-hy);
+    },
+
+    shake(amount: number, durationS: number): void {
+      rig.shake(amount, durationS);
+    },
+
+    focus(wx: number, wy: number, holdS: number, zoom?: number): void {
+      rig.focus(wx, wy, holdS, zoom ?? 1);
+    },
+
+    setScreenFx(fx: { heat?: number; rumble?: number; tint?: 'none' | 'gold' | 'crystal' }): void {
+      if (fx.heat !== undefined) fxHeat = fx.heat;
+      if (fx.rumble !== undefined) fxRumble = fx.rumble;
+      if (fx.tint !== undefined) fxTint = fx.tint;
+    },
+
+    setCaptureMode(on: boolean): void {
+      capture = on;
+      rig.capture = on;
+      rig.snap();
+      if (on) particles.clear();
+    },
+
+    createLitMaterial(opts?: { emissive?: number; transparent?: boolean }): Material {
+      return createLitMaterial(uniforms, opts);
+    },
+
+    stats() {
+      const info = gl ? gl.info.render : null;
+      return { drawCalls: info ? info.calls : 0, triangles: info ? info.triangles : 0, dpr, chunks: chunks.count };
+    },
+  };
+  return api;
 }
