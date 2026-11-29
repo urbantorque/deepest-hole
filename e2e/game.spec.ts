@@ -117,6 +117,59 @@ test.describe('Deepest Hole e2e', () => {
     expect(errors, errors.join('\n')).toEqual([]);
   });
 
+  test('hold-Space player: the loop keeps paying (3 min, >= 3 sells, no purchase gap over 4 min)', async ({ page }) => {
+    test.setTimeout(300_000);
+    const errors = await boot(page);
+    const t0 = Date.now();
+    let sells = 0;
+    let lastBuy = t0;
+    let maxGap = 0;
+    await page.evaluate(() => {
+      (window as unknown as { __sells: number }).__sells = 0;
+      window.__dh.ctx.bus.on('sell', () => ((window as unknown as { __sells: number }).__sells += 1));
+    });
+    while (Date.now() - t0 < 180_000) {
+      const s = await page.evaluate(() => {
+        const c = window.__dh.ctx;
+        return { full: c.state.backpack.count >= c.economy.backpackCapacity(), surf: c.player.atSurface, lift: c.player.lift.state, hub: c.ui.isFullPanelOpen() };
+      });
+      if (s.hub) {
+        await page.keyboard.up('Space');
+        await page.getByTestId('sell-all').click().catch(() => {});
+        // Buy whatever the shop offers first (tool, then the cheapest upgrade), like a new player would.
+        const bought = await page.evaluate(() => {
+          const c = window.__dh.ctx;
+          let n = 0;
+          while (c.economy.buy('tool')) n++;
+          for (const k of ['backpack', 'liftSpeed', 'lamp'] as const) if (c.economy.buy(k)) n++;
+          return n;
+        });
+        if (bought > 0) {
+          maxGap = Math.max(maxGap, Date.now() - lastBuy);
+          lastBuy = Date.now();
+        }
+        await page.getByTestId('ride-down').click().catch(() => {});
+        await page.waitForTimeout(500);
+      } else if (s.full && !s.surf && s.lift === 'none') {
+        await page.keyboard.up('Space');
+        await page.keyboard.press('KeyE');
+        await page.waitForTimeout(500);
+      } else if (s.lift === 'none') {
+        await page.keyboard.down('Space');
+        await page.waitForTimeout(400);
+      } else await page.waitForTimeout(400);
+    }
+    await page.keyboard.up('Space');
+    sells = await page.evaluate(() => (window as unknown as { __sells: number }).__sells);
+    maxGap = Math.max(maxGap, Date.now() - lastBuy);
+    const st = await state(page);
+    console.log(`hold-Space 3 min: sells ${sells}, depth ${await depth(page)} m, tool tier ${st.tool.tier}, max purchase gap ${(maxGap / 1000).toFixed(0)} s`);
+    await page.screenshot({ path: `${SHOTS}/hold-space-3min.png` });
+    expect(sells).toBeGreaterThanOrEqual(3);
+    expect(maxGap).toBeLessThanOrEqual(240_000);
+    expect(errors, errors.join('\n')).toEqual([]);
+  });
+
   test('offline 3 h: return card shows capped offline earnings', async ({ page }) => {
     const t0 = new Date('2026-06-01T10:00:00Z').getTime();
     await page.clock.install({ time: t0 });
