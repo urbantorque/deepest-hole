@@ -1,0 +1,741 @@
+# Deepest Hole: written content
+
+Every Inspector line, Weird Find, fossil set, room note, certificate and Hole Grade verdict, in one place (SPEC §21).
+
+- **Source of truth:** `src/ui/i18n/en.content.ts` (strings) and `src/content/{inspector,finds,fossils,rooms}.ts` (tables).
+- **This file is generated:** `node tools/run-ts.mjs src/content/writeDoc.ts`. `tests/f-writing-content.test.ts` fails if it drifts from the code, so edit the strings, regenerate, and review here.
+- **Voice (SPEC §11.3):** dry, deadpan, slightly weary, secretly proud of you. Every line must earn a smile. Bland copy is a bug.
+- **Rules:** Inspector lines and grade verdicts at most 14 words; find descriptions at most 12. PEGI 12, no brands, no real people, no mean jokes, never a word about ads. Curly quotes, no em dashes. The only placeholder is `{crew}` (overtakes).
+- **Variant 0** of each trigger is the canonical line, said the first time the trigger fires (all SPEC seed lines are variant 0). After that the Inspector picks unused variants: no line repeats within a session.
+
+**Counts:** 223 Inspector lines (183 across 48 triggers, plus 40 one-off find lines), 40 Weird Finds, 4 fossil sets of 5 pieces, 6 Buried Rooms, 4 certificates, 20 grade verdicts.
+
+## Contents
+
+1. [The Hole Inspector](#1-the-hole-inspector)
+2. [One-off Weird Find lines](#2-one-off-weird-find-lines)
+3. [Hole Grade verdicts](#3-hole-grade-verdicts)
+4. [Hole Certificates](#4-hole-certificates)
+5. [Weird Finds](#5-weird-finds)
+6. [Fossil sets](#6-fossil-sets)
+7. [Buried Rooms](#7-buried-rooms)
+
+## 1. The Hole Inspector
+
+Keys: `insp.<trigger>.<n>`. Milestone triggers may jump the 20 s queue.
+
+### `firstDig` (milestone)
+
+When: first `block:broken` with cause dig (variant 3 suits a fresh field after rebirth).
+
+| # | Line |
+|---|---|
+| 0 | Ah. A hole. I’ll need to see some depth before I get excited. |
+| 1 | There it is. Hole number one. I’ll open a file. |
+| 2 | Right then. Down is that way. That’s the whole job, really. |
+| 3 | New field, new hole. I’ve cleared my whole afternoon for this. |
+
+### `depth10` (milestone)
+
+When: first time `depth:changed` reaches 10 m.
+
+| # | Line |
+|---|---|
+| 0 | Ten metres. My nan’s garden has deeper bits. |
+| 1 | Ten metres. Small, but I’ve written it down. In pencil. |
+| 2 | Ten metres! Steady on. No, don’t steady on. Keep going. |
+
+### `firstSell` (milestone)
+
+When: first `sell` with amount > 0.
+
+| # | Line |
+|---|---|
+| 0 | Money for dirt. Don’t tell anyone how easy this is. |
+| 1 | You sold rocks. For money. I’m reviewing my career choices. |
+| 2 | Coins! Spend them on something pointy. A pickaxe, ideally. |
+
+### `firstPurchase`
+
+When: first `purchase` of any kind.
+
+| # | Line |
+|---|---|
+| 0 | Look at you, all equipped. I’ve changed your file to ‘professional’. |
+| 1 | New gear! The rocks have been informed. They’re nervous. |
+| 2 | Money well spent. I’d know. I read receipts for fun. |
+
+### `backpackFull`
+
+When: `backpack:full`.
+
+| # | Line |
+|---|---|
+| 0 | Backpack’s full. Anything you dig now, the hole keeps. |
+| 1 | That bag’s full. Any more and it’ll need its own lift. |
+| 2 | Bag’s bulging. Lift’s that way. The big glowing button. |
+| 3 | Full backpack. Very heavy. Very valuable. Very time to go up. |
+
+### `lift.ride`
+
+When: `lift:rideStart` dir up, ride longer than ~6 s (walkie-talkie chatter, SPEC §5; lines never touch on skipping the ride).
+
+| # | Line |
+|---|---|
+| 0 | Going up. Mind the doors. There aren’t any doors. |
+| 1 | Mind the cable. It’s older than me. Sturdier, mind you. |
+| 2 | Up you come. I’ll have the stamp ready. |
+| 3 | Wave at the other crews. Politely. Not too much. |
+| 4 | This lift was inspected last Tuesday. By me. It’s fine. Probably. |
+| 5 | Lovely haul. Don’t spend it all at once. Spend most of it. |
+
+### `welcomeBack` (milestone)
+
+When: `offline:earnings` with coins > 0 (variant 0 mentions pets).
+
+| # | Line |
+|---|---|
+| 0 | Welcome back. Your pets kept busy. I kept inspecting. |
+| 1 | There you are. I’ve kept your hole exactly as you left it. |
+| 2 | Oh, you’re back. The hole missed you. I missed you a normal amount. |
+
+### `layer.clay` (milestone)
+
+When: `layer:entered` Clay.
+
+| # | Line |
+|---|---|
+| 0 | Clay. Wonderful. Mind your boots. |
+| 1 | Twenty-five metres. Clay. Basically mud with ambitions. |
+| 2 | Clay. You’ll be finding this in your socks for weeks. |
+
+### `layer.stone` (milestone)
+
+When: `layer:entered` Stone.
+
+| # | Line |
+|---|---|
+| 0 | Stone. Now it’s a proper hole. |
+| 1 | Seventy-five metres. Stone. I’ve upgraded you to ‘serious’. |
+| 2 | Stone. Hard, grey, and secretly full of shortcuts. Look for glowing cracks. |
+
+### `layer.basalt` (milestone)
+
+When: `layer:entered` Basalt.
+
+| # | Line |
+|---|---|
+| 0 | Basalt. Dark, hard and a bit hissy. Don’t sniff the green bits. |
+| 1 | Basalt. My clipboard says ‘deep’. My knees say ‘very deep’. |
+| 2 | A hundred and seventy-five metres. I’ll need a longer tape measure. |
+
+### `layer.crystal` (milestone)
+
+When: `layer:entered` Crystal Caverns.
+
+| # | Line |
+|---|---|
+| 0 | Crystal Caverns. Oh, it’s lovely. Don’t tell anyone I said ‘lovely’. |
+| 1 | The rocks are singing now. Normal. Completely normal. Carry on. |
+| 2 | Three hundred and seventy-five metres. Bring sunglasses next time. |
+
+### `layer.magma` (milestone)
+
+When: `layer:entered` Magma.
+
+| # | Line |
+|---|---|
+| 0 | Magma. I can feel it through the walkie-talkie. |
+| 1 | It’s hot. Blue rocks cool you down. I’d hug one, personally. |
+| 2 | Magma. The floor is lava. So are the walls. Mind out. |
+
+### `layer.void` (milestone)
+
+When: `layer:entered` Void (row 1000 is also the Gerald cavern; lines work alongside the reveal).
+
+| # | Line |
+|---|---|
+| 0 | The Void. Things float down here. Including, briefly, my lunch. |
+| 1 | A thousand metres. I didn’t know holes were allowed down here. |
+| 2 | The Void. Very quiet. Too quiet. Apart from the snoring. |
+
+### `mech.worm`
+
+When: first `worm:boost` (the payoff; the UI hint covers first sight).
+
+| # | Line |
+|---|---|
+| 0 | Worms give you a speed boost. Nobody knows why. Nobody asks. |
+| 1 | Worm boost! Faster digging, and the worm’s fine. I checked. |
+| 2 | Wriggly blocks are worms. Break one, go fast, thank the worm. |
+
+### `mech.pot`
+
+When: first `pot:burst`.
+
+| # | Line |
+|---|---|
+| 0 | Buried pots. Full of coins. Someone didn’t trust banks. |
+| 1 | Smash the pots. It’s fine. I’ve checked, they’re not antiques. |
+| 2 | Pot coins don’t need backpack space. Very considerate, pots. |
+
+### `mech.fault`
+
+When: first `fault:chain` with more than one cell (the seed line reacts to a finished chain).
+
+| # | Line |
+|---|---|
+| 0 | Ooh. That one went all the way along. Do it again. |
+| 1 | The whole line went! I’ve drawn a little star on my clipboard. |
+| 2 | Crack, crack, crack, crack. I could watch that all day. |
+
+### `mech.gas`
+
+When: first `gas:blast` (lines react to the poof).
+
+| # | Line |
+|---|---|
+| 0 | Poof! Gas pockets do that. You’re fine. Eyebrows probably fine. |
+| 1 | Green hissy blocks go bang. Harmless bang. Mostly harmless bang. |
+| 2 | Gas pocket. One-second fuse. Count to one. Well done. |
+
+### `mech.crystal`
+
+When: first `combo` with mult >= 2.
+
+| # | Line |
+|---|---|
+| 0 | Break same-coloured crystals in a row. They sing. I may hum along. |
+| 1 | Crystal combo! Get to five and I’ll have to sit down. |
+| 2 | Pretty, aren’t they? Pretty valuable, too, if you match the colours. |
+
+### `mech.heat`
+
+When: first `heat:full` (lines point at the frost geodes).
+
+| # | Line |
+|---|---|
+| 0 | Your boots are melting a bit. Break something blue, quickly. |
+| 1 | Feeling warm? Blue frost rocks. Break one. Thank me later. |
+| 2 | It gets hot. Blue rocks fix that. So does going home. |
+
+### `mech.void`
+
+When: first `void:float` or `mechanic:first` void (variant 3 is about phasing blocks).
+
+| # | Line |
+|---|---|
+| 0 | Low gravity. Hold up to float. Try not to look smug. |
+| 1 | You’re floating! Don’t look down. Well, do. That’s the job. |
+| 2 | Ore floats to you down here. Lazy, but I’ll allow it. |
+| 3 | Some blocks flicker. Wait for them. They’re just shy. |
+
+### `heat.full`
+
+When: a later `heat:full` in the session (mech.heat takes the first one).
+
+| # | Line |
+|---|---|
+| 0 | Too hot! Your pickaxe is glowing. That’s not a good glow. |
+| 1 | You’re cooking, and not in the nice way. Find a frost geode. |
+| 2 | Overheated. Half speed and glowing slightly. Find something blue. |
+
+### `overtaken` (params: `{crew}`)
+
+When: `rival:overtake` byPlayer false.
+
+| # | Line |
+|---|---|
+| 0 | {crew} just passed you. They look like they’re having fun. |
+| 1 | {crew} went past. I’ve marked them down for showing off. |
+| 2 | That’s {crew} ahead now. Purely temporary, I’m sure. |
+| 3 | {crew} overtook you. They waved. I didn’t wave back. Loyalty. |
+| 4 | {crew} got deeper. Wonky sides, though. I looked. |
+| 5 | Oh, {crew} got past. Cheeky. Go and get them back. |
+
+### `overtook` (params: `{crew}`)
+
+When: `rival:overtake` byPlayer true.
+
+| # | Line |
+|---|---|
+| 0 | You passed {crew}. Noting that on my clipboard. In pen. |
+| 1 | Bye, {crew}. Do write. |
+| 2 | You’re past {crew}. I’m not cheering. I’m cheering on the inside. |
+| 3 | Behind you: {crew}. Try not to wave. Wave a little. |
+| 4 | Overtook {crew}. I’ve underlined it. Twice. |
+| 5 | That’s {crew} sorted. Not that I’m taking sides. Who’s next? |
+
+### `rumbleEscape` (milestone)
+
+When: `rumble:escaped`.
+
+| # | Line |
+|---|---|
+| 0 | Close one. I’d already started the paperwork. |
+| 1 | Made it! The ceiling’s sulking, but you made it. |
+| 2 | Phew. A cave-in that didn’t happen. My favourite kind. |
+| 3 | Nicely done. The hole’s a bit grumpy. Give it a minute. |
+| 4 | Lift came, you went, rocks fell. Perfect order. |
+
+### `caveIn` (milestone)
+
+When: `cavein` guard false (the lines also fit a Guard save).
+
+| # | Line |
+|---|---|
+| 0 | That’s a cave-in. That’s a form. That’s my afternoon. |
+| 1 | Well, that’s come down. You alright? Good. The form asks. |
+| 2 | Cave-in. You’re fine. The ceiling, less so. |
+| 3 | Down it came. Dust yourself off. I’ll fetch the clipboard. |
+
+### `caveIn.guard` (milestone)
+
+When: `cavein` guard true (a Guard pet absorbed it).
+
+| # | Line |
+|---|---|
+| 0 | Your pet took that cave-in on the chin. Promotion incoming. |
+| 1 | Your little guard curled up and took it. I’m recommending a medal. |
+| 2 | Cave-in cancelled. Your pet handled it. I didn’t even find my pen. |
+
+### `rareOre`
+
+When: `ore:collected` rarity >= Legendary.
+
+| # | Line |
+|---|---|
+| 0 | That’s a good one. A very good one. I’m not jealous. |
+| 1 | Shiny. Very shiny. I’ve had to sharpen my pencil. |
+| 2 | Ooh. Don’t drop that. Don’t even look at it funny. |
+| 3 | That’s worth more than my car. Not that I have a car. |
+| 4 | Rare ore! Stay calm. I’m calm. Look how calm I am. |
+
+### `find`
+
+When: `find:found` when insp.find.<key> is missing or already said (duplicates).
+
+| # | Line |
+|---|---|
+| 0 | Ooh. That’s going in the Museum. Or the bin. Museum. |
+| 1 | Weird. Good weird. Mostly. |
+| 2 | No idea what that is. I’ve written ‘thing’. |
+| 3 | That’s going on a plinth. Everything’s going on a plinth. |
+| 4 | If you’ve got one already, I’ll swap it for coins. Less dusting. |
+| 5 | Careful with that. It’s probably important. Or a sock. |
+
+### `fossil`
+
+When: `fossil:found` new piece that does not complete the set.
+
+| # | Line |
+|---|---|
+| 0 | A bone! I’d ask whose, but they’re not answering. |
+| 1 | Fossil piece. Older than me. Older than my clipboard, even. |
+| 2 | Another bit of skeleton. Collect the set. Bones love a set. |
+| 3 | That’s a fossil. Somewhere, a skeleton feels a bit more complete. |
+| 4 | Bones! Don’t worry. They’re ancient. Reassuringly, extremely ancient. |
+| 5 | Put that with the others. Gently. It’s had a long day. Several million. |
+
+### `fossilSet` (milestone)
+
+When: `fossil:setComplete`.
+
+| # | Line |
+|---|---|
+| 0 | A whole skeleton! It’s going on the lawn. The neighbours will love it. |
+| 1 | Complete! It’s up on the lawn now. Looking proud. Very extinct. |
+| 2 | Every bone accounted for. I’ve never been so pleased about paperwork. |
+
+### `eggFound`
+
+When: `egg:found` (a Fossil Egg dug out of the rock).
+
+| # | Line |
+|---|---|
+| 0 | An egg. In solid rock. I’m not asking how. |
+| 1 | A fossil egg! Hatch it up top. It’s been waiting ages. |
+| 2 | Egg found. Keep it warm. Well, warmer than rock. |
+
+### `hatch`
+
+When: `pet:hatched`.
+
+| # | Line |
+|---|---|
+| 0 | It’s alive! Welcome to the team. You’re on probation. |
+| 1 | A new pet. I’ve issued it a hard hat. A tiny one. |
+| 2 | Congratulations, it’s a… something. I’ll check the form. |
+| 3 | Another little digger. The more the merrier. The more the paperwork. |
+| 4 | It’s looking at you like you’re family. You are now. |
+
+### `room.minersCamp` (milestone)
+
+When: `room:discovered` minersCamp.
+
+| # | Line |
+|---|---|
+| 0 | A camp! Gone for lunch since 1962. That’s a very long lunch. |
+| 1 | Someone lived down here. Tidy, too. I’d give it a B. |
+| 2 | Open the chest. They won’t mind. They’re still at lunch. |
+
+### `room.dinoNest` (milestone)
+
+When: `room:discovered` dinoNest.
+
+| # | Line |
+|---|---|
+| 0 | A nest! There’s an egg. Congratulations, I think you’re a parent. |
+| 1 | A dinosaur nest. If it hatches, it’s yours. That’s the rule. |
+| 2 | Mind the egg. It’s been waiting a very long time. |
+
+### `room.rowboat` (milestone)
+
+When: `room:discovered` rowboat.
+
+| # | Line |
+|---|---|
+| 0 | A rowboat. Two hundred and fifty metres down. I’ve written ‘how?’. |
+| 1 | A boat. Down here. Someone took a very wrong turn. |
+| 2 | Sunken rowboat. Sunk in what, I’d like to know. |
+
+### `room.crystalTemple` (milestone)
+
+When: `room:discovered` crystalTemple (P2).
+
+| # | Line |
+|---|---|
+| 0 | A temple! Play the crystals low to high. No pressure. Some pressure. |
+| 1 | I’ve taken my hard hat off. Against regulations, but it’s a temple. |
+| 2 | Shh. It’s a temple. Dig respectfully. |
+
+### `room.snackCupboard` (milestone)
+
+When: `room:discovered` snackCupboard (P2).
+
+| # | Line |
+|---|---|
+| 0 | A cupboard marked ‘G’. I don’t want to know. Take the coins. |
+| 1 | Crumbs the size of boulders. Whoever ‘G’ is, they’re big. |
+| 2 | Take the coins. Leave the crumbs exactly where they were. |
+
+### `room.alienPod` (milestone)
+
+When: `room:discovered` alienPod (P2).
+
+| # | Line |
+|---|---|
+| 0 | An alien pod. I don’t have a form for this. I’ll make one. |
+| 1 | Abandoned spaceship. Parked badly. I’m issuing a ticket. |
+| 2 | Nobody home. Just a note and some loot. Considerate aliens. |
+
+### `event.goldRush`
+
+When: `event:start` goldRush.
+
+| # | Line |
+|---|---|
+| 0 | Gold Rush! Everything’s shiny for ninety seconds. Act natural. |
+| 1 | It’s a Gold Rush! Quick, look busy. Busier. That’s it. |
+| 2 | Gold Rush. Double value on everything. Even the boring bits. |
+
+### `event.crystalRain`
+
+When: `event:start` crystalRain.
+
+| # | Line |
+|---|---|
+| 0 | It’s raining crystals. Underground. I’ve stopped asking questions. |
+| 1 | Crystal Rain! Your ore might come out sparkly. Sparkly is good. |
+| 2 | Crystal Rain. Triple value on the sparkly ones. Mind your head. |
+
+### `event.wormMigration`
+
+When: `wendy:end` (past tense: she has just tunnelled past).
+
+| # | Line |
+|---|---|
+| 0 | That was Wendy. She’s harmless. Mostly. |
+| 1 | Wendy says hello. Well, she wiggled. I’m counting that as hello. |
+| 2 | Wendy’s been through. Check her tunnel. She leaves little gifts. |
+| 3 | Ah, Wendy. Big, friendly, never wipes her feet. |
+
+### `record`
+
+When: `depth:record`, at most once per trip.
+
+| # | Line |
+|---|---|
+| 0 | New record! I’ve rubbed out the old one. Very satisfying. |
+| 1 | Deepest you’ve ever been. I’m not saying I’m proud. I’m not not saying it. |
+| 2 | Record depth. Mind how you go. It’s all new down here. |
+| 3 | A new personal best. I’ve moved the little flag. |
+| 4 | Further than ever. The hole’s impressed. I’m adjacent to impressed. |
+
+### `certificate` (milestone)
+
+When: `certificate` (100, 250, 500, 1,000 m).
+
+| # | Line |
+|---|---|
+| 0 | Hold still. Certificate. Stamped, signed, slightly smudged. Congratulations. |
+| 1 | That’s certificate depth. I don’t say this lightly. Well done. |
+| 2 | Official recognition! I’ve only got four of these. This one’s yours. |
+| 3 | Certificate time. Frame it. Or don’t. I’ll know, though. |
+
+### `gerald.knock`
+
+When: `gerald:knock` synced false (from 500 m), now and then.
+
+| # | Line |
+|---|---|
+| 0 | Hear that knocking? No you didn’t. Keep digging. |
+| 1 | That knocking is just the pipes. There are no pipes. |
+| 2 | Probably rocks settling. Rocks do that. Rhythmically. |
+| 3 | I’m sure the knocking is nothing. I’ve written ‘nothing’ in capitals. |
+| 4 | Knock knock. No. We’re not doing that one. |
+| 5 | That sound? Ignore it. I’m ignoring it very professionally. |
+
+### `gerald.near`
+
+When: `gerald:knock` synced true (from 900 m), now and then.
+
+| # | Line |
+|---|---|
+| 0 | It’s knocking in time with you now. Let’s not read into that. |
+| 1 | Dig a bit more quietly, would you? No reason. Just manners. |
+| 2 | Whatever’s down there, it’s breathing. I’ll be up here. Supervising. |
+| 3 | If anything down there says hello, do not say hello back. |
+| 4 | I’ve moved my chair further from the hole. Unrelated. |
+
+### `gerald.reveal` (milestone)
+
+When: `gerald:seen` (variant 0 is the SPEC line; always say it the first time).
+
+| # | Line |
+|---|---|
+| 0 | Ah. That’s Gerald. We don’t wake Gerald. |
+| 1 | Gerald. Asleep since before forms existed. Let’s keep it that way. |
+| 2 | Shh. Gerald’s sleeping. Dig on tiptoe. |
+
+### `rebirth` (milestone)
+
+When: `rebirth:done`.
+
+| # | Line |
+|---|---|
+| 0 | Gerald sneezed, you flew. New field. I’ve brought a fresh clipboard. |
+| 1 | Well, you woke Gerald. Bold. Same hole rules, bigger numbers. |
+| 2 | Fresh lawn, fresh crews, same Inspector. Sorry, I come with the field. |
+| 3 | Back at the top, and everything’s worth more. Even my opinion. |
+
+### `idle`
+
+When: 60 s without input while underground.
+
+| # | Line |
+|---|---|
+| 0 | Holes don’t dig themselves. Well. Your pets are having a go. |
+| 1 | Still there? Just checking. The hole’s getting lonely. |
+| 2 | Taking a break? Very wise. I’ll have one too. On the clock. |
+| 3 | I’ll just stand here, then. Inspecting. Professionally. |
+| 4 | The ground’s not going anywhere. That’s rather the point of ground. |
+| 5 | Is this a tactical pause? I’ll put down ‘tactical’. |
+| 6 | Hello? Hole Inspector to digger. Over. |
+
+## 2. One-off Weird Find lines
+
+Keys: `insp.find.<findKey>`. Said once, the first time that find is dug up. Duplicates use the generic `find` trigger above.
+
+| Find | Line |
+|---|---|
+| Rubber Duck | A rubber duck. Filing it under ‘why’. |
+| Car Keys | Car keys. Don’t tell me where they were. I’ll only check mine. |
+| Half a Sandwich | Don’t eat that. I’m not filling in that form. |
+| Single Sock | One sock. The case remains open. |
+| Old Phone | If it rings, I’m not here. |
+| Garden Gnome | A gnome. Put him back up top. He’ll only try again. |
+| Message in a Bottle | ‘Dig deeper.’ I didn’t write that. I’d have used a form. |
+| Treasure Map | X marks ‘down’. I could have told you that for free. |
+| Time Capsule (1997) | 1997. I’ve read the opinions. They haven’t aged well. |
+| Dinosaur Toothbrush | Brushed twice a day. Still went extinct. Doesn’t seem fair. |
+| Tiny Door | Don’t knock. Something might answer. |
+| A Ladder | A ladder. I’m not saying anything. I’m writing it down, though. |
+| Snow Globe | Don’t shake it. Tiny you is busy. |
+| Lava Lamp | Unplug that. We’re well over budget on lava as it is. |
+| Sign Reading ‘BOTTOM’ | I’ve measured. The sign is wrong. Filing a complaint with the sign people. |
+| TV Remote | Found the remote. Somewhere, a family stops arguing. |
+| One Jigsaw Piece | One jigsaw piece. Somewhere, a sky has a hole in it. |
+| One Wellington Boot | One welly. Clay’s keeping the other as a deposit. |
+| Pocket Calculator | A calculator! I’ll use it for your grade. I’d been using fingers. |
+| A Kite | A kite. Underground. That’s the exact opposite of flying it. |
+| Stone Duck | Another duck. Older. Filing it under ‘why, historically’. |
+| Sundial | Take it up top. It’s been waiting ages to tell someone the time. |
+| Bowling Ball | Strike. Well, you struck it. That counts. |
+| Cave Painting | That’s you. I’d know that technique anywhere. |
+| Runner-Up Trophy | I came second once. Best Clipboard, 1981. I don’t talk about it. |
+| Overdue Library Book | Don’t return it. The fine’s bigger than your hole. |
+| Ancient Complaint | Same handwriting as my neighbour. Probably a coincidence. |
+| Giant’s Tooth | Put that under your pillow and you’ll need a bigger pillow. |
+| Tuning Fork | The crystals hum flat. I’d never say it to their faces. |
+| Tiny Bow Tie | A bow tie. This hole could do with more formality. |
+| Crystal Ball | Don’t show me. I’d rather be surprised. Officially. |
+| Disco Ball | No dancing. This is a place of work. |
+| Thermometer | It’s not wrong. Drink some water. |
+| Fire Extinguisher | Leave it. It’s done enough. |
+| Ice Cube | An ice cube. In Magma. I’m not even writing that down. |
+| Enormous Alarm Clock | Put that down. Gently. Very, very gently. |
+| Gravity Manual | Page two says ‘see page one’. Typical. |
+| Pocket Black Hole | A black hole. Technically, I should inspect it. I won’t. |
+| Application for a Universe | Pending. Same as my holiday request. |
+| Head Inspector’s Clipboard | That’s my boss’s clipboard. ‘Promising’? He never says ‘promising’. |
+
+## 3. Hole Grade verdicts
+
+Keys: `grade.<letter>.<n>`. Stamped on every surface return; the UI shows “Hole grade” and the letter, this is the verdict under it.
+
+| Grade | # | Verdict |
+|---|---|---|
+| D | 0 | Technically a hole. I’ll allow it. Technically. |
+| D | 1 | Short and sweet. Mostly short. |
+| D | 2 | I’ve seen deeper puddles. Very nice puddles, mind. |
+| D | 3 | A warm-up. I’m assuming that was a warm-up. |
+| C | 0 | Adequate. I’ve written ‘adequate’. Neatly. |
+| C | 1 | Respectable. My eyebrows stayed exactly where they were. |
+| C | 2 | Solid effort. Room for improvement. Mostly downwards. |
+| C | 3 | Perfectly average. The hole’s very happy with average. |
+| B | 0 | Straight sides. Lacks ambition. |
+| B | 1 | Good trip. I’d put it on the fridge. |
+| B | 2 | Tidy work. Bit of a wobble near the top. |
+| B | 3 | Nice haul. A bit deeper and we’ll talk. |
+| A | 0 | Very good. I nearly smiled. It was close. |
+| A | 1 | Excellent trip. I’m allowing myself one ‘ooh’. |
+| A | 2 | Lovely depth, lovely haul. Gold star. In pencil, for now. |
+| A | 3 | Superb. My moustache twitched. That hasn’t happened since 1998. |
+| S | 0 | Outstanding. I’ve had to sit down on a bucket. |
+| S | 1 | Perfect. I’m having this one framed. Don’t tell the others. |
+| S | 2 | Exceptional. I’ve run out of stamps. I’m using my thumb. |
+| S | 3 | Magnificent. I’m not crying. It’s dust. Lots of dust. |
+
+## 4. Hole Certificates
+
+Keys: `cert.<depth>.title` / `.body`.
+
+| Depth | Title | Body |
+|---|---|---|
+| 100 m | This hole is officially Quite Deep | One hundred metres, measured twice. Witnessed by a worm, who was impressed. |
+| 250 m | This hole is officially Very Deep Indeed | Approved in triplicate. The third copy is for Wendy. She insisted. |
+| 500 m | This hole is officially Worryingly Deep | Halfway to the bottom. The bottom has started knocking back. |
+| 1000 m | This hole is officially Deep Enough, Thank You | One thousand metres. Signed very quietly, so as not to wake anyone. |
+
+## 5. Weird Finds
+
+Keys: `find.<key>.name` / `.desc`. Index = find id (saved bitset order). Depth band in metres; the find sits in a cell inside it. Icon = hint for the code-drawn icon.
+
+| # | Name | Description | Depth band | Layer | Tier | Icon |
+|---|---|---|---|---|---|---|
+| 0 | Rubber Duck | Unbothered. Moisturised. Underground. | 0–8 m | Topsoil | 0 | `duck` |
+| 1 | Car Keys | Someone, somewhere, is still checking their pockets. | 9–24 m | Topsoil | 0 | `keys` |
+| 2 | Half a Sandwich | Still warm. Don’t think about it. | 12–24 m | Topsoil | 0 | `sandwich` |
+| 3 | Single Sock | Found it. The other one is still missing. | 20–34 m | Topsoil | 0 | `sock` |
+| 4 | Old Phone | One bar of signal at 40 metres. Incredible. | 38–44 m | Clay | 1 | `phone` |
+| 5 | Garden Gnome | Looks like it was trying to escape. | 45–70 m | Clay | 1 | `gnome` |
+| 6 | Message in a Bottle | It says ‘dig deeper’. Rude. | 50–74 m | Clay | 1 | `bottle` |
+| 7 | Treasure Map | X marks the spot. The spot is ‘down’. | 55–74 m | Clay | 1 | `map` |
+| 8 | Time Capsule (1997) | Contains a yo-yo and very strong opinions. | 80–120 m | Stone | 2 | `capsule` |
+| 9 | Dinosaur Toothbrush | Bristles: worn. Owner: extinct. | 110–170 m | Stone | 2 | `toothbrush` |
+| 10 | Tiny Door | Locked. Nobody answers. Probably for the best. | 180–280 m | Basalt | 3 | `door` |
+| 11 | A Ladder | Would have been useful 300 metres ago. | 300–370 m | Basalt | 3 | `ladder` |
+| 12 | Snow Globe | There’s a tiny hole inside it. With a tiny you. | 400–660 m | Crystal Caverns | 4 | `globe` |
+| 13 | Lava Lamp | Found in the Magma layer. Somewhat redundant. | 690–990 m | Magma | 5 | `lavalamp` |
+| 14 | Sign Reading ‘BOTTOM’ | It isn’t. | 1020–1200 m | The Void | 6 | `sign` |
+| 15 | TV Remote | Found down the back of the planet. | 3–24 m | Topsoil | 0 | `remote` |
+| 16 | One Jigsaw Piece | It’s sky. Obviously. It’s always sky. | 10–25 m | Topsoil | 0 | `jigsaw` |
+| 17 | One Wellington Boot | Someone was told to mind their boots. They didn’t. | 26–48 m | Clay | 1 | `boot` |
+| 18 | Pocket Calculator | Solar powered. Hasn’t seen the sun since 1985. | 30–60 m | Clay | 1 | `calculator` |
+| 19 | A Kite | Proof that someone was very, very bad at kites. | 50–74 m | Clay | 1 | `kite` |
+| 20 | Stone Duck | The rubber duck’s ancestor. Noticeably less buoyant. | 78–110 m | Stone | 2 | `stoneduck` |
+| 21 | Sundial | Buried in total darkness. Insists it’s night. Fair enough. | 90–140 m | Stone | 2 | `sundial` |
+| 22 | Bowling Ball | Rolled into the longest gutter in history. | 125–160 m | Stone | 2 | `bowling` |
+| 23 | Cave Painting | A stick figure with a shovel. Uncanny resemblance. | 140–174 m | Stone | 2 | `painting` |
+| 24 | Runner-Up Trophy | Second Deepest Hole, 1974. Nobody remembers the winner either. | 178–230 m | Basalt | 3 | `trophy` |
+| 25 | Overdue Library Book | Due back 3,000 years ago. The fine is astronomical. | 200–260 m | Basalt | 3 | `book` |
+| 26 | Ancient Complaint | The oldest complaint ever written. It’s about the noise. | 260–330 m | Basalt | 3 | `tablet` |
+| 27 | Giant’s Tooth | Somewhere, a fairy owes someone an enormous coin. | 320–374 m | Basalt | 3 | `tooth` |
+| 28 | Tuning Fork | Hums an A. The crystals hum back, slightly flat. | 378–460 m | Crystal Caverns | 4 | `tuningfork` |
+| 29 | Tiny Bow Tie | For a penguin who somehow felt underdressed. | 440–540 m | Crystal Caverns | 4 | `bowtie` |
+| 30 | Crystal Ball | Shows you digging, but deeper. Bit of a spoiler. | 520–620 m | Crystal Caverns | 4 | `crystalball` |
+| 31 | Disco Ball | Explains the Crystal Caverns, honestly. | 600–674 m | Crystal Caverns | 4 | `disco` |
+| 32 | Thermometer | Reads ‘yes’. | 678–760 m | Magma | 5 | `thermometer` |
+| 33 | Fire Extinguisher | Empty. Tried its best. | 740–840 m | Magma | 5 | `extinguisher` |
+| 34 | Ice Cube | Deep in the Magma. Not melting. Simply refuses. | 820–920 m | Magma | 5 | `icecube` |
+| 35 | Enormous Alarm Clock | Set for ‘never’. Please don’t change that. | 930–998 m | Magma | 5 | `alarmclock` |
+| 36 | Gravity Manual | Page one is missing. Explains a lot, actually. | 1020–1080 m | The Void | 6 | `manual` |
+| 37 | Pocket Black Hole | Please do not put it in your pocket. | 1060–1140 m | The Void | 6 | `blackhole` |
+| 38 | Application for a Universe | Status: pending. Please allow 14 billion years. | 1120–1200 m | The Void | 6 | `form` |
+| 39 | Head Inspector’s Clipboard | Your hole, already graded. It just says ‘promising’. | 1180–1260 m | The Void | 6 | `clipboard` |
+
+## 6. Fossil sets
+
+Keys: `fossil.<set>.name`, `.desc`, `.piece.<piece>`. Five pieces per set, one set per layer.
+
+### Mole-asaurus Rex (Stone)
+
+*Terror of the Stone Age. Mostly from underneath.*
+
+| Piece | Name |
+|---|---|
+| `skull` | Skull, Mostly Nose |
+| `jaw` | Jaw With Tiny Teeth |
+| `ribs` | Barrel Ribs |
+| `tail` | Stubby Tail |
+| `claw` | Shovel Claw |
+
+### Great Earth Eel (Basalt)
+
+*Swam through solid rock. Nobody told it that was impossible.*
+
+| Piece | Name |
+|---|---|
+| `skull` | Grinning Skull |
+| `spine` | Spine, Metres of It |
+| `fin` | Optimistic Fin |
+| `ribs` | Wiggly Ribs |
+| `tail` | Tail, Still Going |
+
+### Crystal Penguin (Crystal Caverns)
+
+*Waddled into the caverns, admired the décor, never left.*
+
+| Piece | Name |
+|---|---|
+| `beak` | Glass Beak |
+| `skull` | Smug Little Skull |
+| `flipper` | Sparkly Flipper |
+| `ribs` | Crystal Ribs |
+| `feet` | Cold Feet |
+
+### Lava Lizard King (Magma)
+
+*King of the Magma. Population: him.*
+
+| Piece | Name |
+|---|---|
+| `crown` | Bone Crown (Self-Awarded) |
+| `skull` | Royal Skull |
+| `spine` | Smouldering Spine |
+| `claw` | Sceptre Claw |
+| `tail` | Ceremonial Tail |
+
+## 7. Buried Rooms
+
+Keys: `room.<key>.name` / `.note`. The note is the scrawled note found inside.
+
+| Room | Depth | Layer | Ships | Note |
+|---|---|---|---|---|
+| Miner’s Camp | 40 m | Clay | P1 | Gone for lunch. Back soon. 1962. |
+| Dino Nest | 120 m | Stone | P1 | Do not disturb. Hatching any millennium now. |
+| Sunken Rowboat | 250 m | Basalt | P1 | How? |
+| Crystal Temple | 450 m | Crystal Caverns | P2 (off) | Low to high, please. The last lot played it backwards. |
+| Gerald’s Snack Cupboard | 850 m | Magma | P2 (off) | G’s. Do not touch. |
+| Abandoned Alien Pod | 1080 m | The Void | P2 (off) | Wrong turn at the Moon. Walked home. |

@@ -12,6 +12,8 @@
  * template-relative cell positions, behind the cut plane; they never affect cells.
  * Rooms are centred in the 9-column diggable area: x0 = DIG_MIN_X + 1.
  * `p1` rooms ship in P1; the rest are P2 (not placed unless `enabled`).
+ * Every room has a 'note' prop (SPEC §10.3: each room has a scrawled note); its text is
+ * `room.<key>.note`. Props sit inside the footprint, never on a shell ('#') cell.
  */
 import type { LayerId } from '../core/ids';
 import { LAYER } from '../core/ids';
@@ -58,6 +60,7 @@ export const ROOM_DEFS: readonly RoomDef[] = [
     props: [
       { kind: 'nest', cx: 2, cy: 3 },
       { kind: 'bones', cx: 5, cy: 2 },
+      { kind: 'note', cx: 1, cy: 3 },
     ],
     loot: { coinsOre: 0, epicOre: 0, fossilEgg: true },
     fossil: { set: 0, piece: 0 },
@@ -86,7 +89,10 @@ export const ROOM_DEFS: readonly RoomDef[] = [
     w: 7,
     h: 5,
     template: ['#######', '#.....#', '#.....#', '#..C..#', '#######'],
-    props: [{ kind: 'pillars', cx: 3, cy: 2 }],
+    props: [
+      { kind: 'pillars', cx: 3, cy: 2 },
+      { kind: 'note', cx: 1, cy: 3 },
+    ],
     loot: { coinsOre: 60, epicOre: 2, fossilEgg: false },
     p1: false,
     enabled: false,
@@ -98,7 +104,10 @@ export const ROOM_DEFS: readonly RoomDef[] = [
     w: 7,
     h: 5,
     template: ['#######', '#.....#', '#.....#', '#..C..#', '#######'],
-    props: [{ kind: 'coinPile', cx: 3, cy: 3 }],
+    props: [
+      { kind: 'coinPile', cx: 3, cy: 3 },
+      { kind: 'note', cx: 5, cy: 3 },
+    ],
     loot: { coinsOre: 200, epicOre: 0, fossilEgg: false },
     p1: false,
     enabled: false,
@@ -110,7 +119,10 @@ export const ROOM_DEFS: readonly RoomDef[] = [
     w: 7,
     h: 5,
     template: ['#######', '#.....#', '#.....#', '#..C..#', '#######'],
-    props: [{ kind: 'pod', cx: 3, cy: 2 }],
+    props: [
+      { kind: 'pod', cx: 3, cy: 2 },
+      { kind: 'note', cx: 5, cy: 3 },
+    ],
     loot: { coinsOre: 100, epicOre: 3, fossilEgg: true },
     p1: false,
     enabled: false,
