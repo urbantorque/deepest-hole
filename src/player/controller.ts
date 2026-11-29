@@ -1,12 +1,605 @@
 /**
- * Lane B. PlayerApi: movement, digging, lift, depth tracking (SPEC §2, §5).
- * STUB (Phase 0): replace with the real implementation. Contract: src/core/contracts.ts PlayerApi.
+ * Lane B. PlayerApi: movement, digging, lift, depth tracking (SPEC §2, §3, §5, §13).
+ *
+ * Movement (SPEC §2): grid cells with smooth interpolation, no physics. Underground the miner falls
+ * whenever the cell below is open (Void: x0.3), walks left/right, never jumps; in the Void, holding
+ * ↑ floats up one block per 0.5 s. The surface row (y = -1) is a solid lawn: the miner walks it
+ * within DIG_MIN_X..DIG_MAX_X and only enters the hole by digging/dropping down (DECISIONS.md).
+ *
+ * Digging target priority (SPEC §2): mouse pointer (adjacent cell, or the direction it points) →
+ * sideways when walking into a solid block → down while dig-down is held. See digging.ts.
+ *
+ * Lift (SPEC §5): callLift() (or the lift key) underground → 'lift:called', cage instantly at the
+ * miner, ride up for economy.rideSeconds(depth) (≤ 25 s) with no control → 'lift:arrived'
+ * {surface} → auto-walk to the sell stand → 'surface:arrived' (trip summary). rideDown() walks to
+ * the shaft column and rides back to the return point (where the lift was called; if that is no
+ * longer open, the deepest open cell of that column) → 'lift:arrived' {depth}. skipRide() finishes
+ * a ride instantly ('lift:rideSkipped'). Leaving the surface (first dig into row 0, a drop into
+ * the hole, rideDown, or a debug teleport) → 'surface:left' and state.trip = newTrip(depth).
+ *
+ * state.player.{x,y} always holds the last settled cell (saved); rides update it on arrival.
+ * Zero allocation per step: payload objects and scratch values are reused.
  */
 import type { Ctx } from '../core/context';
-import type { PlayerApi } from '../core/contracts';
-import { noopPlayer } from '../core/testing';
+import type { LiftView, PlayerApi, PlayerMode } from '../core/contracts';
+import type { GameEvents } from '../core/events';
+import { DIG_MAX_X, DIG_MIN_X, SPAWN_X, SURFACE_LAYOUT, SURFACE_Y, depthOfRow, layerOfRow } from '../core/field';
+import { LAYER, type RarityId } from '../core/ids';
+import { newTrip, type GameState } from '../core/state';
+import { DepthTracker } from './depth';
+import { DIG_INVALID, Digger } from './digging';
+import { LiftRide } from './lift';
+import { Mover } from './movement';
+import { PLAYER_TUNING } from './tuning';
 
-export function createPlayer(ctx: Ctx): PlayerApi {
-  void ctx;
-  return noopPlayer(); // STUB
+const AUTO_NONE = 0;
+const AUTO_SELL = 1;
+const AUTO_RIDE = 2;
+
+export interface PlayerInternals {
+  mover: Mover;
+  digger: Digger;
+  ride: LiftRide;
+  depth: DepthTracker;
+}
+
+export type PlayerImpl = PlayerApi & { readonly internals: PlayerInternals };
+
+function clampCol(x: number): number {
+  const v = Math.round(x);
+  return v < DIG_MIN_X ? DIG_MIN_X : v > DIG_MAX_X ? DIG_MAX_X : v;
+}
+
+export function createPlayer(ctx: Ctx): PlayerImpl {
+  const b = ctx.balance;
+  const mover = new Mover();
+  const digger = new Digger(ctx);
+  const ride = new LiftRide();
+  const depth = new DepthTracker(ctx);
+
+  let cellX = SPAWN_X;
+  let cellY = SURFACE_Y;
+  /** Integer cage row while riding (what x/y/depth() report). */
+  let rideRow = SURFACE_Y;
+  let facing: -1 | 1 = 1;
+  let moveMode: PlayerMode = 'idle';
+  let frozen = false;
+  let autoWalk = AUTO_NONE;
+  let autoWalkCol = SPAWN_X;
+  let rideTargetX = SPAWN_X;
+  let rideTargetY = 0;
+  /** 'surface:left' already sent for this surface visit. */
+  let leftSurface = false;
+  let lastState: GameState | null = null;
+  let started = false;
+  /** Check (once, on the first step after adopting a state) that the miner is not inside rock. */
+  let needsCheck = true;
+
+  // Continuous positions (cell units) at the previous and current step, for interpolation.
+  let prevX = SPAWN_X;
+  let prevY = SURFACE_Y;
+  let curX = SPAWN_X;
+  let curY = SURFACE_Y;
+  let renderX = SPAWN_X + 0.5;
+  let renderY = -(SURFACE_Y + 0.5);
+
+  const movedEv: GameEvents['player:moved'] = { x: 0, y: 0 };
+  const calledEv: GameEvents['lift:called'] = { fromDepth: 0 };
+  const rideStartEv: GameEvents['lift:rideStart'] = { dir: 'up', durationS: 0 };
+  const skippedEv: GameEvents['lift:rideSkipped'] = { dir: 'up' };
+  const arrivedEv: GameEvents['lift:arrived'] = { where: 'surface', depth: 0 };
+  const surfaceArrivedEv: GameEvents['surface:arrived'] = { depthGained: 0, oreValue: 0, finds: 0, maxDepth: 0 };
+  const surfaceLeftEv: GameEvents['surface:left'] = {};
+  const shovedEv: GameEvents['player:shoved'] = { fromX: 0, toX: 0, y: 0 };
+  const floatEv: GameEvents['void:float'] = { x: 0, y: 0 };
+  const digStartEv: GameEvents['player:digStart'] = {};
+
+  /** Adopt state.player (factory + whenever ctx.state is replaced). No other systems touched. */
+  function adoptPosition(st: GameState): void {
+    let x = st.player.x;
+    let y = st.player.y;
+    x = Number.isFinite(x) ? clampCol(x) : SPAWN_X;
+    y = Number.isFinite(y) && y >= 0 ? Math.floor(y) : SURFACE_Y;
+    st.player.x = x;
+    st.player.y = y;
+    cellX = x;
+    cellY = y;
+    rideRow = y;
+    mover.snap(x, y);
+    prevX = curX = x;
+    prevY = curY = y;
+    renderX = x + 0.5;
+    renderY = -(y + 0.5);
+    ride.end();
+    autoWalk = AUTO_NONE;
+    moveMode = 'idle';
+    leftSurface = y >= 0;
+    digger.reset();
+    depth.reset();
+    started = false;
+  }
+
+  function syncState(): void {
+    const st = ctx.state;
+    if (st !== lastState) {
+      lastState = st;
+      adoptPosition(st);
+      needsCheck = true;
+    }
+    if (needsCheck) {
+      needsCheck = false;
+      // Never stand inside rock (corrupt save or regenerated field).
+      if (cellY >= 0 && ctx.world.isSolid(cellX, cellY)) ctx.world.breakCell(cellX, cellY, 'debug');
+    }
+  }
+
+  /**
+   * The miner leaves the surface: the first time per surface visit emits 'surface:left' and starts
+   * a new trip; later calls only restart the trip when resetTrip (rideDown/teleport set the start depth).
+   */
+  function leaveSurface(depthM: number, resetTrip: boolean): void {
+    if (!leftSurface) {
+      leftSurface = true;
+      ctx.state.trip = newTrip(depthM);
+      ctx.bus.emit('surface:left', surfaceLeftEv);
+      return;
+    }
+    if (resetTrip) ctx.state.trip = newTrip(depthM);
+  }
+
+  /** The miner now stands in (x, y). */
+  function arrive(x: number, y: number): void {
+    cellX = x;
+    cellY = y;
+    const st = ctx.state;
+    st.player.x = x;
+    st.player.y = y;
+    if (y >= 0) {
+      const r = ctx.world.takePickup(x, y);
+      if (r >= 0) ctx.economy.collectOre(x, y, r as RarityId, layerOfRow(y));
+    }
+    depth.row(y, true);
+    movedEv.x = x;
+    movedEv.y = y;
+    ctx.bus.emit('player:moved', movedEv);
+  }
+
+  function finishMoveNow(): void {
+    if (!mover.moving) return;
+    const tx = mover.toX;
+    const ty = mover.toY;
+    mover.snap(tx, ty);
+    arrive(tx, ty);
+  }
+
+  /** Start a move and spend `budget` on it; returns leftover seconds if it already finished, else -1. */
+  function startMove(tx: number, ty: number, speed: number, budget: number, mode: PlayerMode): number {
+    moveMode = mode;
+    const r = mover.start(tx, ty, speed, budget);
+    if (r >= 0) arrive(tx, ty);
+    return r;
+  }
+
+  function voidStartRow(): number {
+    return b.layers[LAYER.Void].startDepth;
+  }
+
+  function fallSpeed(y: number): number {
+    const base = b.movement.fallCellsPerS;
+    return y >= voidStartRow() ? base * b.mechanics.void.fallMult : base;
+  }
+
+  function doDig(tx: number, ty: number, budget: number): boolean {
+    const was = digger.digging;
+    const res = digger.dig(tx, ty, budget);
+    if (res === DIG_INVALID) return false;
+    moveMode = 'dig';
+    if (!was) ctx.bus.emit('player:digStart', digStartEv);
+    return true;
+  }
+
+  /** Free control while standing still. Returns leftover seconds if a move completed in-step, else -1. */
+  function decide(budget: number): number {
+    const x = cellX;
+    const y = cellY;
+    const world = ctx.world;
+    const inp = ctx.input.state;
+    const surface = y < 0;
+
+    // Gravity / Void float.
+    if (!surface) {
+      const vStart = voidStartRow();
+      const inVoid = y >= vStart;
+      if (inVoid && inp.up) {
+        if (y - 1 >= vStart && !world.isSolid(x, y - 1)) {
+          digger.release();
+          floatEv.x = x;
+          floatEv.y = y - 1;
+          ctx.bus.emit('void:float', floatEv);
+          return startMove(x, y - 1, 1 / b.mechanics.void.floatIntervalS, budget, 'float');
+        }
+        // Hovering under a ceiling: no fall, the miner may still walk or dig.
+      } else if (!world.isSolid(x, y + 1)) {
+        digger.release();
+        return startMove(x, y + 1, fallSpeed(y + 1), budget, 'fall');
+      }
+    }
+
+    // Intent: pointer first (SPEC §2 priority), else keys.
+    let dir = 0;
+    let down = false;
+    let pointed = false;
+    const pc = inp.pointerHeld ? inp.pointerCell : null;
+    if (pc) {
+      const dx = pc.x - x;
+      const dy = pc.y - y;
+      const adx = dx < 0 ? -dx : dx;
+      if (dy > 0 ? dy >= adx : dx === 0 && dy === 0) {
+        down = true;
+        pointed = true;
+      } else if (dx !== 0) {
+        dir = dx > 0 ? 1 : -1;
+        pointed = true;
+      }
+    }
+    if (!pointed) {
+      dir = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
+      down = inp.digDown;
+    }
+
+    if (dir !== 0) {
+      facing = dir > 0 ? 1 : -1;
+      const tx = x + dir;
+      if (tx >= DIG_MIN_X && tx <= DIG_MAX_X) {
+        if (surface || !world.isSolid(tx, y)) {
+          digger.release();
+          return startMove(tx, y, surface ? b.movement.surfaceWalkCellsPerS : b.movement.walkCellsPerS, budget, 'walk');
+        }
+        if (doDig(tx, y, budget)) return -1;
+      }
+    }
+
+    if (down) {
+      const ty = y + 1;
+      if (world.isSolid(x, ty)) {
+        if (surface) leaveSurface(0, false);
+        if (doDig(x, ty, budget)) return -1;
+      } else if (surface) {
+        leaveSurface(0, false);
+        digger.release();
+        return startMove(x, ty, fallSpeed(ty), budget, 'fall');
+      }
+    }
+
+    digger.release();
+    moveMode = 'idle';
+    return -1;
+  }
+
+  function stepFree(dt: number): void {
+    let budget = dt;
+    if (mover.moving) {
+      const rest = mover.step(budget);
+      if (rest < 0) return;
+      arrive(mover.toX, mover.toY);
+      budget = rest;
+    }
+    for (let guard = 0; guard < 4; guard++) {
+      const r = decide(budget);
+      if (r <= 0) return;
+      budget = r;
+    }
+  }
+
+  function rideDuration(depthM: number): number {
+    const s = ctx.economy.rideSeconds(depthM);
+    const v = Number.isFinite(s) && s > 0 ? s : 0;
+    return v < b.lift.maxRideS ? v : b.lift.maxRideS;
+  }
+
+  function beginAutoWalk(col: number, then: number): void {
+    autoWalk = then;
+    autoWalkCol = clampCol(col);
+    if (cellX === autoWalkCol && !mover.moving) completeAutoWalk();
+  }
+
+  function completeAutoWalk(): void {
+    const then = autoWalk;
+    autoWalk = AUTO_NONE;
+    moveMode = 'idle';
+    if (then === AUTO_SELL) {
+      const st = ctx.state;
+      st.stats.trips += 1;
+      const trip = st.trip;
+      surfaceArrivedEv.depthGained = Math.max(0, trip.maxDepth - trip.startDepth);
+      surfaceArrivedEv.oreValue = trip.oreValue;
+      surfaceArrivedEv.finds = trip.finds;
+      surfaceArrivedEv.maxDepth = trip.maxDepth;
+      ctx.bus.emit('surface:arrived', surfaceArrivedEv);
+    } else if (then === AUTO_RIDE) {
+      startRideDown();
+    }
+  }
+
+  function stepAutoWalk(dt: number): void {
+    let budget = dt;
+    for (let guard = 0; guard < 4; guard++) {
+      if (mover.moving) {
+        const r = mover.step(budget);
+        if (r < 0) return;
+        arrive(mover.toX, mover.toY);
+        budget = r;
+      }
+      if (cellX === autoWalkCol) {
+        completeAutoWalk();
+        return;
+      }
+      const dir: -1 | 1 = autoWalkCol > cellX ? 1 : -1;
+      facing = dir;
+      moveMode = 'walk';
+      const r = mover.start(cellX + dir, cellY, b.lift.autoWalkCellsPerS, budget);
+      if (r < 0) return;
+      arrive(cellX + dir, cellY);
+      budget = r;
+    }
+  }
+
+  function startRideDown(): void {
+    const d = depthOfRow(rideTargetY);
+    const dur = rideDuration(d);
+    ride.begin('down', SURFACE_Y, rideTargetY, dur);
+    rideRow = SURFACE_Y;
+    moveMode = 'idle';
+    rideStartEv.dir = 'down';
+    rideStartEv.durationS = dur;
+    ctx.bus.emit('lift:rideStart', rideStartEv);
+  }
+
+  function finishRide(): void {
+    const dir = ride.view.state;
+    ride.end();
+    if (dir === 'up') {
+      mover.snap(cellX, SURFACE_Y);
+      rideRow = SURFACE_Y;
+      arrive(cellX, SURFACE_Y);
+      leftSurface = false;
+      arrivedEv.where = 'surface';
+      arrivedEv.depth = 0;
+      ctx.bus.emit('lift:arrived', arrivedEv);
+      beginAutoWalk(SURFACE_LAYOUT.sellStandCol, AUTO_SELL);
+    } else {
+      mover.snap(rideTargetX, rideTargetY);
+      rideRow = rideTargetY;
+      arrive(rideTargetX, rideTargetY);
+      moveMode = 'idle';
+      arrivedEv.where = 'depth';
+      arrivedEv.depth = depthOfRow(rideTargetY);
+      ctx.bus.emit('lift:arrived', arrivedEv);
+    }
+  }
+
+  function stepRide(dt: number): void {
+    if (ride.step(dt)) {
+      finishRide();
+      return;
+    }
+    const r = Math.round(ride.rowF());
+    if (r !== rideRow) {
+      rideRow = r;
+      depth.row(r, false);
+    }
+  }
+
+  /** Return point for rideDown (see header). Writes rideTargetX/Y; false if there is no open cell. */
+  function resolveReturn(): boolean {
+    const st = ctx.state;
+    const world = ctx.world;
+    let tx = st.player.returnX;
+    tx = Number.isFinite(tx) ? clampCol(tx) : SPAWN_X;
+    const ty = st.player.returnY;
+    if (Number.isFinite(ty) && ty >= 0 && !world.isSolid(tx, Math.floor(ty))) {
+      rideTargetX = tx;
+      rideTargetY = Math.floor(ty);
+      return true;
+    }
+    let y = -1;
+    const max = PLAYER_TUNING.maxColumnScanRows;
+    while (y + 1 < max && !world.isSolid(tx, y + 1)) y++;
+    if (y < 0) return false;
+    rideTargetX = tx;
+    rideTargetY = y;
+    return true;
+  }
+
+  function canStepInto(x: number, y: number): boolean {
+    return x >= DIG_MIN_X && x <= DIG_MAX_X && !ctx.world.isSolid(x, y);
+  }
+
+  function updateCur(): void {
+    if (ride.riding) {
+      curX = cellX;
+      curY = ride.rowF();
+    } else {
+      curX = mover.posX;
+      curY = mover.posY;
+    }
+  }
+
+  // Initial position from the (possibly loaded) state; world checks wait for the first update.
+  adoptPosition(ctx.state);
+  lastState = ctx.state;
+  needsCheck = true;
+
+  const api: PlayerImpl = {
+    internals: { mover, digger, ride, depth },
+
+    get x(): number {
+      return cellX;
+    },
+    get y(): number {
+      return ride.riding ? rideRow : cellY;
+    },
+    get renderX(): number {
+      return renderX;
+    },
+    get renderY(): number {
+      return renderY;
+    },
+    get facing(): -1 | 1 {
+      return facing;
+    },
+    get mode(): PlayerMode {
+      if (ride.riding) return 'lift';
+      if (frozen) return 'frozen';
+      if (autoWalk !== AUTO_NONE) return 'autoWalk';
+      return moveMode;
+    },
+    get atSurface(): boolean {
+      return cellY < 0 && !ride.riding;
+    },
+    get digTarget(): { x: number; y: number; progress: number } | null {
+      return digger.digging ? digger.target : null;
+    },
+    get lift(): LiftView {
+      return ride.view;
+    },
+
+    depth(): number {
+      return depthOfRow(ride.riding ? rideRow : cellY);
+    },
+
+    update(dt: number): void {
+      syncState();
+      prevX = curX;
+      prevY = curY;
+      if (!started) {
+        started = true;
+        depth.row(cellY, true);
+      }
+      const liftPressed = ctx.input.consumeLift();
+      if (ride.riding) stepRide(dt);
+      else if (autoWalk !== AUTO_NONE) stepAutoWalk(dt);
+      else if (frozen) digger.release();
+      else {
+        if (liftPressed) {
+          if (cellY < 0) api.rideDown();
+          else api.callLift();
+        }
+        if (!ride.riding && autoWalk === AUTO_NONE) stepFree(dt);
+      }
+      updateCur();
+    },
+
+    interpolate(alpha: number): void {
+      const a = alpha < 0 ? 0 : alpha > 1 ? 1 : alpha;
+      renderX = prevX + (curX - prevX) * a + 0.5;
+      renderY = -(prevY + (curY - prevY) * a + 0.5);
+    },
+
+    callLift(): boolean {
+      if (ride.riding || autoWalk !== AUTO_NONE || frozen) return false;
+      finishMoveNow();
+      if (cellY < 0) return false;
+      digger.release();
+      const st = ctx.state;
+      const d = depthOfRow(cellY);
+      st.player.returnX = cellX;
+      st.player.returnY = cellY;
+      calledEv.fromDepth = d;
+      ctx.bus.emit('lift:called', calledEv);
+      const dur = rideDuration(d);
+      ride.begin('up', cellY, SURFACE_Y, dur);
+      rideRow = cellY;
+      moveMode = 'idle';
+      rideStartEv.dir = 'up';
+      rideStartEv.durationS = dur;
+      ctx.bus.emit('lift:rideStart', rideStartEv);
+      return true;
+    },
+
+    rideDown(): boolean {
+      if (ride.riding || autoWalk !== AUTO_NONE || frozen || cellY >= 0) return false;
+      finishMoveNow();
+      if (!resolveReturn()) return false;
+      digger.release();
+      leaveSurface(depthOfRow(rideTargetY), true);
+      beginAutoWalk(rideTargetX, AUTO_RIDE);
+      return true;
+    },
+
+    skipRide(): void {
+      if (!ride.riding) return;
+      skippedEv.dir = ride.view.state === 'down' ? 'down' : 'up';
+      ctx.bus.emit('lift:rideSkipped', skippedEv);
+      finishRide();
+      updateCur();
+      prevX = curX;
+      prevY = curY;
+    },
+
+    shove(dir: -1 | 1): void {
+      if (ride.riding || autoWalk !== AUTO_NONE || cellY < 0) return;
+      finishMoveNow();
+      let d: number = dir;
+      if (!canStepInto(cellX + d, cellY)) {
+        d = -d;
+        if (!canStepInto(cellX + d, cellY)) return;
+      }
+      digger.release();
+      shovedEv.fromX = cellX;
+      shovedEv.toX = cellX + d;
+      shovedEv.y = cellY;
+      ctx.bus.emit('player:shoved', shovedEv);
+      startMove(cellX + d, cellY, PLAYER_TUNING.shoveCellsPerS, 0, 'walk');
+    },
+
+    teleport(x: number, y: number): void {
+      syncState();
+      const world = ctx.world;
+      let tx = Number.isFinite(x) ? clampCol(x) : SPAWN_X;
+      const ty = Number.isFinite(y) && y >= 0 ? Math.floor(y) : SURFACE_Y;
+      const wasSurface = cellY < 0 && !ride.riding;
+      ride.end();
+      autoWalk = AUTO_NONE;
+      digger.reset();
+      if (ty >= 0) {
+        // Prefer a column with a floor so the miner stays at the requested depth.
+        if (!world.isSolid(tx, ty + 1)) {
+          for (let k = 1; k <= DIG_MAX_X - DIG_MIN_X; k++) {
+            const l = tx - k;
+            const r = tx + k;
+            if (l >= DIG_MIN_X && world.isSolid(l, ty + 1)) {
+              tx = l;
+              break;
+            }
+            if (r <= DIG_MAX_X && world.isSolid(r, ty + 1)) {
+              tx = r;
+              break;
+            }
+          }
+        }
+        if (world.isSolid(tx, ty)) world.breakCell(tx, ty, 'debug');
+        if (wasSurface) leaveSurface(depthOfRow(ty), true);
+      } else {
+        leftSurface = false;
+      }
+      mover.snap(tx, ty);
+      rideRow = ty;
+      moveMode = 'idle';
+      arrive(tx, ty);
+      prevX = curX = tx;
+      prevY = curY = ty;
+      renderX = tx + 0.5;
+      renderY = -(ty + 0.5);
+    },
+
+    setFrozen(on: boolean): void {
+      frozen = on;
+      if (on) {
+        digger.release();
+        if (!ride.riding && autoWalk === AUTO_NONE) finishMoveNow();
+      }
+    },
+  };
+  return api;
 }
