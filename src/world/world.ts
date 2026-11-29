@@ -216,7 +216,8 @@ export function createWorld(ctx: Ctx): WorldApi {
 
       const st = ctx.state;
       st.dug.set(x, y, true);
-      if (cause !== 'debug') st.stats.blocksBroken++;
+      // The single owner of stats.blocksBroken; Wendy's and debug breaks are not the player's.
+      if (cause !== 'debug' && cause !== 'wendy') st.stats.blocksBroken++;
 
       let discovered = -1;
       if (c.roomId >= 0 && cause !== 'debug' && cause !== 'wendy' && announceOnce(c.roomId)) discovered = c.roomId;

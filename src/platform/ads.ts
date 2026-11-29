@@ -169,8 +169,13 @@ export function createAds(ctx: Ctx, opts: AdsOptions = {}): AdsImpl {
       ctx.audio.setAdMuted(false);
     }
     ctx.ui.setAdBusy(false);
-    ctx.gameplay.unblock('ad');
+    // gameplay.unblock('ad') happens in release(), after onDone (finish/fail), so a panel opened by
+    // onDone ('surface:ready' -> hub) blocks before the ad lets go: no zero-length start/stop pair.
     return req;
+  }
+
+  function release(): void {
+    ctx.gameplay.unblock('ad');
   }
 
   function startCooldown(p: RewardedPlacement | undefined): void {
@@ -188,7 +193,18 @@ export function createAds(ctx: Ctx, opts: AdsOptions = {}): AdsImpl {
 
   function finish(): void {
     const req = end();
-    if (!req) return;
+    if (!req) {
+      release();
+      return;
+    }
+    try {
+      finishInner(req);
+    } finally {
+      release();
+    }
+  }
+
+  function finishInner(req: Pending): void {
     if (req.type === 'rewarded') {
       ctx.state.trip.rewardedWatched = true;
       startCooldown(req.placement);
@@ -209,7 +225,18 @@ export function createAds(ctx: Ctx, opts: AdsOptions = {}): AdsImpl {
 
   function fail(code: string): void {
     const req = end();
-    if (!req) return;
+    if (!req) {
+      release();
+      return;
+    }
+    try {
+      failInner(req, code);
+    } finally {
+      release();
+    }
+  }
+
+  function failInner(req: Pending, code: string): void {
     if (req.type === 'rewarded') {
       ctx.bus.emit('toast', toastEv);
       hideFor(B.hideAfterErrorS);
@@ -279,6 +306,8 @@ export function createAds(ctx: Ctx, opts: AdsOptions = {}): AdsImpl {
     const trip = ctx.state.trip;
     if (!trip || trip.reviveOffered || trip.rewardedWatched) return false;
     if (cinematicActive()) return false;
+    // Never on a button press: if the player already opened the shop, don't cover it with an ad.
+    if (ctx.ui && ctx.ui.isFullPanelOpen()) return false;
     const p = ctx.player;
     if (!p || !p.atSurface || p.mode === 'dig' || p.mode === 'lift' || p.lift.state !== 'none') return false;
     return true;

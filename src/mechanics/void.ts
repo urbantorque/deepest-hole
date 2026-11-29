@@ -42,6 +42,8 @@ export class OreDrift {
     if (this.timer + EPS < iv) return;
     this.timer -= iv;
     if (this.timer < 0) this.timer = 0;
+    // Full backpack: the ore stays in the wall (it would only be thrown away).
+    if (this.ctx.state.backpack.count >= this.ctx.economy.backpackCapacity()) return;
     this.pullNearest(px, py);
   }
 

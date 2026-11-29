@@ -154,7 +154,8 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
     const st = ctx.state;
     st.player.x = x;
     st.player.y = y;
-    if (y >= 0) {
+    // Castings stay on the floor while the backpack is full (they would only be thrown away).
+    if (y >= 0 && st.backpack.count < ctx.economy.backpackCapacity()) {
       const r = ctx.world.takePickup(x, y);
       if (r >= 0) ctx.economy.collectOre(x, y, r as RarityId, layerOfRow(y));
     }
@@ -265,7 +266,10 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
         if (surface) leaveSurface(0, false);
         if (doDig(x, ty, budget)) return -1;
       } else if (surface) {
-        leaveSurface(0, false);
+        // Dropping back into your own shaft: the trip starts where you land (Hole Grade depth gained).
+        let ly = ty;
+        while (ly + 1 < PLAYER_TUNING.maxColumnScanRows && !world.isSolid(x, ly + 1)) ly++;
+        leaveSurface(depthOfRow(ly), false);
         digger.release();
         return startMove(x, ty, fallSpeed(ty), budget, 'fall');
       }

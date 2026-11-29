@@ -119,11 +119,21 @@ async function boot(): Promise<void> {
     }),
   );
 
-  addEventListener('pagehide', () => ctx.save.save('pagehide', true));
+  // A rebirth the player confirmed is applied before saving (never save the half-staged cinematic).
+  const finishCinematic = (): void => {
+    if (ctx.characters.cinematic) ctx.characters.skipCinematic();
+  };
+  addEventListener('pagehide', () => {
+    finishCinematic();
+    ctx.save.save('pagehide', true);
+  });
   document.addEventListener('visibilitychange', () => {
     // Docs: don't call gameplayStop on tab hide (the platform handles it). We save, and the loop
     // stops stepping/rendering while hidden (DECISIONS.md).
-    if (document.hidden) ctx.save.save('hidden', true);
+    if (document.hidden) {
+      finishCinematic();
+      ctx.save.save('hidden', true);
+    }
   });
 
   if (ctx.flags.debug) installDebugHooks(ctx, loop, probe, (cb) => (sampleCb = cb));

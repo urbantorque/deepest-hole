@@ -73,8 +73,9 @@ export class RebirthTab implements HubTab {
       return;
     }
     this.confirmUntil = 0;
-    this.closeHub();
+    // Request first: the cinematic blocks gameplay before the hub releases it (no start/stop blip).
     ctx.bus.emit('rebirth:request', {});
+    this.closeHub();
   }
 
   onShow(): void {
