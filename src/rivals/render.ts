@@ -13,6 +13,7 @@
  * (mesh.count), writing matrices/colours straight into the attribute arrays: zero allocations.
  * Built lazily on the first update (ctx.render.scene / createLitMaterial exist by then).
  */
+import { BALANCE } from '../config/balance';
 import { BoxGeometry, Color, DynamicDrawUsage, Float32BufferAttribute, InstancedBufferAttribute, InstancedMesh, type Material } from 'three';
 import type { Ctx } from '../core/context';
 import { DIG_MAX_X, DIG_MIN_X, FIELD_COLS, PLAYER_LANE, RIVAL_LANES, laneCenterX } from '../core/field';
@@ -34,6 +35,9 @@ export interface RivalSource {
   crewIdOf(i: number): number;
 }
 
+/** Gerald's cavern rows are open air: rival shafts stop at its roof and resume below its floor. */
+const CAVERN_TOP = BALANCE.gerald.cavernTopRow;
+const CAVERN_END = BALANCE.gerald.cavernTopRow + BALANCE.gerald.cavernRows;
 const N = RIVAL_LANES.length;
 const Z = 0.512;
 const SHAFT_W = 3;
@@ -309,8 +313,14 @@ export function createRivalRender(ctx: Ctx, src: RivalSource): RivalRender {
         const cx = laneCenterX(RIVAL_LANES[i]) + 0.5;
         const left = cx - SHAFT_W * 0.5;
         const right = cx + SHAFT_W * 0.5;
-        const yTop = Math.min(0, viewTop);
-        const yBot = Math.max(-depth, viewBot);
+        // Two segments: surface -> cavern roof, and cavern floor -> depth (the shaft opens into
+        // Gerald's cavern, which is open air across the field; never draw over it).
+        for (let seg = 0; seg < 2; seg++) {
+        const segTop = seg === 0 ? 0 : -CAVERN_END;
+        const segBot = seg === 0 ? -Math.min(depth, CAVERN_TOP) : -depth;
+        if (seg === 1 && depth <= CAVERN_END) break;
+        const yTop = Math.min(segTop, viewTop);
+        const yBot = Math.max(segBot, viewBot);
         if (yTop > yBot) {
           const h = yTop - yBot;
           const cy = (yTop + yBot) * 0.5;
@@ -324,12 +334,14 @@ export function createRivalRender(ctx: Ctx, src: RivalSource): RivalRender {
           // Crew badge strip down the inner left edge.
           crewBox(left + RIM_W + 0.06, cy, Z + 0.008, 0.1, h, 0.01, crewR[i], crewG[i], crewB[i]);
         }
+        }
         if (depth <= 0.05) continue;
-        const bottom = -depth;
+        // A crew whose depth lies inside the open cavern stands on its floor, not in mid-air.
+        const bottom = depth > CAVERN_TOP && depth < CAVERN_END ? -CAVERN_END : -depth;
         // Loose dirt at the bottom of the shaft.
         if (bottom + 0.2 >= viewBot && bottom <= viewTop) darkBox(cx, bottom + 0.1, Z + 0.006, SHAFT_W - RIM_W * 2, 0.2, C_DIRT);
         // Lift cage + cable (right side of the shaft).
-        const cyCage = cageY(i, depth);
+        const cyCage = cageY(i, -bottom);
         const cageX = cx + 0.75;
         if (cyCage - 0.6 <= viewTop && cyCage + 0.6 >= viewBot) {
           crewBox(cageX, cyCage + 0.55, Z + 0.02, 0.92, 0.07, 0.06, C_STEEL.r, C_STEEL.g, C_STEEL.b);

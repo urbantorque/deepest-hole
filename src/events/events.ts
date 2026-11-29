@@ -125,10 +125,12 @@ export function createEvents(ctx: Ctx): EventsImpl {
   function startWendy(slot: number): void {
     const rows = B.wendyTunnelRows;
     const base = baseRow();
-    let y = base + wendyOffsetForSlot(slot);
+    // FTUE: never cut through the guaranteed Topsoil column (DECISIONS.md, Phase 2).
+    const minRow = B.wendyMinRow;
+    let y = Math.max(minRow, base + wendyOffsetForSlot(slot));
     const [lo, hi] = B.wendyDepthOffset;
     const span = hi - lo + 1;
-    for (let k = 0; k < span && overlapsRoom(y, rows); k++) y = base + wendyOffsetForSlot(slot, k + 1);
+    for (let k = 0; k < span && overlapsRoom(y, rows); k++) y = Math.max(minRow, base + wendyOffsetForSlot(slot, k + 1));
     wendy.start(y, B.wendyDurationS, rows);
     wendyStartEv.y = y;
     wendyStartEv.durationS = wendy.durationS;

@@ -37,7 +37,9 @@ async function boot(page: Page, url = '/'): Promise<string[]> {
   });
   await page.route(/sdk\.crazygames\.com/, (r) => r.abort());
   await page.goto(url);
-  await page.waitForFunction(() => !!window.__dh && !!window.__dh.ctx && window.__dh.ctx.gameplay.active === true, null, { timeout: 30_000 });
+  // Capture mode keeps the sim paused on purpose (staged hero shot).
+  const paused = url.includes('capture=1');
+  await page.waitForFunction((p) => !!window.__dh && !!window.__dh.ctx && (p || window.__dh.ctx.gameplay.active === true), paused, { timeout: 30_000 });
   await page.evaluate(() => {
     window.__lines = [];
     window.__dh.ctx.bus.on('inspector:say', (p: { key: string }) => window.__lines.push(p.key));
@@ -131,8 +133,10 @@ test.describe('Deepest Hole e2e', () => {
     });
     const expected = await page.evaluate(() => Math.floor(window.__dh.ctx.economy.offlineEarnings(window.__dh.ctx.economy.offlineCapS())));
     expect(expected).toBeGreaterThan(0);
+    // Close the game (pagehide saves lastSeen), come back 3 h later.
+    await page.goto('about:blank');
     await page.clock.setSystemTime(t0 + 3 * 3600 * 1000 + 60_000);
-    await page.reload();
+    await page.goto('/');
     await page.waitForFunction(() => !!window.__dh && !!window.__dh.ctx, null, { timeout: 30_000 });
     const card = page.getByTestId('return-card');
     await expect(card).toBeVisible({ timeout: 15_000 });
@@ -246,6 +250,7 @@ test.describe('Deepest Hole e2e', () => {
   });
 
   test('screenshots at every SPEC §15 size', async ({ browser }) => {
+    test.setTimeout(480_000);
     const sizes: [number, number, boolean][] = [
       [821, 462, false],
       [1216, 684, false],

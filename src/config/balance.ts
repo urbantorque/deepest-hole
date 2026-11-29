@@ -241,6 +241,10 @@ export const BALANCE = {
     wendyTunnelRows: 2,
     crystalRainShare: 0.2,
     wendyCastingStep: 2,
+    /** Wendy never tunnels above this row: the FTUE spawn column (rows 0..24) stays intact. */
+    wendyMinRow: 25,
+    /** Camera pans to Wendy only if her row is within this many rows below an underground player. */
+    wendyPanMaxRows: 20,
   },
 
   /** SPEC §10. */

@@ -360,6 +360,10 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     // She crosses the whole field left to right; frame her while she passes your lane.
     if (t >= 0.14) {
       wendyFocused = true;
+      // Short pan only when she passes just below an underground miner (not from the lawn or a lift).
+      const p = ctx.player;
+      const rowsBelow = wendyY - p.y;
+      if (p.atSurface || p.lift.state !== 'none' || rowsBelow < 0 || rowsBelow > B.events.wendyPanMaxRows) return;
       rig.focus(ctx.player.renderX, -(wendyY + 1), Math.max(1.5, (0.68 - t) * wendyDur), 1.1);
     }
   }

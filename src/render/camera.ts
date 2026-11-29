@@ -79,8 +79,8 @@ export class CameraRig {
   capture = false;
   /** Hero shot framing (rows ~984-1008: shafts, glowing ore, Gerald's face at the bottom). */
   captureX = SPAWN_X + 0.5;
-  captureY = -996.5;
-  captureZoom = 1.94;
+  captureY = -997.5;
+  captureZoom = 1.5;
   private readonly sinTilt = Math.sin(BALANCE.camera.tiltDeg * DEG);
   private readonly cosTilt = Math.cos(BALANCE.camera.tiltDeg * DEG);
 

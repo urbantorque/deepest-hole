@@ -292,6 +292,8 @@ display:flex;flex-direction:column;gap:.5em;transition:transform .35s cubic-bezi
 .dh-pair{display:grid;grid-template-columns:1fr 1fr;gap:.45em}
 .dh-pair>.dh-btn{width:100%;padding:0 .5em;min-width:0}
 .dh-pair.is-single{grid-template-columns:1fr}
+.dh-offer .dh-pair{grid-template-columns:1fr}
+.dh-pair>.dh-btn>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dh-notice{font-size:.92em;font-weight:800;color:var(--ink-dim);line-height:1.2}
 .dh-notice.is-paper{color:#6a4e32}
 

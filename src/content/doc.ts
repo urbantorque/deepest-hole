@@ -65,7 +65,7 @@ export function buildContentMarkdown(): string {
     '',
     'Every Inspector line, Weird Find, fossil set, room note, certificate and Hole Grade verdict, in one place (SPEC §21).',
     '',
-    '- **Source of truth:** `src/ui/i18n/en.content.ts` (strings) and `src/content/{inspector,finds,fossils,rooms}.ts` (tables).',
+    '- **Source of truth:** `src/ui/i18n/en.ts`, `enContent` section (strings) and `src/content/{inspector,finds,fossils,rooms}.ts` (tables).',
     '- **This file is generated:** `node tools/run-ts.mjs src/content/writeDoc.ts`. `tests/f-writing-content.test.ts` fails if it drifts from the code, so edit the strings, regenerate, and review here.',
     '- **Voice (SPEC §11.3):** dry, deadpan, slightly weary, secretly proud of you. Every line must earn a smile. Bland copy is a bug.',
     '- **Rules:** Inspector lines and grade verdicts at most 14 words; find descriptions at most 12. PEGI 12, no brands, no real people, no mean jokes, never a word about ads. Curly quotes, no em dashes. The only placeholder is `{crew}` (overtakes).',

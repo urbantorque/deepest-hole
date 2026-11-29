@@ -78,7 +78,8 @@ async function boot(): Promise<void> {
     platform,
   } as unknown as Ctx;
 
-  ctx.save = createSave(ctx);
+  // ?capture=1 (cover art) never reads or writes the player's save.
+  ctx.save = ctx.flags.capture ? { load: () => null, save() {}, lastBytes: 0, update() {} } : createSave(ctx);
   const loaded = ctx.save.load();
   const lastSeen = loaded ? loaded.lastSeen : clock.now();
   if (loaded) ctx.state = loaded;
@@ -111,6 +112,7 @@ async function boot(): Promise<void> {
   ctx.audio.init();
   ctx.ui.init(uiRoot);
   if (ctx.flags.capture) {
+    stageCapture(ctx);
     ctx.render.setCaptureMode(true);
     ctx.ui.setCaptureMode(true);
   }
@@ -196,6 +198,27 @@ async function boot(): Promise<void> {
   });
 
   if (ctx.flags.debug) installDebugHooks(ctx, loop, probe, (cb) => (sampleCb = cb));
+}
+
+/**
+ * ?capture=1 hero shot (SPEC §21): the cutaway with several shafts, glowing ore, a pet, and Gerald's
+ * sleeping face filling the bottom of the frame. Uses a throwaway state (no save) and a paused sim.
+ */
+function stageCapture(ctx: Ctx): void {
+  const s = ctx.state;
+  const bottom = BALANCE.gerald.cavernTopRow - 5;
+  for (let y = bottom - 26; y <= bottom; y++) ctx.world.breakCell(SPAWN_X, y, 'debug');
+  for (let y = bottom - 3; y <= bottom; y++) ctx.world.breakCell(SPAWN_X + 1, y, 'debug');
+  ctx.player.teleport(SPAWN_X, bottom);
+  s.recordDepth = s.fieldMaxDepth = depthOfRow(bottom);
+  // A Legendary Mole Pup trots beside the miner.
+  s.pets.push({ id: 9001, species: 0, rarity: 4, stars: 0 });
+  s.equipped[0] = 9001;
+  // Rival shafts reach into Gerald's cavern on both sides (rows() initialises the crews first).
+  ctx.rivals.rows();
+  const d = [1004, 992, 1009, 1006, 997, 1012, 988];
+  for (let i = 0; i < d.length; i++) s.rivals.depths[i] = d[i];
+  ctx.gameplay.block('capture');
 }
 
 /** Luminance variance of the WebGL canvas, sampled right after a render (drawing buffer still valid). */

@@ -205,3 +205,11 @@ Format: **topic**: decision. *Why.*
 - **Pets** follow a breadcrumb trail of the miner's path (0.58 apart) so they stay inside the dug tunnel; they sit at his feet in the lift; one InstancedMesh per species model; size by rarity (0.62..0.95), sparkles for Rare+; Glow pets use the glowing material; Hauler species carry their sack in the model.
 - **Gerald's hats (P2)**: party hat, crown, tiny beanie, top hat, flower crown, chef's hat, cowboy hat, propeller cap, chosen by (rebirths - 1) % 8; he wears it from the next time you reach him.
 - **Fossil set completion** is detected on the transition only (the piece that completes it), so 'fossil:setComplete' and 'happytime' {fossilSet} can never fire twice for a set.
+
+## Phase 2 (lead)
+
+- **Wendy and the FTUE**: Wendy's tunnel never goes above row 25 (`events.wendyMinRow`), so a Worm Migration in the first minute cannot cut the guaranteed Topsoil spawn column; the camera pans to her only when she passes within 20 rows below an underground miner (`events.wendyPanMaxRows`), never from the lawn. *A first-time player who boots mid-event saw a wall of dirt instead of their miner.*
+- **Lane concurrency**: Phase 1 ran 3 lane agents at a time (SPEC allows up to 4) because other projects on this machine were already near the commit limit (38/40 GB committed).
+- **e2e port**: `vite preview` for e2e runs on port 4791 (not Vite's default 4173) so it cannot collide with other projects' preview servers on this machine.
+- **Offline payout owner**: the economy pays offline coins on `offline:collected`; the UI only emits the event (ARCHITECTURE §5).
+- **Room discovery**: any broken room cell (shell, chest, egg, fossil) discovers the room, not only the shell.
