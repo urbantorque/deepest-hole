@@ -213,3 +213,6 @@ Format: **topic**: decision. *Why.*
 - **e2e port**: `vite preview` for e2e runs on port 4791 (not Vite's default 4173) so it cannot collide with other projects' preview servers on this machine.
 - **Offline payout owner**: the economy pays offline coins on `offline:collected`; the UI only emits the event (ARCHITECTURE §5).
 - **Room discovery**: any broken room cell (shell, chest, egg, fossil) discovers the room, not only the shell.
+- **QA lane staffing**: Phase 3 runs as one QA lane of fresh agents that wrote none of the code: a browser QA agent (the only one allowed a browser: `npm run verify`, Playwright FTUE play-through, screenshot inspection), a compliance walker (COMPLIANCE.md line by line against the code, no browser), a writing reviewer (every Inspector line and Weird Find), and a synthesiser that writes QA_REPORT.md ranked by player impact. *Parallel reading is faster; one browser at a time is preserved.*
+- **Cinematic skip**: the rebirth cinematic shows a Skip button (and Esc/Space/Enter skip) and hides the HUD while it plays; closing the tab mid-cinematic applies the confirmed rebirth before saving.
+- **Lift rides underground run on the cut face** (cage and miner just in front of the rock face, like rival lifts), so the miner never disappears inside an undug column during a ride.
