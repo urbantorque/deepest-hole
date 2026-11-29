@@ -14,6 +14,8 @@ import { FINDS } from '../src/content/finds';
 import { FOSSIL_SETS } from '../src/content/fossils';
 import { GRADE_VARIANTS, INSPECTOR_TRIGGERS } from '../src/content/inspector';
 import { ROOM_DEFS } from '../src/content/rooms';
+import { CREWS } from '../src/rivals/crews';
+import { en } from '../src/ui/i18n/en';
 import { enContent } from '../src/ui/i18n/en.content';
 // Pure generator (allowed cross-lane import): checks the bands above are actually placeable.
 import { generateCell } from '../src/world/generation';
@@ -235,8 +237,9 @@ describe('Lane F writing: Inspector lines (SPEC §11.2, §11.3)', () => {
 });
 
 describe('Lane F writing: grades, certificates, fossils, rooms', () => {
-  it('Hole Grade verdicts: 4 per letter D..S, one short line each', () => {
+  it(`Hole Grade verdicts: ${GRADE_VARIANTS} per letter D..S, one short line each (no repeats in a session, R1-15)`, () => {
     expect(GRADES).toEqual(['D', 'C', 'B', 'A', 'S']);
+    expect(GRADE_VARIANTS).toBeGreaterThanOrEqual(8);
     const seen = new Set<string>();
     for (const g of GRADES)
       for (let n = 0; n < GRADE_VARIANTS; n++) {
@@ -305,6 +308,155 @@ describe('Lane F writing: grades, certificates, fossils, rooms', () => {
     const d = BALANCE.discoveries.roomDepths;
     expect([ROOM_DEFS[0].depth, ROOM_DEFS[1].depth, ROOM_DEFS[2].depth]).toEqual([d.minersCamp, d.dinoNest, d.rowboat]);
     for (const r of ROOM_DEFS) expect(r.template.join('').split('C').length - 1, r.key).toBeLessThanOrEqual(1);
+  });
+});
+
+/** Lower-case words, possessive ’s dropped, punctuation stripped, hyphens split. */
+function wordList(s: string): string[] {
+  return s
+    .toLowerCase()
+    .replace(/’s\b/g, '')
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .split(/[\s-]+/)
+    .filter(Boolean);
+}
+const NAME_STOP = new Set(['one', 'the', 'for', 'and', 'reading']);
+/** Every value in en.ts that is not written content (Lane D UI strings). */
+const uiEntries = Object.entries(en).filter(([k]) => !(k in enContent));
+function countIn(values: readonly string[], re: RegExp): number {
+  let n = 0;
+  for (const s of values) n += (s.match(new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g')) ?? []).length;
+  return n;
+}
+
+describe('Lane F writing: QA round 1 fixes (QA_REPORT.md, Writing)', () => {
+  it('every one-off find line names its find, so it reads right after the card has gone (R1-12)', () => {
+    for (const f of FINDS) {
+      const line = enContent['insp.find.' + f.key];
+      expect(line, f.key).toBeTruthy();
+      const nameWords = wordList(enContent[`find.${f.key}.name`]).filter((w) => w.length >= 3 && !NAME_STOP.has(w));
+      const lineWords = new Set(wordList(line));
+      expect(nameWords.some((w) => lineWords.has(w)), `${f.key}: "${line}" never names "${enContent[`find.${f.key}.name`]}"`).toBe(true);
+    }
+  });
+
+  it('one-off find lines never repeat their own card’s wording (R1-26)', () => {
+    for (const f of FINDS) {
+      const d = wordList(enContent[`find.${f.key}.desc`]);
+      const l = wordList(enContent['insp.find.' + f.key]).join(' ');
+      for (let i = 0; i + 2 < d.length; i++) {
+        const tri = d[i] + ' ' + d[i + 1] + ' ' + d[i + 2];
+        expect(l.includes(tri), `${f.key} repeats "${tri}" from its card`).toBe(false);
+      }
+    }
+  });
+
+  it('the generic find pool is for duplicates only and never promises a new exhibit (R1-27)', () => {
+    expect(INSPECTOR_TRIGGERS.find((t) => t.id === 'find')!.when).toMatch(/^duplicates only/);
+    const n = INSPECTOR_TRIGGERS.find((t) => t.id === 'find')!.variants;
+    for (let i = 0; i < n; i++) expect(enContent[`insp.find.${i}`], `insp.find.${i}`).not.toMatch(/going (in|on)|if you’ve got one/i);
+  });
+
+  it('rare ore lines never name a rarity: the toast does, and they fire for Legendary and up (R1-28)', () => {
+    const tr = INSPECTOR_TRIGGERS.find((t) => t.id === 'rareOre')!;
+    for (let i = 0; i < tr.variants; i++) {
+      expect(enContent[`insp.rareOre.${i}`]).not.toMatch(/\b(common|uncommon|rare|epic|legendary|mythic|secret)\b/i);
+    }
+  });
+
+  it('pet lines are flagged, and players with no pet get a pet-free idle line first (R1-14)', () => {
+    const idle = INSPECTOR_TRIGGERS.find((t) => t.id === 'idle')!;
+    expect(idle.petVariants).toContain(0);
+    expect(idle.noPetVariant).toBeDefined();
+    for (const tr of INSPECTOR_TRIGGERS) {
+      for (const n of tr.petVariants ?? []) {
+        expect(n, tr.id).toBeLessThan(tr.variants);
+        expect(enContent[`insp.${tr.id}.${n}`], `${tr.id}.${n} is flagged as a pet line`).toMatch(/\bpets?\b/i);
+      }
+      if (tr.noPetVariant !== undefined) {
+        expect(tr.noPetVariant, tr.id).toBeLessThan(tr.variants);
+        expect(tr.petVariants ?? [], tr.id).not.toContain(tr.noPetVariant);
+        expect(enContent[`insp.${tr.id}.${tr.noPetVariant}`], tr.id).not.toMatch(/\bpets?\b/i);
+      }
+    }
+    // Pet lines outside the flagged variants only play once a pet exists (hatch, guard, offline).
+    const petSafe = /^insp\.(hatch|caveIn\.guard|welcomeBack)\./;
+    for (const k of inspKeys) {
+      if (petSafe.test(k)) continue;
+      const m = /^insp\.(.+)\.(\d+)$/.exec(k);
+      const flagged = m ? (INSPECTOR_TRIGGERS.find((t) => t.id === m[1])?.petVariants ?? []).includes(Number(m[2])) : false;
+      if (!flagged) expect(enContent[k], `${k} mentions pets but is not flagged`).not.toMatch(/\bpets?\b/i);
+    }
+  });
+
+  it('one name for the Magma coolant (blue frost rocks), and no pickaxe in late layers (R1-31)', () => {
+    const all = Object.entries(en);
+    for (const [k, s] of all) {
+      expect(s, k).not.toMatch(/geode|something blue|\bblue rocks?\b/i);
+    }
+    for (const k of inspKeys.filter((key) => /^insp\.(heat|mech\.heat|layer\.magma)/.test(key))) expect(enContent[k], k).not.toMatch(/pickaxe/i);
+    expect(en['hint.mech.heat']).toMatch(/blue frost rocks/);
+  });
+
+  it('verbal tics stay rare across every string (R1-33, R1-41, R1-42)', () => {
+    const values = Object.values(en);
+    expect(countIn(values, /\bMostly\b/i), 'Mostly').toBeLessThanOrEqual(4);
+    expect(countIn(values, /Somewhere,/), 'Somewhere,').toBeLessThanOrEqual(1);
+    expect(countIn(values, /waiting (ages|a very long time)/i), 'waiting ages').toBe(0);
+    expect(countIn(values, /sit down/i), 'sit down').toBeLessThanOrEqual(1);
+    expect(countIn(values, /professional/i), 'professional').toBeLessThanOrEqual(1);
+    expect(countIn(values, /\bmind you\b/i), 'mind you').toBe(0);
+    expect(countIn(values, /\bmind (the|your|out|how)\b/i), 'Mind the…').toBeLessThanOrEqual(4);
+    // The Wendy seed line owns "harmless. Mostly.".
+    expect(countIn(values, /harmless/i), 'harmless').toBe(1);
+  });
+
+  it('UI copy reads right on desktop and touch (R1-22, R1-23, R1-36)', () => {
+    for (const [k, s] of uiEntries) {
+      // A string every platform sees never says "Tap" without "Click", nor "Click" without "tap".
+      if (!k.endsWith('.touch') && /\btap\b/i.test(s)) expect(s, k).toMatch(/\bclick\b/i);
+      if (!k.endsWith('.desktop') && /\bclick\b/i.test(s) && !/\bhold click\b/i.test(s)) expect(s, k).toMatch(/\btap\b/i);
+      // "Hold up" reads as "wait".
+      expect(s, k).not.toMatch(/\bhold up\b/i);
+    }
+    expect(en['hint.dig.desktop']).toMatch(/\bdig\b/i);
+    expect(en['hint.dig.touch']).toMatch(/\bdig\b/i);
+    for (const k of ['hint.float.desktop', 'hint.mech.void.desktop']) expect(en[k], k).toMatch(/↑/);
+    for (const k of ['hint.float.touch', 'hint.mech.void.touch']) {
+      expect(en[k], k).toMatch(/▲/);
+      expect(en[k], k).not.toMatch(/↑|\bW\b/);
+    }
+    for (const k of ['hint.float.desktop', 'hint.mech.void.desktop']) expect(en[k], k).not.toMatch(/▲/);
+    expect(en['hint.mech.void']).toMatch(/↑/);
+    expect(en['hint.mech.void']).toMatch(/▲/);
+    // The crystal combo hint names the 4 s window (SPEC §3.1) and drops the ambiguous "in a row".
+    expect(en['hint.mech.crystal']).toMatch(/4 seconds/);
+    expect(en['hint.mech.crystal']).not.toMatch(/in a row/i);
+  });
+
+  it('one label per concept, one multiplier format, title-case museum headers (R1-40, R1-44, R1-45)', () => {
+    expect(en['board.record']).toBe(en['hud.record']);
+    for (const [k, s] of Object.entries(en)) expect(s, `${k}: use ×N`).not.toMatch(/\dx\b|\bx(\d|\{)/i);
+    expect(en['museum.fossils']).toBe('Fossil Sets');
+    for (const k of ['museum.rooms', 'museum.certs', 'museum.fossils']) {
+      for (const w of en[k].split(' ')) expect(w[0], k).toBe(w[0].toUpperCase());
+    }
+    expect(en['cavein.value']).toMatch(/\{value\} coins/);
+    expect(en['return.ok']).not.toBe('Nice');
+    expect(en['return.and']).toContain('{first}');
+    expect(en['return.and']).toContain('{last}');
+    expect(en['pop.phased']).not.toMatch(/phased/i);
+    expect(en['tools.nextLevel']).not.toMatch(/tune/i);
+  });
+
+  it('keys other lanes asked for exist (R1-19, R1-21)', () => {
+    for (const k of ['toast.notEnoughCoins', 'ads.hiddenNotice', 'ads.adblockNotice', 'ads.unavailableNotice', 'board.youBadge', 'ui.playfield', 'ui.signBottom']) {
+      expect(en[k], k).toBeTruthy();
+    }
+    // The CrazyGames adblock rule: the notice says the cause.
+    expect(en['ads.adblockNotice']).toMatch(/ad blocker/i);
+    expect(en['board.youBadge']).toMatch(/^[A-Z]{2}$/);
+    for (const c of CREWS) expect(en[`crew.${c.key}.badge`], c.key).toBe(c.badge);
   });
 });
 

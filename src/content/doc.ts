@@ -91,6 +91,8 @@ export function buildContentMarkdown(): string {
     const tags: string[] = [];
     if (tr.milestone) tags.push('milestone');
     if (tr.params && tr.params.length) tags.push('params: ' + tr.params.map((p) => '`{' + p + '}`').join(', '));
+    if (tr.petVariants && tr.petVariants.length) tags.push('needs a pet: ' + tr.petVariants.map((n) => '#' + n).join(', '));
+    if (tr.noPetVariant !== undefined) tags.push('no pet yet: #' + tr.noPetVariant + ' first');
     push(`### \`${tr.id}\`${tags.length ? ' (' + tags.join('; ') + ')' : ''}`, '');
     if (tr.when) push(`When: ${plainWhen(tr.when)}.`, '');
     push('| # | Line |', '|---|---|');
@@ -102,7 +104,7 @@ export function buildContentMarkdown(): string {
   push(
     '## 2. One-off Weird Find lines',
     '',
-    'Keys: `insp.find.<findKey>`. Said once, the first time that find is dug up. Duplicates use the generic `find` trigger above.',
+    'Keys: `insp.find.<findKey>`. Said once, the first time that find is dug up. Each line names its find, because it can play after the card has closed, and never repeats the card’s joke. Duplicates use the generic `find` trigger above.',
     '',
     '| Find | Line |',
     '|---|---|',
@@ -117,7 +119,7 @@ export function buildContentMarkdown(): string {
   push(
     '## 3. Hole Grade verdicts',
     '',
-    'Keys: `grade.<letter>.<n>`. Stamped on every surface return; the UI shows “Hole grade” and the letter, this is the verdict under it.',
+    `Keys: \`grade.<letter>.<n>\`. Stamped on every surface return; the UI shows “Hole grade” and the letter, this is the verdict under it. ${GRADE_VARIANTS} per letter, so a session rarely hears one twice.`,
     '',
     '| Grade | # | Verdict |',
     '|---|---|---|',

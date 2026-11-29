@@ -14,6 +14,10 @@
  *
  * `when` is developer documentation (not player-facing): the event the line is written for.
  * Lines are written to that moment's tense (e.g. Wendy's lines are said after she has passed).
+ *
+ * `petVariants`: variants that assume the player owns an equipped pet (idle 0 is the SPEC seed
+ * "Your pets are having a go"). While no pet is equipped, skip them; `noPetVariant` names the
+ * pet-free twin to say first instead (QA R1-14).
  */
 export interface InspectorTrigger {
   id: string;
@@ -23,6 +27,10 @@ export interface InspectorTrigger {
   params?: readonly ('crew' | 'depth' | 'name')[];
   /** When to fire it (docs only). */
   when?: string;
+  /** Variants that only make sense with a pet equipped: skip them while the player has none. */
+  petVariants?: readonly number[];
+  /** Variant to prefer over variant 0 while the player has no pet equipped. */
+  noPetVariant?: number;
 }
 
 export const INSPECTOR_TRIGGERS: readonly InspectorTrigger[] = [
@@ -33,7 +41,7 @@ export const INSPECTOR_TRIGGERS: readonly InspectorTrigger[] = [
   { id: 'firstPurchase', variants: 3, milestone: false, when: "first 'purchase' of any kind" },
   { id: 'backpackFull', variants: 4, milestone: false, when: "'backpack:full'" },
   { id: 'lift.ride', variants: 6, milestone: false, when: "'lift:rideStart' dir up, ride longer than ~6 s (walkie-talkie chatter, SPEC §5; lines never touch on skipping the ride)" },
-  { id: 'welcomeBack', variants: 3, milestone: true, when: "'offline:earnings' with coins > 0 (variant 0 mentions pets)" },
+  { id: 'welcomeBack', variants: 3, milestone: true, petVariants: [0], when: "'offline:earnings' with coins > 0 (only pets earn offline; variant 0 mentions them)" },
   // --- layers (SPEC §3: "each new layer") ----------------------------------------------------
   { id: 'layer.clay', variants: 3, milestone: true, when: "'layer:entered' Clay" },
   { id: 'layer.stone', variants: 3, milestone: true, when: "'layer:entered' Stone" },
@@ -46,9 +54,9 @@ export const INSPECTOR_TRIGGERS: readonly InspectorTrigger[] = [
   { id: 'mech.pot', variants: 3, milestone: false, when: "first 'pot:burst'" },
   { id: 'mech.fault', variants: 3, milestone: false, when: "first 'fault:chain' with more than one cell (the seed line reacts to a finished chain)" },
   { id: 'mech.gas', variants: 3, milestone: false, when: "first 'gas:blast' (lines react to the poof)" },
-  { id: 'mech.crystal', variants: 3, milestone: false, when: "first 'combo' with mult >= 2" },
-  { id: 'mech.heat', variants: 3, milestone: false, when: "first 'heat:full' (lines point at the frost geodes)" },
-  { id: 'mech.void', variants: 4, milestone: false, when: "first 'void:float' or 'mechanic:first' void (variant 3 is about phasing blocks)" },
+  { id: 'mech.crystal', variants: 3, milestone: false, when: "first 'combo' with mult >= 2 (the payoff: lines react, the UI hint teaches the rule)" },
+  { id: 'mech.heat', variants: 3, milestone: false, when: "first 'heat:full' (lines point at the blue frost rocks: always that name, as in hint.mech.heat)" },
+  { id: 'mech.void', variants: 4, milestone: false, when: "first 'void:float' or 'mechanic:first' void (no control words: the platform hint teaches ↑/W/▲; variant 3 is about phasing blocks)" },
   { id: 'heat.full', variants: 3, milestone: false, when: "a later 'heat:full' in the session (mech.heat takes the first one)" },
   // --- rivals (SPEC §8) ----------------------------------------------------------------------
   { id: 'overtaken', variants: 6, milestone: false, params: ['crew'], when: "'rival:overtake' byPlayer false" },
@@ -58,15 +66,15 @@ export const INSPECTOR_TRIGGERS: readonly InspectorTrigger[] = [
   { id: 'caveIn', variants: 4, milestone: true, when: "'cavein' guard false (the lines also fit a Guard save)" },
   { id: 'caveIn.guard', variants: 3, milestone: true, when: "'cavein' guard true (a Guard pet absorbed it)" },
   // --- ore, finds, fossils, rooms, eggs (SPEC §4, §7, §10) -----------------------------------
-  { id: 'rareOre', variants: 5, milestone: false, when: "'ore:collected' rarity >= Legendary" },
-  { id: 'find', variants: 6, milestone: false, when: "'find:found' when insp.find.<key> is missing or already said (duplicates)" },
+  { id: 'rareOre', variants: 5, milestone: false, when: "'ore:collected' rarity >= Legendary (never name a rarity: the toast does)" },
+  { id: 'find', variants: 6, milestone: false, when: "duplicates only: 'find:found' with duplicate true (every find has its own one-off); the card says +coins" },
   { id: 'fossil', variants: 6, milestone: false, when: "'fossil:found' new piece that does not complete the set" },
   { id: 'fossilSet', variants: 3, milestone: true, when: "'fossil:setComplete'" },
   { id: 'eggFound', variants: 3, milestone: false, when: "'egg:found' (a Fossil Egg dug out of the rock)" },
   { id: 'hatch', variants: 5, milestone: false, when: "'pet:hatched'" },
-  { id: 'room.minersCamp', variants: 3, milestone: true, when: "'room:discovered' minersCamp" },
-  { id: 'room.dinoNest', variants: 3, milestone: true, when: "'room:discovered' dinoNest" },
-  { id: 'room.rowboat', variants: 3, milestone: true, when: "'room:discovered' rowboat" },
+  { id: 'room.minersCamp', variants: 3, milestone: true, when: "'room:discovered' minersCamp (never explain the note's joke: it is on screen)" },
+  { id: 'room.dinoNest', variants: 3, milestone: true, when: "'room:discovered' dinoNest (lines point at the egg; they read right before or after it is picked up)" },
+  { id: 'room.rowboat', variants: 3, milestone: true, when: "'room:discovered' rowboat (never say the note's punchline, ‘How?’)" },
   { id: 'room.crystalTemple', variants: 3, milestone: true, when: "'room:discovered' crystalTemple (P2)" },
   { id: 'room.snackCupboard', variants: 3, milestone: true, when: "'room:discovered' snackCupboard (P2)" },
   { id: 'room.alienPod', variants: 3, milestone: true, when: "'room:discovered' alienPod (P2)" },
@@ -83,8 +91,12 @@ export const INSPECTOR_TRIGGERS: readonly InspectorTrigger[] = [
   { id: 'gerald.reveal', variants: 3, milestone: true, when: "'gerald:seen' (variant 0 is the SPEC line; always say it the first time)" },
   { id: 'rebirth', variants: 4, milestone: true, when: "'rebirth:done'" },
   // --- downtime ------------------------------------------------------------------------------
-  { id: 'idle', variants: 7, milestone: false, when: '60 s without input while underground' },
+  { id: 'idle', variants: 8, milestone: false, petVariants: [0], noPetVariant: 7, when: '60 s without input while underground (variant 7 is the pet-free twin of the seed line)' },
 ];
 
-/** Hole Grade verdict line keys: `grade.<letter>.<n>`. */
-export const GRADE_VARIANTS = 4;
+/**
+ * Hole Grade verdict line keys: `grade.<letter>.<n>` for n in [0, GRADE_VARIANTS).
+ * A verdict shows on every surface return and early trips are mostly B or C, so each letter has
+ * enough lines for a long session without a repeat (QA R1-15).
+ */
+export const GRADE_VARIANTS = 10;

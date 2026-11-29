@@ -8,7 +8,7 @@ Every Inspector line, Weird Find, fossil set, room note, certificate and Hole Gr
 - **Rules:** Inspector lines and grade verdicts at most 14 words; find descriptions at most 12. PEGI 12, no brands, no real people, no mean jokes, never a word about ads. Curly quotes, no em dashes. The only placeholder is `{crew}` (overtakes).
 - **Variant 0** of each trigger is the canonical line, said the first time the trigger fires (all SPEC seed lines are variant 0). After that the Inspector picks unused variants: no line repeats within a session.
 
-**Counts:** 223 Inspector lines (183 across 48 triggers, plus 40 one-off find lines), 40 Weird Finds, 4 fossil sets of 5 pieces, 6 Buried Rooms, 4 certificates, 20 grade verdicts.
+**Counts:** 224 Inspector lines (184 across 48 triggers, plus 40 one-off find lines), 40 Weird Finds, 4 fossil sets of 5 pieces, 6 Buried Rooms, 4 certificates, 50 grade verdicts.
 
 ## Contents
 
@@ -83,15 +83,15 @@ When: `lift:rideStart` dir up, ride longer than ~6 s (walkie-talkie chatter, SPE
 | # | Line |
 |---|---|
 | 0 | Going up. Mind the doors. There aren’t any doors. |
-| 1 | Mind the cable. It’s older than me. Sturdier, mind you. |
+| 1 | That cable’s older than me. Sturdier, though. |
 | 2 | Up you come. I’ll have the stamp ready. |
 | 3 | Wave at the other crews. Politely. Not too much. |
 | 4 | This lift was inspected last Tuesday. By me. It’s fine. Probably. |
 | 5 | Lovely haul. Don’t spend it all at once. Spend most of it. |
 
-### `welcomeBack` (milestone)
+### `welcomeBack` (milestone; needs a pet: #0)
 
-When: `offline:earnings` with coins > 0 (variant 0 mentions pets).
+When: `offline:earnings` with coins > 0 (only pets earn offline; variant 0 mentions them).
 
 | # | Line |
 |---|---|
@@ -146,7 +146,7 @@ When: `layer:entered` Magma.
 | # | Line |
 |---|---|
 | 0 | Magma. I can feel it through the walkie-talkie. |
-| 1 | It’s hot. Blue rocks cool you down. I’d hug one, personally. |
+| 1 | It’s hot. Blue frost rocks cool you down. I’d hug one, personally. |
 | 2 | Magma. The floor is lava. So are the walls. Mind out. |
 
 ### `layer.void` (milestone)
@@ -155,7 +155,7 @@ When: `layer:entered` Void (row 1000 is also the Gerald cavern; lines work along
 
 | # | Line |
 |---|---|
-| 0 | The Void. Things float down here. Including, briefly, my lunch. |
+| 0 | The Void. Things float down here. Don’t drift off. |
 | 1 | A thousand metres. I didn’t know holes were allowed down here. |
 | 2 | The Void. Very quiet. Too quiet. Apart from the snoring. |
 
@@ -167,7 +167,7 @@ When: first `worm:boost` (the payoff; the UI hint covers first sight).
 |---|---|
 | 0 | Worms give you a speed boost. Nobody knows why. Nobody asks. |
 | 1 | Worm boost! Faster digging, and the worm’s fine. I checked. |
-| 2 | Wriggly blocks are worms. Break one, go fast, thank the worm. |
+| 2 | Zoom. That worm’s done more for your career than I have. |
 
 ### `mech.pot`
 
@@ -196,36 +196,36 @@ When: first `gas:blast` (lines react to the poof).
 | # | Line |
 |---|---|
 | 0 | Poof! Gas pockets do that. You’re fine. Eyebrows probably fine. |
-| 1 | Green hissy blocks go bang. Harmless bang. Mostly harmless bang. |
+| 1 | Green hissy blocks go bang. A polite bang. It just shoves you aside. |
 | 2 | Gas pocket. One-second fuse. Count to one. Well done. |
 
 ### `mech.crystal`
 
-When: first `combo` with mult >= 2.
+When: first `combo` with mult >= 2 (the payoff: lines react, the UI hint teaches the rule).
 
 | # | Line |
 |---|---|
-| 0 | Break same-coloured crystals in a row. They sing. I may hum along. |
-| 1 | Crystal combo! Get to five and I’ll have to sit down. |
+| 0 | That’s a combo. Hear them sing? I may hum along. Quietly. |
+| 1 | Crystal combo! Get to five and I’ll need a lie down. |
 | 2 | Pretty, aren’t they? Pretty valuable, too, if you match the colours. |
 
 ### `mech.heat`
 
-When: first `heat:full` (lines point at the frost geodes).
+When: first `heat:full` (lines point at the blue frost rocks: always that name, as in hint.mech.heat).
 
 | # | Line |
 |---|---|
-| 0 | Your boots are melting a bit. Break something blue, quickly. |
+| 0 | Your boots are melting a bit. Break a blue frost rock, quickly. |
 | 1 | Feeling warm? Blue frost rocks. Break one. Thank me later. |
-| 2 | It gets hot. Blue rocks fix that. So does going home. |
+| 2 | It gets hot. Blue frost rocks fix that. So does going home. |
 
 ### `mech.void`
 
-When: first `void:float` or `mechanic:first` void (variant 3 is about phasing blocks).
+When: first `void:float` or `mechanic:first` void (no control words: the platform hint teaches ↑/W/▲; variant 3 is about phasing blocks).
 
 | # | Line |
 |---|---|
-| 0 | Low gravity. Hold up to float. Try not to look smug. |
+| 0 | Low gravity. You’re basically a balloon now. Try not to look smug. |
 | 1 | You’re floating! Don’t look down. Well, do. That’s the job. |
 | 2 | Ore floats to you down here. Lazy, but I’ll allow it. |
 | 3 | Some blocks flicker. Wait for them. They’re just shy. |
@@ -236,9 +236,9 @@ When: a later `heat:full` in the session (mech.heat takes the first one).
 
 | # | Line |
 |---|---|
-| 0 | Too hot! Your pickaxe is glowing. That’s not a good glow. |
-| 1 | You’re cooking, and not in the nice way. Find a frost geode. |
-| 2 | Overheated. Half speed and glowing slightly. Find something blue. |
+| 0 | Too hot! Your tool’s glowing. That’s not a good glow. |
+| 1 | You’re cooking, and not in the nice way. Find a blue frost rock. |
+| 2 | Overheated. Half speed until you cool off. Blue frost rocks help. |
 
 ### `overtaken` (params: `{crew}`)
 
@@ -301,7 +301,7 @@ When: `cavein` guard true (a Guard pet absorbed it).
 
 ### `rareOre`
 
-When: `ore:collected` rarity >= Legendary.
+When: `ore:collected` rarity >= Legendary (never name a rarity: the toast does).
 
 | # | Line |
 |---|---|
@@ -309,20 +309,20 @@ When: `ore:collected` rarity >= Legendary.
 | 1 | Shiny. Very shiny. I’ve had to sharpen my pencil. |
 | 2 | Ooh. Don’t drop that. Don’t even look at it funny. |
 | 3 | That’s worth more than my car. Not that I have a car. |
-| 4 | Rare ore! Stay calm. I’m calm. Look how calm I am. |
+| 4 | A big one! Stay calm. I’m calm. Look how calm I am. |
 
 ### `find`
 
-When: `find:found` when insp.find.<key> is missing or already said (duplicates).
+When: duplicates only: `find:found` with duplicate true (every find has its own one-off); the card says +coins.
 
 | # | Line |
 |---|---|
-| 0 | Ooh. That’s going in the Museum. Or the bin. Museum. |
-| 1 | Weird. Good weird. Mostly. |
-| 2 | No idea what that is. I’ve written ‘thing’. |
-| 3 | That’s going on a plinth. Everything’s going on a plinth. |
-| 4 | If you’ve got one already, I’ll swap it for coins. Less dusting. |
-| 5 | Careful with that. It’s probably important. Or a sock. |
+| 0 | We’ve got one of these. The Museum says no. Have some coins. |
+| 1 | Déjà vu. Didn’t we dig this up in the last field? |
+| 2 | Another one of those. I still don’t know what it is. |
+| 3 | No room on the plinth for two. They’d only argue. |
+| 4 | A spare. I’ve swapped it for coins. Less dusting. |
+| 5 | Two of them. One’s a fake. I can’t tell which. Coins it is. |
 
 ### `fossil`
 
@@ -333,7 +333,7 @@ When: `fossil:found` new piece that does not complete the set.
 | 0 | A bone! I’d ask whose, but they’re not answering. |
 | 1 | Fossil piece. Older than me. Older than my clipboard, even. |
 | 2 | Another bit of skeleton. Collect the set. Bones love a set. |
-| 3 | That’s a fossil. Somewhere, a skeleton feels a bit more complete. |
+| 3 | That’s a fossil. Old bone, brand new paperwork. |
 | 4 | Bones! Don’t worry. They’re ancient. Reassuringly, extremely ancient. |
 | 5 | Put that with the others. Gently. It’s had a long day. Several million. |
 
@@ -354,7 +354,7 @@ When: `egg:found` (a Fossil Egg dug out of the rock).
 | # | Line |
 |---|---|
 | 0 | An egg. In solid rock. I’m not asking how. |
-| 1 | A fossil egg! Hatch it up top. It’s been waiting ages. |
+| 1 | A fossil egg! Pop it in your pocket. Gently. It’s an antique. |
 | 2 | Egg found. Keep it warm. Well, warmer than rock. |
 
 ### `hatch`
@@ -366,36 +366,36 @@ When: `pet:hatched`.
 | 0 | It’s alive! Welcome to the team. You’re on probation. |
 | 1 | A new pet. I’ve issued it a hard hat. A tiny one. |
 | 2 | Congratulations, it’s a… something. I’ll check the form. |
-| 3 | Another little digger. The more the merrier. The more the paperwork. |
+| 3 | Another recruit. The more the merrier. The more forms, too. |
 | 4 | It’s looking at you like you’re family. You are now. |
 
 ### `room.minersCamp` (milestone)
 
-When: `room:discovered` minersCamp.
+When: `room:discovered` minersCamp (never explain the note`s joke: it is on screen).
 
 | # | Line |
 |---|---|
-| 0 | A camp! Gone for lunch since 1962. That’s a very long lunch. |
+| 0 | A camp! Their lunch break’s gone on a bit. I’ll have a word. |
 | 1 | Someone lived down here. Tidy, too. I’d give it a B. |
 | 2 | Open the chest. They won’t mind. They’re still at lunch. |
 
 ### `room.dinoNest` (milestone)
 
-When: `room:discovered` dinoNest.
+When: `room:discovered` dinoNest (lines point at the egg; they read right before or after it is picked up).
 
 | # | Line |
 |---|---|
-| 0 | A nest! There’s an egg. Congratulations, I think you’re a parent. |
+| 0 | A nest! There’s an egg. Take it home. I think you’re a parent now. |
 | 1 | A dinosaur nest. If it hatches, it’s yours. That’s the rule. |
-| 2 | Mind the egg. It’s been waiting a very long time. |
+| 2 | Careful with the egg. Its mum was the size of a bus. Allegedly. |
 
 ### `room.rowboat` (milestone)
 
-When: `room:discovered` rowboat.
+When: `room:discovered` rowboat (never say the note`s punchline, ‘How?’).
 
 | # | Line |
 |---|---|
-| 0 | A rowboat. Two hundred and fifty metres down. I’ve written ‘how?’. |
+| 0 | A rowboat. I’ve looked for the sea. There isn’t one. Anywhere. |
 | 1 | A boat. Down here. Someone took a very wrong turn. |
 | 2 | Sunken rowboat. Sunk in what, I’d like to know. |
 
@@ -447,7 +447,7 @@ When: `event:start` crystalRain.
 |---|---|
 | 0 | It’s raining crystals. Underground. I’ve stopped asking questions. |
 | 1 | Crystal Rain! Your ore might come out sparkly. Sparkly is good. |
-| 2 | Crystal Rain. Triple value on the sparkly ones. Mind your head. |
+| 2 | Crystal Rain. Triple value on the sparkly ones. Hard hats on. |
 
 ### `event.wormMigration`
 
@@ -468,7 +468,7 @@ When: `depth:record`, at most once per trip.
 |---|---|
 | 0 | New record! I’ve rubbed out the old one. Very satisfying. |
 | 1 | Deepest you’ve ever been. I’m not saying I’m proud. I’m not not saying it. |
-| 2 | Record depth. Mind how you go. It’s all new down here. |
+| 2 | Record depth. Go carefully. It’s all new down here. |
 | 3 | A new personal best. I’ve moved the little flag. |
 | 4 | Further than ever. The hole’s impressed. I’m adjacent to impressed. |
 
@@ -494,7 +494,7 @@ When: `gerald:knock` synced false (from 500 m), now and then.
 | 2 | Probably rocks settling. Rocks do that. Rhythmically. |
 | 3 | I’m sure the knocking is nothing. I’ve written ‘nothing’ in capitals. |
 | 4 | Knock knock. No. We’re not doing that one. |
-| 5 | That sound? Ignore it. I’m ignoring it very professionally. |
+| 5 | That sound? Ignore it. I’m ignoring it with both ears. |
 
 ### `gerald.near`
 
@@ -526,73 +526,74 @@ When: `rebirth:done`.
 |---|---|
 | 0 | Gerald sneezed, you flew. New field. I’ve brought a fresh clipboard. |
 | 1 | Well, you woke Gerald. Bold. Same hole rules, bigger numbers. |
-| 2 | Fresh lawn, fresh crews, same Inspector. Sorry, I come with the field. |
+| 2 | Sorry, I come with the field. Like the grass. But with forms. |
 | 3 | Back at the top, and everything’s worth more. Even my opinion. |
 
-### `idle`
+### `idle` (needs a pet: #0; no pet yet: #7 first)
 
-When: 60 s without input while underground.
+When: 60 s without input while underground (variant 7 is the pet-free twin of the seed line).
 
 | # | Line |
 |---|---|
 | 0 | Holes don’t dig themselves. Well. Your pets are having a go. |
 | 1 | Still there? Just checking. The hole’s getting lonely. |
 | 2 | Taking a break? Very wise. I’ll have one too. On the clock. |
-| 3 | I’ll just stand here, then. Inspecting. Professionally. |
+| 3 | I’ll just stand here, then. I’ve brought a flask. |
 | 4 | The ground’s not going anywhere. That’s rather the point of ground. |
 | 5 | Is this a tactical pause? I’ll put down ‘tactical’. |
 | 6 | Hello? Hole Inspector to digger. Over. |
+| 7 | Holes don’t dig themselves. I’ve watched. For hours. |
 
 ## 2. One-off Weird Find lines
 
-Keys: `insp.find.<findKey>`. Said once, the first time that find is dug up. Duplicates use the generic `find` trigger above.
+Keys: `insp.find.<findKey>`. Said once, the first time that find is dug up. Each line names its find, because it can play after the card has closed, and never repeats the card’s joke. Duplicates use the generic `find` trigger above.
 
 | Find | Line |
 |---|---|
 | Rubber Duck | A rubber duck. Filing it under ‘why’. |
 | Car Keys | Car keys. Don’t tell me where they were. I’ll only check mine. |
-| Half a Sandwich | Don’t eat that. I’m not filling in that form. |
-| Single Sock | One sock. The case remains open. |
-| Old Phone | If it rings, I’m not here. |
+| Half a Sandwich | Half a sandwich. Don’t eat that. I’m not filling in that form. |
+| Single Sock | One sock. I’ll file it with the others. I have a whole drawer. |
+| Old Phone | An old phone. If it rings, I’m not here. |
 | Garden Gnome | A gnome. Put him back up top. He’ll only try again. |
-| Message in a Bottle | ‘Dig deeper.’ I didn’t write that. I’d have used a form. |
-| Treasure Map | X marks ‘down’. I could have told you that for free. |
-| Time Capsule (1997) | 1997. I’ve read the opinions. They haven’t aged well. |
-| Dinosaur Toothbrush | Brushed twice a day. Still went extinct. Doesn’t seem fair. |
-| Tiny Door | Don’t knock. Something might answer. |
+| Message in a Bottle | A message in a bottle. Not from me. I’d have used a form. |
+| Treasure Map | A treasure map. Finally, some paperwork I actually approve of. |
+| Time Capsule (1997) | A time capsule. I’ve read the opinions. They haven’t aged well. |
+| Dinosaur Toothbrush | A dinosaur toothbrush. Better bristles than mine. Let’s move on. |
+| Tiny Door | A tiny door. I’ve slid a tiny form under it. |
 | A Ladder | A ladder. I’m not saying anything. I’m writing it down, though. |
-| Snow Globe | Don’t shake it. Tiny you is busy. |
-| Lava Lamp | Unplug that. We’re well over budget on lava as it is. |
-| Sign Reading ‘BOTTOM’ | I’ve measured. The sign is wrong. Filing a complaint with the sign people. |
-| TV Remote | Found the remote. Somewhere, a family stops arguing. |
-| One Jigsaw Piece | One jigsaw piece. Somewhere, a sky has a hole in it. |
-| One Wellington Boot | One welly. Clay’s keeping the other as a deposit. |
+| Snow Globe | A snow globe. Don’t shake it. Tiny you is busy. |
+| Lava Lamp | A lava lamp. Unplug it. We’re well over budget on lava. |
+| Sign Reading ‘BOTTOM’ | A sign saying ‘bottom’. Someone gave up here. Amateurs. Keep going. |
+| TV Remote | A TV remote. Up top, a whole family just stopped arguing. |
+| One Jigsaw Piece | A jigsaw piece. I’ll add it to my other unfinished projects. |
+| One Wellington Boot | One welly boot. Clay’s keeping the other as a deposit. |
 | Pocket Calculator | A calculator! I’ll use it for your grade. I’d been using fingers. |
-| A Kite | A kite. Underground. That’s the exact opposite of flying it. |
-| Stone Duck | Another duck. Older. Filing it under ‘why, historically’. |
-| Sundial | Take it up top. It’s been waiting ages to tell someone the time. |
-| Bowling Ball | Strike. Well, you struck it. That counts. |
-| Cave Painting | That’s you. I’d know that technique anywhere. |
-| Runner-Up Trophy | I came second once. Best Clipboard, 1981. I don’t talk about it. |
-| Overdue Library Book | Don’t return it. The fine’s bigger than your hole. |
-| Ancient Complaint | Same handwriting as my neighbour. Probably a coincidence. |
-| Giant’s Tooth | Put that under your pillow and you’ll need a bigger pillow. |
-| Tuning Fork | The crystals hum flat. I’d never say it to their faces. |
-| Tiny Bow Tie | A bow tie. This hole could do with more formality. |
-| Crystal Ball | Don’t show me. I’d rather be surprised. Officially. |
-| Disco Ball | No dancing. This is a place of work. |
-| Thermometer | It’s not wrong. Drink some water. |
-| Fire Extinguisher | Leave it. It’s done enough. |
+| A Kite | A kite. I’d fly it, but the forecast down here is ‘ceiling’. |
+| Stone Duck | Another duck. Stone, this time. Filing it under ‘why, historically’. |
+| Sundial | A sundial. Without the sun, it’s just a very confident plate. |
+| Bowling Ball | A bowling ball. Strike. Well, you struck it. That counts. |
+| Cave Painting | A cave painting. I’d frame it, but it’s attached to a cave. |
+| Runner-Up Trophy | A runner-up trophy. I’ve got one. Best Clipboard, 1981. We don’t discuss it. |
+| Overdue Library Book | An overdue library book. Not my department. Different stamp entirely. |
+| Ancient Complaint | An ancient complaint. Same handwriting as my neighbour. Probably a coincidence. |
+| Giant’s Tooth | A giant’s tooth. Put that under your pillow and you’ll need a bigger pillow. |
+| Tuning Fork | A tuning fork. Don’t tap it near the crystals. They get competitive. |
+| Tiny Bow Tie | A bow tie. Finally, someone dressed for an inspection. |
+| Crystal Ball | A crystal ball. Don’t show me. I’d rather be surprised. |
+| Disco Ball | A disco ball. No dancing. This is a place of work. |
+| Thermometer | A thermometer. It’s not wrong. Drink some water. |
+| Fire Extinguisher | A fire extinguisher. Against all this? I admire the optimism. |
 | Ice Cube | An ice cube. In Magma. I’m not even writing that down. |
-| Enormous Alarm Clock | Put that down. Gently. Very, very gently. |
-| Gravity Manual | Page two says ‘see page one’. Typical. |
+| Enormous Alarm Clock | An alarm clock. Put it down. Gently. Very, very gently. |
+| Gravity Manual | A gravity manual. Page two says ‘see page one’. Typical. |
 | Pocket Black Hole | A black hole. Technically, I should inspect it. I won’t. |
-| Application for a Universe | Pending. Same as my holiday request. |
+| Application for a Universe | An application for a universe. Pending. Same as my holiday request. |
 | Head Inspector’s Clipboard | That’s my boss’s clipboard. ‘Promising’? He never says ‘promising’. |
 
 ## 3. Hole Grade verdicts
 
-Keys: `grade.<letter>.<n>`. Stamped on every surface return; the UI shows “Hole grade” and the letter, this is the verdict under it.
+Keys: `grade.<letter>.<n>`. Stamped on every surface return; the UI shows “Hole grade” and the letter, this is the verdict under it. 10 per letter, so a session rarely hears one twice.
 
 | Grade | # | Verdict |
 |---|---|---|
@@ -600,22 +601,52 @@ Keys: `grade.<letter>.<n>`. Stamped on every surface return; the UI shows “Hol
 | D | 1 | Short and sweet. Mostly short. |
 | D | 2 | I’ve seen deeper puddles. Very nice puddles, mind. |
 | D | 3 | A warm-up. I’m assuming that was a warm-up. |
+| D | 4 | A brief visit. I’ve filed it under ‘popped in’. |
+| D | 5 | Barely a dent. The worms didn’t even notice. |
+| D | 6 | Quick trip. My pen’s still got its lid on. |
+| D | 7 | That was more of a hello than a hole. |
+| D | 8 | I’ve graded this on a curve. A very gentle curve. |
+| D | 9 | In and out. The lift hadn’t even cooled down. |
 | C | 0 | Adequate. I’ve written ‘adequate’. Neatly. |
 | C | 1 | Respectable. My eyebrows stayed exactly where they were. |
-| C | 2 | Solid effort. Room for improvement. Mostly downwards. |
+| C | 2 | Solid effort. Room for improvement. Downwards, ideally. |
 | C | 3 | Perfectly average. The hole’s very happy with average. |
+| C | 4 | Middle of the hole. Steady. Steady is underrated, frankly. |
+| C | 5 | Unremarkable, in a good way. I didn’t have to remark. |
+| C | 6 | A C. Not a bad letter. Very round. Dependable. |
+| C | 7 | Fine. I’ve drawn a small tick. Medium-sized, actually. |
+| C | 8 | Fair work. Nothing to write home about. I’ll write it anyway. |
+| C | 9 | Satisfactory. It’s my most-used stamp. It’s very worn. |
 | B | 0 | Straight sides. Lacks ambition. |
 | B | 1 | Good trip. I’d put it on the fridge. |
 | B | 2 | Tidy work. Bit of a wobble near the top. |
 | B | 3 | Nice haul. A bit deeper and we’ll talk. |
+| B | 4 | Good, honest digging. Not showing off. I appreciate that in a hole. |
+| B | 5 | Proper trip. I’ve ticked the box. Firmly. |
+| B | 6 | Handsome haul. The rocks will be talking about you. |
+| B | 7 | B. Second letter of the alphabet. First in my heart. |
+| B | 8 | Well dug. I’ve used the good stamp. Not the best one. |
+| B | 9 | Getting there. Don’t let it go to your head. Or your helmet. |
 | A | 0 | Very good. I nearly smiled. It was close. |
 | A | 1 | Excellent trip. I’m allowing myself one ‘ooh’. |
 | A | 2 | Lovely depth, lovely haul. Gold star. In pencil, for now. |
 | A | 3 | Superb. My moustache twitched. That hasn’t happened since 1998. |
+| A | 4 | Impressive. I’ve had to get a second clipboard. |
+| A | 5 | That’s an A. I’ve checked twice. Still an A. |
+| A | 6 | Great trip. I’ve phoned my mum. She says well done. |
+| A | 7 | Very tidy. Very deep. Very nearly speechless. |
+| A | 8 | Cracking work. You get a sticker. It’s my last sticker. |
+| A | 9 | Smashing trip. I’ve switched to my good pen for this. |
 | S | 0 | Outstanding. I’ve had to sit down on a bucket. |
 | S | 1 | Perfect. I’m having this one framed. Don’t tell the others. |
 | S | 2 | Exceptional. I’ve run out of stamps. I’m using my thumb. |
 | S | 3 | Magnificent. I’m not crying. It’s dust. Lots of dust. |
+| S | 4 | Historic. I’ll be telling people about this hole for years. |
+| S | 5 | Flawless. I measured it with a ruler. Two rulers. |
+| S | 6 | I’ve no notes. None. I’ve never had no notes before. |
+| S | 7 | Spectacular. I may need a moment. Several moments. |
+| S | 8 | Top marks. The other inspectors won’t believe me. I’ve got photos. |
+| S | 9 | S for super. Or splendid. Or sensational. I’m spoilt for S words. |
 
 ## 4. Hole Certificates
 
