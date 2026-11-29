@@ -117,7 +117,7 @@ export class Popups {
 
   // ---- ore pops with Luck detection ----------------------------------------------------------
 
-  queueOre(x: number, y: number, rarity: number, mutation: MutationId, goldRush: boolean, value: number): void {
+  queueOre(x: number, y: number, rarity: number, mutation: MutationId, goldRush: boolean, value: number, lucky = false): void {
     let slot: Pending | null = null;
     for (const p of this.pending)
       if (!p.used) {
@@ -135,7 +135,8 @@ export class Popups {
     slot.mutation = mutation;
     slot.goldRush = goldRush;
     slot.value = value;
-    slot.lucky = false;
+    // 'ore:collected'.lucky is authoritative; noteSource() still infers it for older emitters.
+    slot.lucky = lucky;
   }
 
   /** The cell's generated ore rarity (from block:broken / ore:pulled). */

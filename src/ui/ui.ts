@@ -290,7 +290,7 @@ export function createUi(ctx: Ctx): UiImpl {
     // juice
     bus.on('ore:collected', (p) => {
       if (!v) return;
-      v.pops.queueOre(p.x, p.y, p.rarity, p.mutation, p.goldRush, p.value);
+      v.pops.queueOre(p.x, p.y, p.rarity, p.mutation, p.goldRush, p.value, p.lucky === true);
       if (p.rarity >= 3 && (p.rarity >= 4 || uiTime - lastEpicToast > EPIC_TOAST_GAP_S)) {
         lastEpicToast = uiTime;
         kit.toast('toast.epicOre', { rarity: t('rarity.' + RARITY_KEYS[p.rarity]) }, 'epic');
