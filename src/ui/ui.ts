@@ -429,11 +429,17 @@ export function createUi(ctx: Ctx): UiImpl {
 
   // ---- per-frame + throttled passes --------------------------------------------------------
 
+  let panelClass = false;
   function tick10(dt: number): void {
     if (!v) return;
     tickCount++;
     setTouchMode(isTouch());
     const any = panels.any();
+    // With a full panel open, the surface speech bubble docks bottom-right, clear of the hub controls.
+    if (any !== panelClass) {
+      panelClass = any;
+      v.root.classList.toggle('has-panel', any);
+    }
     v.hud.update10();
     v.board.update();
     v.ride.update10();

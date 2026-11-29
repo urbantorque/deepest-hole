@@ -143,6 +143,8 @@ border-bottom:.16em solid var(--edge);transform:rotate(45deg)}
 .dh-bubble.is-surface{left:50%;bottom:auto;top:calc(var(--pad) + var(--sat) + 6.4em);transform:translateX(-50%);max-width:min(26em,44vw);flex-direction:row;
 transform-origin:center top}
 .dh-bubble.is-surface.dh-off{transform:translateX(-50%) translateY(-.5em) scale(.94)}
+.dh-ui.has-panel .dh-bubble.is-surface{top:auto;left:auto;bottom:calc(var(--pad) + var(--sab));right:calc(var(--pad) + var(--sar));transform:none;max-width:min(20em,34vw)}
+.dh-ui.has-panel .dh-bubble.is-surface.dh-off{transform:translateY(.5em) scale(.94)}
 .dh-bubble.is-surface .dh-radio{width:2.8em;height:2.8em}
 .dh-bubble.is-surface .dh-radio::before{display:none}
 

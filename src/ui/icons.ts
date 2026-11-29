@@ -355,6 +355,99 @@ const FINDS: Record<string, string> = {
   sign:
     `<path d="M15 14 V30" stroke="#a8622e" stroke-width="3.4"/><rect x="3" y="4" width="26" height="11" rx="2" fill="#f3dfae" ${st()}/>` +
     `<text x="16" y="12.6" font-size="6.4" font-weight="900" text-anchor="middle" fill="${INK}" font-family="sans-serif">BOTTOM</text>`,
+  // --- Lane F finds (indices 15..39) ---
+  remote:
+    `<g transform="rotate(-14 16 16)"><rect x="10" y="3" width="12" height="26" rx="4" fill="#4a5262" ${st()}/><circle cx="16" cy="7.5" r="2.2" fill="#ff4f4f" ${st(1.4)}/>` +
+    `<circle cx="16" cy="13.5" r="3" fill="#5fc9ff" ${st(1.4)}/><path d="M12.8 19.5h.01M16 19.5h.01M19.2 19.5h.01M12.8 23.5h.01M16 23.5h.01M19.2 23.5h.01" stroke="#ffc531" stroke-width="2.4" stroke-linecap="round"/></g>`,
+  jigsaw:
+    `<path d="M4.5 10 H10.5 A3.5 3.5 0 1 1 16.5 10 H22.5 V16 A3.5 3.5 0 1 1 22.5 22 V28 H4.5 V22 A3.5 3.5 0 1 0 4.5 16 Z" fill="#6fc3ff" ${st()}/>` +
+    `<path d="M9.5 25 Q8.5 21.5 12 21.5 Q13.5 18.5 16.5 20 Q20 19.5 19.5 25 Z" fill="#fff"/>`,
+  boot:
+    `<path d="M7.5 3.5 H18.5 V17 Q27 17.5 27 25 V28 H7 Z" fill="#3fbf5a" ${st()}/><path d="M11 10 V20" stroke="#bff5bf" stroke-width="2" stroke-linecap="round"/>` +
+    `<rect x="6.5" y="3" width="13" height="4.5" rx="1.5" fill="#7ee07e" ${st(1.8)}/><rect x="5.5" y="25.5" width="23" height="3.8" rx="1.5" fill="#2f6b3d" ${st(1.8)}/>`,
+  calculator:
+    `<rect x="7" y="3" width="18" height="26" rx="3" fill="#3f7fd9" ${st()}/><rect x="15.5" y="5.4" width="6.5" height="2.4" rx="0.6" fill="#3a2a4a"/>` +
+    `<rect x="10" y="9.5" width="12" height="5.5" rx="1.2" fill="#c6f08a" ${st(1.4)}/>` +
+    `<path d="M12 19h.01M16 19h.01M20 19h.01M12 22.6h.01M16 22.6h.01M20 22.6h.01M12 26.2h.01M16 26.2h.01M20 26.2h.01" stroke="#fff4e2" stroke-width="2.6" stroke-linecap="round"/>`,
+  kite:
+    `<path d="M15 23 Q11 26.5 16 27.5 T22 30" fill="none" stroke="${INK}" stroke-width="1.6" stroke-linecap="round"/><path d="M15 2 L25 10 L15 23 L5 10 Z" fill="#ff4f6d"/>` +
+    `<path d="M15 2 L25 10 H15 Z M15 10 V23 L5 10 Z" fill="#ffd84a"/><path d="M15 2 L25 10 L15 23 L5 10 Z M15 2 V23 M5 10 H25" fill="none" ${st(2)}/>` +
+    `<path d="M11.5 24.4 L15 27.4 V24.4 L11.5 27.4 Z M18.25 27.1 L21.75 30.1 V27.1 L18.25 30.1 Z" fill="#5fc9ff" ${st(1.2)}/>`,
+  stoneduck:
+    `<ellipse cx="15" cy="22" rx="11" ry="7" fill="#aab3bd" ${st()}/><circle cx="21" cy="12" r="6" fill="#aab3bd" ${st()}/>` +
+    `<path d="M26 12 L31 13.5 L26 15.5 Z" fill="#7d858f" ${st(1.6)}/><circle cx="22" cy="10.5" r="1.3" fill="${INK}"/>` +
+    `<path d="M7.5 18.5 L10.5 21.5 L9 25 M18 24.5 L21.5 26.5 M17.5 8 L19 10" fill="none" stroke="#6c757e" stroke-width="1.6" stroke-linecap="round"/>`,
+  sundial:
+    `<path d="M11 21 H21 L23 29 H9 Z" fill="#b9a58a" ${st()}/><ellipse cx="16" cy="19" rx="12" ry="4.5" fill="#ffc531" ${st()}/>` +
+    `<path d="M6.5 19 H8 M24 19 H25.5 M16 21.6 V23" stroke="#a86a08" stroke-width="1.4" stroke-linecap="round"/><path d="M10 19 H21 L10 9 Z" fill="#d48f0a" ${st(1.8)}/>` +
+    `<path d="M27.5 2.5 Q22 3.5 22 8 Q22 12.5 27.5 13 Q25.5 11 25.5 7.75 Q25.5 4.5 27.5 2.5 Z" fill="#fff4e2" ${st(1.4)}/>`,
+  bowling:
+    `<circle cx="16" cy="16" r="12.5" fill="#5a4fe0" ${st(2.4)}/><path d="M7.8 13.5 Q8.5 8.5 12 6.8" fill="none" stroke="#a99cff" stroke-width="2.4" stroke-linecap="round"/>` +
+    `<circle cx="16" cy="9.3" r="1.9" fill="${INK}"/><circle cx="21" cy="10.8" r="1.9" fill="${INK}"/><circle cx="17.8" cy="15.5" r="2.3" fill="${INK}"/>`,
+  painting:
+    `<path d="M4 9 L11 4 L24 4.5 L29 10 L28 25 L19 29 L6 27.5 L3 18 Z" fill="#dcc092" ${st()}/><circle cx="12" cy="10.5" r="2.3" fill="#c8402a"/>` +
+    `<path d="M12 13 V20 L9 25.5 M12 20 L15 25.5 M12 15.5 L20.4 15 M19 9 L22 22" fill="none" stroke="#c8402a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>` +
+    `<path d="M20 21.5 L24.5 20.5 L25.5 24.5 Q23.5 27 21.5 25.5 Z" fill="#c8402a"/>`,
+  trophy:
+    `<path d="M9.5 7 Q4 7 4.5 11 Q5 14.5 10 14.5 M22.5 7 Q28 7 27.5 11 Q27 14.5 22 14.5" fill="none" ${st(2.4)}/><path d="M9 4 H23 V10 Q23 18 16 19 Q9 18 9 10 Z" fill="#c8d0da" ${st()}/>` +
+    `<path d="M14 18.5 H18 L19 23 H13 Z" fill="#aab3bd" ${st(1.8)}/><rect x="9" y="23" width="14" height="6" rx="1.5" fill="#7a5a3c" ${st()}/>` +
+    `<rect x="12.5" y="24.8" width="7" height="2.4" rx="0.6" fill="#c8d0da"/><path d="M12.5 7 V12" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-opacity="0.8"/>`,
+  book:
+    `<rect x="8" y="5" width="19" height="23" rx="1.5" fill="#fff1d0" ${st(1.8)}/><path d="M17 24 V30.5 L18.5 29 L20 30.5 V24" fill="#ffc531" ${st(1.4)}/>` +
+    `<rect x="5" y="3" width="19" height="23" rx="2" fill="#e0453a" ${st()}/><path d="M9.5 3.5 V25.5" stroke="#a52a20" stroke-width="2.2"/>` +
+    `<rect x="12.5" y="8" width="8" height="5.5" rx="1" fill="#fff1d0" ${st(1.4)}/>`,
+  tablet:
+    `<g transform="rotate(-6 16 16)"><path d="M5 7 Q5 4 8 4 H24 Q27 4 27 7 V21 L23.5 24 L25 29 H8 Q5 29 5 26 Z" fill="#d68a57" ${st()}/>` +
+    `<path d="M9 10 H23 M9 14.5 H22 M9 19 H20.5 M9 23.5 H17" stroke="#8a4f2a" stroke-width="2.2" stroke-dasharray="2.6 1.6"/></g>`,
+  tooth:
+    `<path d="M7 6 Q7 3 11 3 Q14 3 16 5 Q18 3 21 3 Q25 3 25 7 Q25 13 23 17 L21.5 27 Q21 29 19.5 28 L17.5 20 Q16 18.5 14.5 20 L12.5 28 Q11 29 10.5 27 L9 17 Q7 13 7 6 Z" fill="#fff8ec" ${st()}/>` +
+    `<path d="M20.5 7.5 Q22.5 11.5 20.5 15.5" fill="none" stroke="#e3cfa8" stroke-width="2" stroke-linecap="round"/>` +
+    `<path d="M27.5 19 Q27.9 21.6 30.5 22 Q27.9 22.4 27.5 25 Q27.1 22.4 24.5 22 Q27.1 21.6 27.5 19 Z" fill="#ffc531" ${st(1)}/>`,
+  tuningfork:
+    `<path d="M5.5 5 Q3 9 5.5 13 M26.5 5 Q29 9 26.5 13" fill="none" stroke="#48a8ff" stroke-width="2.4" stroke-linecap="round"/>` +
+    `<path d="M11 4 V14 Q11 20 16 20 Q21 20 21 14 V4 M16 20 V26" fill="none" stroke="${INK}" stroke-width="5.4" stroke-linecap="round"/>` +
+    `<path d="M11 4 V14 Q11 20 16 20 Q21 20 21 14 V4 M16 20 V26" fill="none" stroke="#c8d0da" stroke-width="3" stroke-linecap="round"/><circle cx="16" cy="27" r="2.6" fill="#c8d0da" ${st(1.8)}/>`,
+  bowtie:
+    `<path d="M15 14 L5 8 Q2 16 5 24 L15 18 Z M17 14 L27 8 Q30 16 27 24 L17 18 Z" fill="#ff4f6d" ${st()}/>` +
+    `<path d="M8.5 13h.01M8 19.5h.01M23.5 13h.01M24 19.5h.01" stroke="#fff4e2" stroke-width="2.6" stroke-linecap="round"/><rect x="13" y="12" width="6" height="8" rx="2" fill="#d12f4d" ${st(1.8)}/>`,
+  crystalball:
+    `<circle cx="16" cy="12.5" r="10" fill="#b28cff" ${st()}/><ellipse cx="16" cy="16.5" rx="4.2" ry="1.7" fill="#4d3f78"/>` +
+    `<path d="M10 10 Q10.8 6.2 14.5 5.2" fill="none" stroke="#f1e8ff" stroke-width="2.2" stroke-linecap="round"/><path d="M8.5 22 Q16 26 23.5 22 L26 29 H6 Z" fill="#ffc531" ${st(1.8)}/>` +
+    `<path d="M25.5 2 Q26 5 29 5.5 Q26 6 25.5 9 Q25 6 22 5.5 Q25 5 25.5 2 Z" fill="#fff4e2" ${st(1)}/>`,
+  disco:
+    `<path d="M16 1.5 V7.5" stroke="${INK}" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="18" r="11" fill="#c8d0da" ${st()}/>` +
+    `<path d="M10.8 13.6 H15.4 V17.4 H10.8 Z" fill="#7fd3ff"/><path d="M16.6 18.6 H21.8 V22.4 H16.6 Z" fill="#ff9fe0"/><path d="M6 2 Q6.6 5.4 10 6 Q6.6 6.6 6 10 Q5.4 6.6 2 6 Q5.4 5.4 6 2 Z" fill="#fff4e2" ${st(1)}/>` +
+    `<path d="M6.2 13 H25.8 M5 18 H27 M6.2 23 H25.8 M16 7 V29 M10.5 8.5 Q6 18 10.5 27.5 M21.5 8.5 Q26 18 21.5 27.5" fill="none" stroke="#7d8794" stroke-width="1.3"/>`,
+  thermometer:
+    `<rect x="11.5" y="2.5" width="7" height="20" rx="3.5" fill="#fff4e2" ${st()}/><circle cx="15" cy="24.5" r="5" fill="#ff4f4f" ${st()}/>` +
+    `<path d="M15 6 V22" stroke="#ff4f4f" stroke-width="3" stroke-linecap="round"/><circle cx="12.8" cy="24" r="1.2" fill="#ffb3b3"/>` +
+    `<path d="M20.5 7 H23 M20.5 11 H23 M20.5 15 H23" stroke="${INK}" stroke-width="1.8" stroke-linecap="round"/>`,
+  extinguisher:
+    `<path d="M10.5 6.5 L5.5 4.5 M16.5 7.5 Q24.5 7 24.5 14 V21" fill="none" stroke="${INK}" stroke-width="2.6" stroke-linecap="round"/>` +
+    `<rect x="8" y="10" width="12" height="19" rx="4" fill="#e0453a" ${st()}/><rect x="10.5" y="5.5" width="7" height="5" rx="1.2" fill="#9aa3ad" ${st(1.8)}/>` +
+    `<rect x="10.5" y="16" width="7" height="7" rx="1" fill="#fff4e2" ${st(1.2)}/><path d="M23 21 H26 L27 25.5 H22 Z" fill="${INK}"/><circle cx="27" cy="28.5" r="1.8" fill="#e9e2d6" ${st(1)}/>`,
+  icecube:
+    `<path d="M5 11 L11 5 H27 L21 11 Z" fill="#e9fbff" ${st(2)}/><path d="M21 11 L27 5 V21 L21 27 Z" fill="#6fcbe8" ${st(2)}/><path d="M5 11 H21 V27 H5 Z" fill="#9fe8ff" ${st(2)}/>` +
+    `${eye(10, 18.5, 1.3)}${eye(16, 18.5, 1.3)}<path d="M7.5 15.5 L11.5 16.5 M18.5 15.5 L14.5 16.5 M10.5 23 H15.5" stroke="${INK}" stroke-width="1.6" stroke-linecap="round"/>`,
+  alarmclock:
+    `<path d="M10 24 L7 29.5 M22 24 L25 29.5" stroke="${INK}" stroke-width="2.6" stroke-linecap="round"/><path d="M5 13 A5.8 5.8 0 0 1 13 5 Z M27 13 A5.8 5.8 0 0 0 19 5 Z" fill="#ffc531" ${st(1.8)}/>` +
+    `<circle cx="16" cy="17" r="10" fill="#ff4f6d" ${st()}/><circle cx="16" cy="17" r="7" fill="#fff4e2" ${st(1.4)}/>` +
+    `<path d="M16 17 V12.5 M16 17 L19.5 18.5" stroke="${INK}" stroke-width="2" stroke-linecap="round"/>`,
+  manual:
+    `<rect x="7" y="3" width="19" height="26" rx="2" fill="#7a5cff" ${st()}/><path d="M4.5 7.5 H9.5 M4.5 13 H9.5 M4.5 18.5 H9.5 M4.5 24 H9.5" stroke="${INK}" stroke-width="3.6" stroke-linecap="round"/>` +
+    `<path d="M4.5 7.5 H9.5 M4.5 13 H9.5 M4.5 18.5 H9.5 M4.5 24 H9.5" stroke="#dfe5ec" stroke-width="1.6" stroke-linecap="round"/>` +
+    `<path d="M17.5 7.5 V18.5 M13 14 L17.5 18.5 L22 14 M12 23.5 H23" fill="none" stroke="#fff4e2" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>`,
+  blackhole:
+    `<g transform="rotate(-15 16 16)"><ellipse cx="16" cy="16" rx="14" ry="5" fill="#ff9a3c" ${st(2)}/><circle cx="16" cy="14.5" r="6" fill="#140c24" stroke="#c79bff" stroke-width="2.4"/>` +
+    `<path d="M2.6 17 Q16 25 29.4 17 Q16 20.5 2.6 17 Z" fill="#ffd25c" ${st(1.6)}/></g>`,
+  form:
+    `<path d="M7 3 H21 L26 8 V29 H7 Z" fill="#fff1d0" ${st(2)}/><path d="M10.5 9.5 h3.5 v3.5 h-3.5 Z M10.5 15.5 h3.5 v3.5 h-3.5 Z" fill="#fff" ${st(1.3)}/>` +
+    `<path d="M16.5 11.25 H22.5 M16.5 17.25 H22.5 M10.5 23.5 H14.5" stroke="#8a6a48" stroke-width="1.8" stroke-linecap="round"/><circle cx="20.5" cy="24" r="3" fill="#b98cff" ${st(1.4)}/>` +
+    `<ellipse cx="20.5" cy="24" rx="5.2" ry="1.5" fill="none" stroke="#ff7b54" stroke-width="1.6" transform="rotate(-20 20.5 24)"/>`,
+  clipboard:
+    `<rect x="6" y="4" width="20" height="26" rx="2.5" fill="#c98a4a" ${st()}/><rect x="9" y="6.5" width="14" height="21" rx="1" fill="#fff4e2" ${st(1.4)}/>` +
+    `<rect x="11.5" y="2" width="9" height="5" rx="1.5" fill="#c8d0da" ${st(1.8)}/><path d="M11.5 11 H20.5 M11.5 14.5 H18" stroke="#8a6a48" stroke-width="1.6" stroke-linecap="round"/>` +
+    `<path d="M16 17.1 L17.4 20.1 L20.7 20.5 L18.2 22.7 L18.9 25.8 L16 24.2 L13.1 25.8 L13.8 22.7 L11.3 20.5 L14.6 20.1 Z" fill="#ffc531" ${st(1.2)}/>`,
 };
 
 const FIND_GENERIC =
