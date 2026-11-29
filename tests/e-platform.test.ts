@@ -278,4 +278,22 @@ describe('MockPlatform', () => {
     expect(await new MockPlatform({ env: env({ search: '?mockUser=Pat' }) }).getUser()).toEqual({ username: 'Pat', avatarUrl: null });
     expect(await new MockPlatform({ env: env({ search: '?mockAdblock=1' }) }).hasAdblock()).toBe(true);
   });
+
+  it('device detection runs once per platform (the UI asks at the HUD rate, QA R1-11)', () => {
+    let queries = 0;
+    const counted = (q: string) => {
+      queries++;
+      return { matches: q === '(pointer: coarse)' };
+    };
+    const m = new MockPlatform({ env: env({ matchMedia: counted, screenMin: 390 }) });
+    for (let i = 0; i < 20; i++) expect(m.deviceType()).toBe('mobile');
+    expect(queries).toBe(1);
+    // CrazyPlatform: the SDK's device type is read each time (it may arrive after init); only the
+    // media-query fallback is remembered.
+    queries = 0;
+    const noDevice = fakeSdk({ user: { isUserAccountAvailable: false, systemInfo: { locale: 'en-US' } } });
+    const c = new CrazyPlatform(noDevice.sdk, env({ matchMedia: counted, screenMin: 390 }), 'crazygames');
+    for (let i = 0; i < 20; i++) expect(c.deviceType()).toBe('mobile');
+    expect(queries).toBe(1);
+  });
 });

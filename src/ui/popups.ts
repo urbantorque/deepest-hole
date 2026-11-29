@@ -14,17 +14,20 @@
  */
 import type { Ctx } from '../core/context';
 import { MUTATION, type MutationId } from '../core/ids';
-import { Replay, h, icon } from './dom';
+import { Replay, TextSlot, h, icon } from './dom';
 import { ICON_COIN } from './icons';
 import { t } from './i18n';
 import { fmtCoins } from './kit';
 
 interface PopNode {
   el: HTMLElement;
-  val: HTMLElement;
-  tag: HTMLElement;
+  /** Text writers that skip unchanged strings (most tags are '', many values repeat). */
+  val: TextSlot;
+  tag: TextSlot;
   anim: Replay;
   cls: string;
+  big: boolean;
+  rainbow: boolean;
 }
 
 interface Pending {
@@ -70,7 +73,7 @@ export class Popups {
       el.appendChild(val);
       el.appendChild(tag);
       this.root.appendChild(el);
-      this.pops.push({ el, val, tag, anim: new Replay(el, 'dh-pop'), cls: '' });
+      this.pops.push({ el, val: new TextSlot(val), tag: new TextSlot(tag), anim: new Replay(el, 'dh-pop'), cls: '', big: false, rainbow: false });
     }
     for (let i = 0; i < FLY_POOL; i++) {
       const el = h(doc, 'div', 'dh-fly');
@@ -93,10 +96,17 @@ export class Popups {
       p.el.classList.add(cls);
       p.cls = cls;
     }
-    p.el.classList.toggle('is-big', big);
-    p.val.textContent = text;
-    p.tag.textContent = tag;
-    p.val.classList.toggle('dh-rainbow', cls === 'dh-r6');
+    if (p.big !== big) {
+      p.big = big;
+      p.el.classList.toggle('is-big', big);
+    }
+    p.val.set(text);
+    p.tag.set(tag);
+    const rainbow = cls === 'dh-r6';
+    if (p.rainbow !== rainbow) {
+      p.rainbow = rainbow;
+      p.val.el.classList.toggle('dh-rainbow', rainbow);
+    }
     p.el.style.setProperty('--x', Math.round(px) + 'px');
     p.el.style.setProperty('--y', Math.round(py) + 'px');
     p.anim.play();

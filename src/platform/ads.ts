@@ -24,8 +24,8 @@
  *  - any other code (unfilled, adCooldown, other, timeout): hidden for 10 min
  *    (cooldowns.adsHiddenUntil + 'ads:hiddenChanged').
  * Why they are hidden is `hiddenReason` ('disabled' | 'adblock' | 'error' | null), also sent on
- * 'ads:hiddenChanged' as an extra `reason` field, so the UI can say "off while an ad blocker is
- * active" (CrazyGames adblock rule, QA R1-19).
+ * 'ads:hiddenChanged' as `reason`, so the UI can say "off because an ad blocker is on"
+ * (CrazyGames adblock rule, QA R1-19).
  * Return card ×2 (placement 4): offered only while the card is up AND the player has not acted yet
  * (on the lawn, no dig, no walk, no ride). The first action closes the offer for good and the card
  * keeps only Collect (QA R1-07: no rewarded button on an active gameplay screen). The session shell
@@ -38,7 +38,7 @@
  */
 import { BALANCE } from '../config/balance';
 import type { Ctx } from '../core/context';
-import type { AdCallbacks, AdsApi } from '../core/contracts';
+import type { AdCallbacks, AdsApi, AdsHiddenReason } from '../core/contracts';
 import type { GameEvents } from '../core/events';
 import type { RewardedPlacement } from '../core/ids';
 import { COOLDOWN } from '../core/state';
@@ -46,11 +46,11 @@ import { createHappytime } from './happy';
 
 type AdType = 'midgame' | 'rewarded';
 
-/** Why rewarded buttons are hidden right now (null = they are not). */
-export type AdsHiddenReason = 'disabled' | 'adblock' | 'error';
+/** Why rewarded buttons are hidden right now (null = they are not). Lives in the contract now. */
+export type { AdsHiddenReason };
 
-/** 'ads:hiddenChanged' as emitted: the contract payload plus the reason (structural extension). */
-export type AdsHiddenChanged = GameEvents['ads:hiddenChanged'] & { reason: AdsHiddenReason | null };
+/** 'ads:hiddenChanged' payload (hidden, until, reason). */
+export type AdsHiddenChanged = GameEvents['ads:hiddenChanged'];
 
 export interface AdsOptions {
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -84,8 +84,6 @@ export interface AdsImpl extends AdsApi {
   readonly forcedErrors: boolean;
   /** Request kind currently blocking the game, or null. */
   readonly pending: AdType | null;
-  /** Why rewarded buttons are hidden right now, or null when they are not (QA R1-19). */
-  readonly hiddenReason: AdsHiddenReason | null;
   /** Rewarded ads cannot work for the rest of this page session (adsDisabled / known up front). */
   readonly sessionDisabled: boolean;
   /**
@@ -110,11 +108,6 @@ interface Pending {
   timedOut: boolean;
   /** This request holds gameplay.block('ad') and the spinner right now. */
   holding: boolean;
-}
-
-/** Optional platform probe (MockPlatform / CrazyPlatform implement it; not in the Platform contract yet). */
-interface AdsProbe {
-  adsUnavailable?: () => boolean;
 }
 
 export function createAds(ctx: Ctx, opts: AdsOptions = {}): AdsImpl {
@@ -162,8 +155,7 @@ export function createAds(ctx: Ctx, opts: AdsOptions = {}): AdsImpl {
 
   // Known up front that ads cannot work (mock without ads): no rewarded button this session.
   try {
-    const probe = ctx.platform as unknown as AdsProbe;
-    if (typeof probe.adsUnavailable === 'function' && probe.adsUnavailable() === true) sessionOff = true;
+    if (ctx.platform.adsUnavailable?.() === true) sessionOff = true;
   } catch {
     /* a throwing probe proves nothing */
   }

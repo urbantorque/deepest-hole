@@ -28,6 +28,7 @@ export function harness(opts: { adsVisible?: boolean; touch?: boolean; configure
   ctx.ads = {
     busy: false,
     adsHidden: false,
+    hiddenReason: null,
     rewardedVisible: () => opts.adsVisible ?? false,
     cooldownLeftS: () => 0,
     requestRewarded: (p: RewardedPlacement, ok: () => void) => {

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { AdsApi } from '../src/core/contracts';
+import type { AdsApi, AdsHiddenReason } from '../src/core/contracts';
 import { UPGRADE_KINDS, type RewardedPlacement } from '../src/core/ids';
 import { createTestCtx } from '../src/core/testing';
 import { FINDS } from '../src/content/finds';
 import { FakeEvent, byTestId, fakeRoot, isShown, type FakeElement } from '../src/ui/dev/fakeDom';
+import { en } from '../src/ui/i18n/en';
+import { ICON_COIN } from '../src/ui/icons';
 import { createUi } from '../src/ui/ui';
 
 interface Opts {
@@ -12,6 +14,10 @@ interface Opts {
   adsHidden?: boolean;
   /** Rewarded requests pay out synchronously (true) or error (false). */
   adPays?: boolean;
+  /** AdsApi.hiddenReason (default: 'error' while adsHidden, else null). */
+  hiddenReason?: AdsHiddenReason | null;
+  /** Runs on the ctx before createUi (platform / input stubs). */
+  configure?: (ctx: ReturnType<typeof createTestCtx>) => void;
 }
 
 function setup(opts: Opts = {}) {
@@ -22,6 +28,7 @@ function setup(opts: Opts = {}) {
   const ads = {
     busy: false,
     adsHidden: opts.adsHidden ?? false,
+    hiddenReason: opts.hiddenReason !== undefined ? opts.hiddenReason : opts.adsHidden ? ('error' as const) : null,
     rewardedVisible: () => opts.adsVisible ?? true,
     cooldownLeftS: () => 0,
     requestRewarded(p: RewardedPlacement, ok: () => void, fail?: (c: string) => void) {
@@ -54,6 +61,7 @@ function setup(opts: Opts = {}) {
     return true;
   };
   if (opts.touch) (ctx.input as { isTouch: boolean }).isTouch = true;
+  if (opts.configure) opts.configure(ctx);
   const ui = createUi(ctx);
   ctx.ui = ui;
   const { doc, root, asHtml } = fakeRoot(1280, 720);
@@ -515,5 +523,174 @@ describe('Lane D: overtake toasts, held cards, mechanic hints (QA R1-35, R1-13)'
     expect(isShown(mech)).toBe(false);
     s.frames(3.2);
     expect(isShown(mech)).toBe(true);
+  });
+});
+
+describe('Lane D: the hidden-ads notice says why (QA R1-19, CrazyGames adblock rule)', () => {
+  const cases: [AdsHiddenReason, string][] = [
+    ['adblock', en['ads.adblockNotice']],
+    ['disabled', en['ads.unavailableNotice']],
+    ['error', en['ads.hiddenNotice']],
+  ];
+  for (const [reason, text] of cases) {
+    it(`reason '${reason}': return card, 2x Ore offer and cave-in all show the ${reason} line`, () => {
+      const s = setup({ adsVisible: false, adsHidden: true, hiddenReason: reason });
+      s.ctx.bus.emit('offline:earnings', { coins: 300, awayS: 600, cappedS: 600, passedBy: [] });
+      s.frames(0.2);
+      expect(isShown(s.tid('return-notice'))).toBe(true);
+      expect(s.tid('return-notice')!.textContent).toBe(text);
+      s.ctx.bus.emit('surface:ready', {});
+      s.frames(0.2);
+      expect(isShown(s.tid('offer-notice'))).toBe(true);
+      expect(s.tid('offer-notice')!.textContent).toBe(text);
+      s.tid('hub-close')!.click();
+      s.ctx.bus.emit('cavein', { backpackValue: 500, guard: false });
+      s.frames(0.2);
+      expect(isShown(s.tid('cavein-notice'))).toBe(true);
+      expect(s.tid('cavein-notice')!.textContent).toBe(text);
+    });
+  }
+
+  it('the adblock line names the ad blocker; no notice while ads are not hidden', () => {
+    expect(en['ads.adblockNotice']).toMatch(/ad blocker/i);
+    const s = setup({ adsVisible: true });
+    s.ctx.bus.emit('surface:ready', {});
+    s.frames(0.2);
+    expect(isShown(s.tid('offer-notice'))).toBe(false);
+  });
+});
+
+describe('Lane D: return card crew list (QA R1-29)', () => {
+  const passedLine = (passedBy: string[]): string => {
+    const s = setup();
+    s.ctx.bus.emit('offline:earnings', { coins: 50, awayS: 600, cappedS: 600, passedBy });
+    s.frames(0.2);
+    const el = [...s.root.walk()].find((e) => e.classList.contains('dh-return__passed'))!;
+    return isShown(el) ? el.textContent : '';
+  };
+  it('one name alone, two with "and", three with commas and "and", at most three', () => {
+    expect(passedLine([])).toBe('');
+    expect(passedLine(['Mole Patrol'])).toBe('Mole Patrol passed you while you were away.');
+    expect(passedLine(['Mole Patrol', 'Rock Bottom'])).toBe('Mole Patrol and Rock Bottom passed you while you were away.');
+    expect(passedLine(['Mole Patrol', 'Rock Bottom', 'Gem Grubbers'])).toBe('Mole Patrol, Rock Bottom and Gem Grubbers passed you while you were away.');
+    expect(passedLine(['Mole Patrol', 'Rock Bottom', 'Gem Grubbers', 'Deep Divers'])).toBe(
+      'Mole Patrol, Rock Bottom and Gem Grubbers passed you while you were away.',
+    );
+  });
+});
+
+describe('Lane D: Void hint names the real control (QA R1-22)', () => {
+  const mechText = (touch: boolean): string => {
+    const s = setup({ touch });
+    s.ctx.bus.emit('mechanic:first', { mechanic: 'void' });
+    s.frames(0.2);
+    const mech = [...s.root.walk()].find((e) => e.classList.contains('dh-mechhint'))!;
+    expect(isShown(mech)).toBe(true);
+    return mech.textContent;
+  };
+  it('desktop: arrow or W; touch: the on-screen button', () => {
+    expect(mechText(false)).toBe(en['hint.mech.void.desktop']);
+    expect(mechText(true)).toBe(en['hint.mech.void.touch']);
+  });
+});
+
+describe('Lane D: cave-in value shows the coin icon (QA R1-40)', () => {
+  it('the coin icon sits beside the number inside the en.ts sentence', () => {
+    const s = setup({ adsVisible: false });
+    s.ctx.bus.emit('cavein', { backpackValue: 500, guard: false });
+    s.frames(0.2);
+    const val = s.tid('cavein-value')!;
+    expect(val.textContent).toBe(en['cavein.value'].replace('{value}', '500'));
+    const amt = [...val.walk()].find((e) => e.classList.contains('dh-cavein__amt'))!;
+    expect(amt.children[0].innerHTML).toBe(ICON_COIN);
+    expect(amt.textContent).toBe('500');
+  });
+});
+
+describe('Lane D: frame cost at discovery moments and at the HUD rate (QA R1-11)', () => {
+  it('a find card starts in the next frame, and after idle warm-up showing one builds no DOM', () => {
+    const s = setup();
+    s.frames(2); // idle frames pre-parse every card icon
+    const card = [...s.root.walk()].find((e) => e.classList.contains('dh-card'))!;
+    let built = 0;
+    const create = s.doc.createElement.bind(s.doc);
+    s.doc.createElement = (tag: string) => {
+      built++;
+      return create(tag);
+    };
+    s.ctx.bus.emit('find:found', { id: 0, duplicate: false, coins: 0, x: 25, y: 6 });
+    expect(isShown(card)).toBe(false); // not inside the event (that runs in the simulation step)
+    s.ui.update(1 / 60);
+    expect(isShown(card)).toBe(true);
+    expect(card.textContent).toContain('Rubber Duck');
+    const iconBox = [...card.walk()].find((e) => e.classList.contains('dh-card__icon'))!;
+    expect(iconBox.children.length).toBe(1);
+    const duckIcon = iconBox.children[0];
+    // Another find swaps the icon node; showing the duck again reuses the very same node.
+    s.frames(6);
+    s.ctx.bus.emit('find:found', { id: 1, duplicate: false, coins: 0, x: 25, y: 6 });
+    s.frames(0.1);
+    expect(iconBox.children.length).toBe(1);
+    expect(iconBox.children[0]).not.toBe(duckIcon);
+    s.frames(6);
+    s.ctx.bus.emit('find:found', { id: 0, duplicate: true, coins: 5, x: 25, y: 6 });
+    s.frames(0.1);
+    expect(iconBox.children[0]).toBe(duckIcon);
+    expect(built).toBe(0);
+  });
+
+  it('asks the platform for the device class once, and still flips to touch on the first touch', () => {
+    let asked = 0;
+    const s = setup({
+      configure: (ctx) => {
+        ctx.platform.deviceType = () => {
+          asked++;
+          return 'desktop';
+        };
+      },
+    });
+    s.frames(3);
+    expect(asked).toBeLessThanOrEqual(1);
+    expect(s.root.classList.contains('is-touch')).toBe(false);
+    (s.ctx.input as { isTouch: boolean }).isTouch = true; // input flips on the first real touch
+    s.frames(0.2);
+    expect(s.root.classList.contains('is-touch')).toBe(true);
+    expect(asked).toBeLessThanOrEqual(1);
+  });
+
+  it('a dialog takes focus in the frame after it opens, and not at all if it closed first', () => {
+    const s = setup();
+    const sheet = s.tid('hub')!;
+    let focused = 0;
+    sheet.focus = () => void focused++;
+    s.ctx.bus.emit('surface:ready', {});
+    expect(isShown(sheet)).toBe(true);
+    expect(focused).toBe(0);
+    s.ui.update(1 / 60);
+    expect(focused).toBe(1);
+    s.frames(0.5);
+    expect(focused).toBe(1);
+    s.tid('hub-close')!.click();
+    s.ui.openPanel('hub');
+    s.tid('hub-close')!.click();
+    s.frames(0.2);
+    expect(focused).toBe(1);
+  });
+
+  it('the Depth Board writes row visibility only when it changes', () => {
+    const s = setup();
+    const rows = [...s.root.walk()].filter((e) => e.classList.contains('dh-brow'));
+    expect(rows.length).toBe(8);
+    let toggles = 0;
+    for (const r of rows) {
+      const cl = r.classList as unknown as { toggle: (n: string, f?: boolean) => boolean };
+      const orig = cl.toggle.bind(cl);
+      cl.toggle = (n: string, f?: boolean) => {
+        if (n === 'dh-off') toggles++;
+        return orig(n, f);
+      };
+    }
+    s.frames(2);
+    expect(toggles).toBe(0);
   });
 });

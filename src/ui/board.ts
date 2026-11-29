@@ -47,6 +47,8 @@ export class Board {
   /** Row id -> node index; ids are -1 (player) and 0..6. */
   private readonly nodeOf = new Map<number, number>();
   private readonly order: number[] = [];
+  /** Rows placed this update (reused): visibility is written once per row, only on change. */
+  private readonly placed: boolean[] = [];
   private readonly rankTxt: TextSlot;
   private readonly recordTxt: TextSlot;
   private readonly rebTxt: TextSlot;
@@ -143,6 +145,7 @@ export class Board {
       node.vis.set(false);
       this.nodes.push(node);
       this.order.push(0);
+      this.placed.push(false);
     }
     const foot = h(doc, 'div', 'dh-board__foot');
     const rec = h(doc, 'span');
@@ -163,14 +166,15 @@ export class Board {
   }
   private head: HTMLButtonElement | null = null;
 
-  private node(id: number): RowNode | null {
+  /** Node index for a row id (assigned on first sight), or -1 when all 8 are taken. */
+  private node(id: number): number {
     let idx = this.nodeOf.get(id);
     if (idx === undefined) {
-      if (this.nodeOf.size >= ROWS) return null;
+      if (this.nodeOf.size >= ROWS) return -1;
       idx = this.nodeOf.size;
       this.nodeOf.set(id, idx);
     }
-    return this.nodes[idx];
+    return idx;
   }
 
   update(): void {
@@ -194,12 +198,14 @@ export class Board {
       }
       this.order[j] = i;
     }
-    for (const nd of this.nodes) nd.vis.set(false);
+    for (let i = 0; i < ROWS; i++) this.placed[i] = false;
     let myRank = 0;
     for (let r = 0; r < n; r++) {
       const row = rows[this.order[r]];
-      const nd = this.node(row.isPlayer ? -1 : row.id);
-      if (!nd) continue;
+      const idx = this.node(row.isPlayer ? -1 : row.id);
+      if (idx < 0) continue;
+      const nd = this.nodes[idx];
+      this.placed[idx] = true;
       nd.vis.set(true);
       nd.pos.set(r);
       nd.rank.set(r + 1);
@@ -239,6 +245,7 @@ export class Board {
       if (rb > 0 && rb !== nd.lastReb) nd.reb.set(rb === 1 ? '★' : '★' + rb);
       nd.lastReb = rb;
     }
+    for (let i = 0; i < ROWS; i++) if (!this.placed[i]) this.nodes[i].vis.set(false);
     if (myRank !== this.lastRank || n !== this.lastTotal) {
       this.lastRank = myRank;
       this.lastTotal = n;

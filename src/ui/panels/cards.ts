@@ -7,11 +7,16 @@
  * starts, and a card already showing goes back to the front of the queue (QA R1-35: cards used to
  * play out unseen behind the hub). A hidden card is parked out of the layout (`dh-park`) once it
  * has slid out, so it never pushes the return card around in the cards column.
+ *
+ * Cost at discovery moments (QA R1-11): the card DOM is built once; showing a card only writes text
+ * and swaps in a ready icon node (each icon's SVG is parsed once, ahead of time in idle frames, and
+ * reused). 'find:found' and friends only queue: the card starts in the next ui.update, outside the
+ * simulation step that found it, and nothing here reads layout.
  */
 import { FINDS } from '../../content/finds';
 import { FOSSIL_SETS } from '../../content/fossils';
 import { ROOM_DEFS } from '../../content/rooms';
-import { TextSlot, Vis, add, h } from '../dom';
+import { TextSlot, Vis, add, h, icon } from '../dom';
 import { ICON_BONE, ICON_CERT, ICON_COIN, ICON_NOTE, findIcon } from '../icons';
 import { t } from '../i18n';
 import { groupInt } from '../logic/core';
@@ -33,11 +38,27 @@ interface CardItem {
 
 const QUEUE_MAX = 6;
 
+/** Every icon a card can show (find icons + note, certificate, bone), for idle pre-parsing. */
+function allCardIcons(): string[] {
+  const out: string[] = [ICON_NOTE, ICON_CERT, ICON_BONE];
+  for (const f of FINDS) {
+    const m = findIcon(f.icon);
+    if (out.indexOf(m) < 0) out.push(m);
+  }
+  return out;
+}
+
 export class Cards {
   readonly el: HTMLElement;
   private readonly vis: Vis;
+  private readonly doc: Document;
   private readonly iconBox: HTMLElement;
   private lastIcon = '';
+  /** Parsed icon nodes by markup: built once, swapped into iconBox on show. */
+  private readonly icons = new Map<string, HTMLElement>();
+  private iconNode: HTMLElement | null = null;
+  /** Icons still to pre-parse in idle frames (one per frame). */
+  private readonly warm: string[];
   private readonly kicker: TextSlot;
   private readonly title: TextSlot;
   private readonly body: TextSlot;
@@ -54,6 +75,8 @@ export class Cards {
 
   constructor(kit: Kit) {
     const doc = kit.doc;
+    this.doc = doc;
+    this.warm = allCardIcons();
     this.el = h(doc, 'div', 'dh-card dh-off');
     this.el.setAttribute('role', 'status');
     this.el.setAttribute('aria-live', 'polite');
@@ -63,10 +86,7 @@ export class Cards {
     const body = h(doc, 'div', 'dh-card__body');
     const coins = h(doc, 'div', 'dh-card__coins');
     const coinsTxt = h(doc, 'span');
-    const coinIco = doc.createElement('span');
-    coinIco.className = 'dh-ico';
-    coinIco.innerHTML = ICON_COIN;
-    add(coins, coinIco, coinsTxt);
+    add(coins, icon(doc, ICON_COIN), coinsTxt);
     const stamp = h(doc, 'div', 'dh-certstamp');
     add(this.el, this.iconBox, kicker, title, body, coins, stamp);
     this.el.addEventListener('click', () => {
@@ -88,7 +108,17 @@ export class Cards {
   private push(it: CardItem): void {
     if (this.queue.length >= QUEUE_MAX) this.queue.shift();
     this.queue.push(it);
-    if (this.left <= 0 && this.gap <= 0 && !this.held) this.next();
+    // Started by update() (next frame), never inside the event that found it.
+  }
+
+  /** The parsed icon node for this markup (parsed once, then reused). */
+  private iconFor(markup: string): HTMLElement {
+    let el = this.icons.get(markup);
+    if (!el) {
+      el = icon(this.doc, markup);
+      this.icons.set(markup, el);
+    }
+    return el;
   }
 
   get busy(): boolean {
@@ -175,7 +205,10 @@ export class Cards {
     this.el.classList.toggle('is-epic', it.epic);
     if (it.icon !== this.lastIcon) {
       this.lastIcon = it.icon;
-      this.iconBox.innerHTML = '<span class="dh-ico">' + it.icon + '</span>';
+      const node = this.iconFor(it.icon);
+      if (this.iconNode) this.iconBox.removeChild(this.iconNode);
+      this.iconBox.appendChild(node);
+      this.iconNode = node;
     }
     this.kicker.set(it.kicker);
     this.title.set(it.title);
@@ -216,7 +249,11 @@ export class Cards {
       if (this.gap > 0) return;
       if (this.queue.length === 0) this.el.classList.add('dh-park'); // slid out: leave the layout
     }
-    if (this.queue.length === 0 || hold) return;
+    if (this.queue.length === 0 || hold) {
+      // Idle: pre-parse one more icon, so a first-time find never parses SVG when it shows.
+      if (this.queue.length === 0 && this.warm.length > 0) this.iconFor(this.warm.pop() as string);
+      return;
+    }
     this.next();
   }
 }

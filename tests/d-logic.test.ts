@@ -7,8 +7,10 @@ import {
   RecordBanner,
   ReturnCardLogic,
   Throttle,
+  adsNoticeKey,
   groupInt,
   hasCoinAlternative,
+  joinNames,
   newPair,
   pairState,
   type AdsView,
@@ -117,13 +119,35 @@ describe('Lane D: rewarded button pairing (SPEC §16)', () => {
   it('hidden ads: no ad button, coin option plus a short inline notice', () => {
     const ads: AdsView = { rewardedVisible: () => false, adsHidden: true };
     const s = pairState(ads, 'oreBoost', true, newPair());
-    expect(s).toEqual({ ad: false, alt: true, notice: true });
+    expect(s).toEqual({ ad: false, alt: true, notice: true, noticeKey: 'ads.hiddenNotice' });
   });
   it('skip ride has a decline twin only while the ad itself is offered', () => {
     const on = pairState({ rewardedVisible: () => true, adsHidden: false }, 'skipRide', true, newPair());
-    expect(on).toEqual({ ad: true, alt: true, notice: false });
+    expect(on).toEqual({ ad: true, alt: true, notice: false, noticeKey: '' });
     const off = pairState({ rewardedVisible: () => false, adsHidden: true }, 'skipRide', true, newPair());
-    expect(off).toEqual({ ad: false, alt: false, notice: false });
+    expect(off).toEqual({ ad: false, alt: false, notice: false, noticeKey: '' });
+  });
+});
+
+describe('Lane D: hidden-ads notice text (QA R1-19)', () => {
+  it('one helper picks the line by AdsApi.hiddenReason', () => {
+    expect(adsNoticeKey('adblock')).toBe('ads.adblockNotice');
+    expect(adsNoticeKey('disabled')).toBe('ads.unavailableNotice');
+    expect(adsNoticeKey('error')).toBe('ads.hiddenNotice');
+    expect(adsNoticeKey(null)).toBe('ads.hiddenNotice');
+    expect(adsNoticeKey(undefined)).toBe('ads.hiddenNotice');
+  });
+  it('pairState carries the key only while the notice shows', () => {
+    const out = newPair();
+    for (const reason of ['adblock', 'disabled', 'error'] as const) {
+      pairState({ rewardedVisible: () => false, adsHidden: true, hiddenReason: reason }, 'keepBackpack', true, out);
+      expect(out.notice).toBe(true);
+      expect(out.noticeKey).toBe(adsNoticeKey(reason));
+    }
+    pairState({ rewardedVisible: () => true, adsHidden: false, hiddenReason: null }, 'keepBackpack', true, out);
+    expect(out.noticeKey).toBe('');
+    pairState({ rewardedVisible: () => false, adsHidden: true, hiddenReason: 'adblock' }, 'keepBackpack', false, out);
+    expect(out.noticeKey).toBe('');
   });
 });
 
@@ -226,5 +250,15 @@ describe('Lane D: formatting', () => {
     expect(groupInt(1000)).toBe('1,000');
     expect(groupInt(1234567)).toBe('1,234,567');
     expect(groupInt(-1500)).toBe('-1,500');
+  });
+  it('joins names as a sentence (QA R1-29)', () => {
+    const and = (first: string, last: string) => first + ' and ' + last;
+    expect(joinNames([], and)).toBe('');
+    expect(joinNames(['A'], and)).toBe('A');
+    expect(joinNames(['A', 'B'], and)).toBe('A and B');
+    expect(joinNames(['A', 'B', 'C'], and)).toBe('A, B and C');
+    expect(joinNames(['A', 'B', 'C', 'D'], and)).toBe('A, B, C and D');
+    // the word order comes from the callback (en.ts return.and), not from code
+    expect(joinNames(['A', 'B'], (f, l) => l + ' & ' + f)).toBe('B & A');
   });
 });

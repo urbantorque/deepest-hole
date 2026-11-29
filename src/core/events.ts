@@ -22,6 +22,7 @@ import type {
   SpecialId,
   UpgradeKind,
 } from './ids';
+import type { AdsHiddenReason } from './contracts';
 
 /** Snapshot of the broken cell, taken before it was cleared. */
 export interface BrokenCell {
@@ -172,7 +173,7 @@ export interface GameEvents {
   'ad:started': { type: 'midgame' | 'rewarded' };
   'ad:finished': { type: 'midgame' | 'rewarded'; placement?: RewardedPlacement; rewarded: boolean };
   'ad:error': { type: 'midgame' | 'rewarded'; placement?: RewardedPlacement; code: string };
-  'ads:hiddenChanged': { hidden: boolean; until: number };
+  'ads:hiddenChanged': { hidden: boolean; until: number; reason: AdsHiddenReason | null };
   'reward:granted': { placement: RewardedPlacement };
   'oreBoost:changed': { active: boolean; until: number };
   happytime: { reason: 'mythic' | 'fossilSet' | 'rebirth' | 'motherLode' };

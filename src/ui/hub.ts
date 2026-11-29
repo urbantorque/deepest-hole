@@ -65,10 +65,12 @@ export class Hub {
   private readonly offerStatus: TextSlot;
   private readonly offerStatusVis: Vis;
   private readonly offerNotice: Vis;
+  private readonly offerNoticeTxt: TextSlot;
   private readonly adVis: Vis;
   private readonly altVis: Vis;
   private readonly altCost: NumSlot;
   private readonly pairEl: HTMLElement;
+  private readonly pairGone: Flag;
   private readonly pair = newPair();
   private lastOfferSecs = -1;
   private lastOfferMode = '';
@@ -132,7 +134,7 @@ export class Hub {
     const otitle = h(doc, 'div', 'dh-offer__title');
     add(otitle, icon(doc, ICON_BOOST), h(doc, 'span', undefined, t('offer.oreBoost.title')));
     const ostatus = h(doc, 'div', 'dh-offer__status');
-    const onotice = h(doc, 'div', 'dh-notice', t('ads.hiddenNotice'));
+    const onotice = testid(h(doc, 'div', 'dh-notice'), 'offer-notice');
     this.pairEl = h(doc, 'div', 'dh-pair');
     const ad = button(doc, '', null, () => this.watchBoost(), kit.unlock);
     ad.setAttribute('data-ad', 'oreBoost');
@@ -146,6 +148,8 @@ export class Hub {
     this.offerStatus = new TextSlot(ostatus);
     this.offerStatusVis = new Vis(ostatus);
     this.offerNotice = new Vis(onotice);
+    this.offerNoticeTxt = new TextSlot(onotice);
+    this.pairGone = new Flag(this.pairEl, 'dh-gone');
     this.adVis = new Vis(ad);
     this.altVis = new Vis(alt);
     this.altCost = new NumSlot(altTxt, fmtCoins);
@@ -336,7 +340,8 @@ export class Hub {
     pairState(ctx.ads, 'oreBoost', mode === 'ready' && !ctx.ads.busy, this.pair);
     this.adVis.set(this.pair.ad);
     this.altVis.set(this.pair.alt);
-    this.pairEl.classList.toggle('dh-gone', !this.pair.ad && !this.pair.alt);
+    this.pairGone.set(!this.pair.ad && !this.pair.alt);
+    if (this.pair.notice) this.offerNoticeTxt.set(t(this.pair.noticeKey));
     this.offerNotice.set(this.pair.notice);
     if (mode === 'ready') {
       // The coin twin keeps the ad button's exact style even when unaffordable (SPEC §16, QA

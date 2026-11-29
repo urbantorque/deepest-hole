@@ -419,6 +419,11 @@ export interface Platform {
   /** CrazyGames settings.muteAudio (takes priority over the in-game toggle). */
   platformMuted(): boolean;
   onPlatformMuteChange(fn: (muted: boolean) => void): void;
+  /**
+   * Known up front that rewarded ads cannot work this session (MockPlatform without ads). The ads
+   * manager then hides every rewarded button from boot. Optional: absent means "not known".
+   */
+  adsUnavailable?(): boolean;
 }
 
 export interface GameplayApi {
@@ -431,6 +436,12 @@ export interface GameplayApi {
   begin(): void;
 }
 
+/**
+ * Why rewarded buttons are hidden: 'disabled' = no rewarded ads this session (adsDisabled, or the
+ * platform knew up front), 'adblock' = an ad blocker is on, 'error' = a plain ad error (10 min).
+ */
+export type AdsHiddenReason = 'disabled' | 'adblock' | 'error';
+
 export interface AdsApi {
   /** True between request and finish/error: simulation paused, input blocked, spinner shown. */
   readonly busy: boolean;
@@ -440,6 +451,11 @@ export interface AdsApi {
   cooldownLeftS(placement: RewardedPlacement): number;
   /** Ads are hidden (error/adblock) -> show the short inline notice next to coin alternatives. */
   readonly adsHidden: boolean;
+  /**
+   * Why they are hidden right now, or null when they are not. The inline notice names the reason
+   * (CrazyGames adblock rule: a feature blocked because of an ad blocker must say so; QA R1-19).
+   */
+  readonly hiddenReason: AdsHiddenReason | null;
   /** Request a rewarded ad. onReward runs ONLY inside adFinished. onNoReward on error. */
   requestRewarded(placement: RewardedPlacement, onReward: () => void, onNoReward?: (code: string) => void): void;
   /** Debug/e2e: make every ad call error (Basic Launch path). */

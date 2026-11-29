@@ -24,6 +24,8 @@ export class CrazyPlatform implements Platform {
   private muteListeners: ((muted: boolean) => void)[] = [];
   private lastMuted = false;
   private settingsHooked = false;
+  /** detectDevice() result (matchMedia + screen size), computed on first use. */
+  private detected: 'desktop' | 'tablet' | 'mobile' | null = null;
 
   constructor(
     private readonly sdk: CrazySdk,
@@ -203,7 +205,10 @@ export class CrazyPlatform implements Platform {
     } catch {
       /* fall through */
     }
-    return detectDevice(this.env);
+    // The SDK field is a cheap read and may only fill in after init(); the media-query fallback is
+    // the costly part, so only it is remembered.
+    if (this.detected === null) this.detected = detectDevice(this.env);
+    return this.detected;
   }
 
   private readMuted(): boolean {

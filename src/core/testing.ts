@@ -380,6 +380,7 @@ export function noopAds(): AdsApi {
     rewardedVisible: () => false,
     cooldownLeftS: () => 0,
     adsHidden: false,
+    hiddenReason: null,
     requestRewarded: (_p, _ok, fail) => fail?.('test'),
     forceErrors: noop,
   };

@@ -1,6 +1,7 @@
 /**
  * Lane D. Cave-in panel (SPEC §6, §16 placement 3): full panel on 'cavein' {guard:false}. Shows
- * the backpack's value and three options, all the same size and style:
+ * the backpack's value (coin icon beside the number, like every other coin amount: QA R1-40) and
+ * three options, all the same size and style:
  *   [▶ Watch ad: keep backpack]  only while ads.rewardedVisible('keepBackpack'); reward -> resolveCaveIn('ad')
  *   [Pay X: keep backpack]       always visible, same style as the ad option in every state (SPEC §16,
  *                                QA R1-08); when unaffordable, pressing it explains with a toast
@@ -13,6 +14,9 @@ import { t } from '../i18n';
 import { newPair, pairState } from '../logic/core';
 import { fmtCoins, type Kit } from '../kit';
 
+/** Placeholder used to split 'cavein.value' around {value} (any word order keeps working). */
+const VALUE_MARK = '\u0001';
+
 export class CaveInPanel {
   readonly el: HTMLElement;
   private readonly vis: Vis;
@@ -20,6 +24,7 @@ export class CaveInPanel {
   private readonly payTxt: TextSlot;
   private readonly adVis: Vis;
   private readonly notice: Vis;
+  private readonly noticeTxt: TextSlot;
   private readonly pair = newPair();
   private lastCost = -1;
 
@@ -32,9 +37,16 @@ export class CaveInPanel {
     sheet.setAttribute('aria-label', t('cavein.title'));
     const title = h(doc, 'h2', 'dh-h1', t('cavein.title'));
     const body = h(doc, 'div', 'dh-sub', t('cavein.body'));
-    const val = h(doc, 'div', 'dh-cavein__value');
-    const valTxt = h(doc, 'span');
-    add(val, icon(doc, ICON_BACKPACK), valTxt);
+    // "It's holding ore worth [coin]32 coins.": the sentence comes from en.ts, split at {value} once.
+    const val = testid(h(doc, 'div', 'dh-cavein__value'), 'cavein-value');
+    const tpl = t('cavein.value', { value: VALUE_MARK });
+    const at = tpl.indexOf(VALUE_MARK);
+    const line = h(doc, 'span', 'dh-cavein__line');
+    const amt = h(doc, 'span', 'dh-cavein__amt');
+    const num = h(doc, 'b');
+    add(amt, icon(doc, ICON_COIN), num);
+    add(line, h(doc, 'span', undefined, at >= 0 ? tpl.slice(0, at) : tpl), amt, h(doc, 'span', undefined, at >= 0 ? tpl.slice(at + 1) : ''));
+    add(val, icon(doc, ICON_BACKPACK), line);
     const opts = h(doc, 'div', 'dh-cavein__opts');
     const ad = button(doc, '', null, () => this.watch(), kit.unlock);
     testid(ad, 'cavein-ad');
@@ -48,16 +60,17 @@ export class CaveInPanel {
     const letgo = button(doc, '', t('cavein.letgo'), () => kit.ctx.hazard.resolveCaveIn('none'), kit.unlock);
     testid(letgo, 'cavein-letgo');
     add(opts, ad, pay, letgo);
-    const notice = h(doc, 'div', 'dh-notice', t('ads.hiddenNotice'));
+    const notice = testid(h(doc, 'div', 'dh-notice'), 'cavein-notice');
     const safe = h(doc, 'div', 'dh-notice', t('cavein.safe'));
     add(sheet, title, body, val, notice, opts, safe);
     this.el.appendChild(sheet);
     this.vis = new Vis(this.el);
     this.vis.set(false);
-    this.value = new TextSlot(valTxt);
+    this.value = new TextSlot(num);
     this.payTxt = new TextSlot(payTxt);
     this.adVis = new Vis(ad);
     this.notice = new Vis(notice);
+    this.noticeTxt = new TextSlot(notice);
   }
 
   private watch(): void {
@@ -69,7 +82,7 @@ export class CaveInPanel {
   }
 
   open(backpackValue: number): void {
-    this.value.set(t('cavein.value', { value: fmtCoins(backpackValue) }));
+    this.value.set(fmtCoins(backpackValue));
     this.lastCost = -1;
     this.vis.set(true);
     this.update10();
@@ -88,6 +101,7 @@ export class CaveInPanel {
     }
     pairState(ctx.ads, 'keepBackpack', true, this.pair);
     this.adVis.set(this.pair.ad && !ctx.ads.busy);
+    if (this.pair.notice) this.noticeTxt.set(t(this.pair.noticeKey));
     this.notice.set(this.pair.notice);
   }
 }

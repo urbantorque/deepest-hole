@@ -4,7 +4,7 @@
  * longer than 6 s, with a same-size decline twin "Enjoy the view" (data-ad-alt="skipRide").
  * The skip happens only inside the reward callback.
  */
-import { NumSlot, TextSlot, VarSlot, Vis, add, button, h, icon, testid } from '../dom';
+import { Flag, NumSlot, TextSlot, VarSlot, Vis, add, button, h, icon, testid } from '../dom';
 import { ICON_DOWN, ICON_UP, ICON_VIDEO } from '../icons';
 import { t } from '../i18n';
 import { groupInt, newPair, pairState } from '../logic/core';
@@ -19,8 +19,9 @@ export class RideOverlay {
   private readonly adVis: Vis;
   private readonly altVis: Vis;
   private readonly pairVis: Vis;
-  private readonly upIco: HTMLElement;
-  private readonly downIco: HTMLElement;
+  /** dh-gone on the up / down arrow (written only when the direction flips). */
+  private readonly upGone: Flag;
+  private readonly downGone: Flag;
   private declined = false;
   private readonly pair = newPair();
 
@@ -29,10 +30,12 @@ export class RideOverlay {
     this.el = testid(h(doc, 'div', 'dh-ride dh-plaque dh-off'), 'ride-overlay');
     const top = h(doc, 'div', 'dh-ride__top');
     const lbl = h(doc, 'span');
-    this.upIco = icon(doc, ICON_UP);
-    this.downIco = icon(doc, ICON_DOWN);
+    const upIco = icon(doc, ICON_UP);
+    const downIco = icon(doc, ICON_DOWN);
+    this.upGone = new Flag(upIco, 'dh-gone');
+    this.downGone = new Flag(downIco, 'dh-gone');
     const lblWrap = h(doc, 'span');
-    add(lblWrap, this.upIco, this.downIco, lbl);
+    add(lblWrap, upIco, downIco, lbl);
     lblWrap.style.setProperty('display', 'inline-flex');
     lblWrap.style.setProperty('align-items', 'center');
     lblWrap.style.setProperty('gap', '.3em');
@@ -81,8 +84,8 @@ export class RideOverlay {
     this.vis.set(on);
     if (!on) return;
     const up = lift.state === 'up';
-    this.upIco.classList.toggle('dh-gone', !up);
-    this.downIco.classList.toggle('dh-gone', up);
+    this.upGone.set(!up);
+    this.downGone.set(up);
     this.label.set(up ? t('ride.up') : t('ride.down'));
     this.depth.set(Math.floor(ctx.player.depth()));
     this.prog.set(Math.round(Math.max(0, Math.min(1, lift.t)) * 100) / 100);

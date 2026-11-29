@@ -465,6 +465,8 @@ border:.12em solid var(--edge);cursor:pointer;min-height:5.4em;text-align:center
 box-shadow:0 0 0 .2em rgba(255,90,74,.5),0 .35em 0 rgba(0,0,0,.45)}
 .dh-cavein .dh-h1{color:#ff8a7a}
 .dh-cavein__value{display:inline-flex;align-items:center;justify-content:center;gap:.35em;font-size:1.25em;font-weight:900}
+.dh-cavein__amt{white-space:nowrap}
+.dh-cavein__amt .dh-ico{width:1.1em;height:1.1em;vertical-align:-.2em;margin-right:.15em}
 .dh-cavein__opts{display:grid;grid-auto-rows:1fr;gap:.5em}
 .dh-cavein__opts .dh-btn{width:100%}
 

@@ -108,8 +108,9 @@ export class EggsTab implements HubTab {
     for (const s of this.shop) {
       const unlocked = ctx.pets.eggUnlocked(s.kind);
       const price = ctx.pets.eggPrice(s.kind);
-      const depth = ctx.balance.pets.eggs[s.kind].unlockDepth;
-      s.btn.set(unlocked ? 'buy' : 'locked', price, coins >= price, t('eggs.locked', { depth: groupInt(depth) }));
+      // The locked label is only formatted while locked (no string built per tick for open eggs).
+      const locked = unlocked ? '' : t('eggs.locked', { depth: groupInt(ctx.balance.pets.eggs[s.kind].unlockDepth) });
+      s.btn.set(unlocked ? 'buy' : 'locked', price, coins >= price, locked);
     }
     const eggs = ctx.state.eggs;
     const sig = eggs.length + ':' + (eggs.length ? eggs[eggs.length - 1].id : 0);

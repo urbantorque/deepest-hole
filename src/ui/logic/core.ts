@@ -3,6 +3,7 @@
  * pairing, grade stamp flow, NEW DEPTH RECORD gating, return-card auto-collect.
  * Everything here is unit-tested in tests/d-*.test.ts.
  */
+import type { AdsHiddenReason } from '../../core/contracts';
 import type { PanelId, RewardedPlacement } from '../../core/ids';
 
 // ---------------------------------------------------------------------------------------------
@@ -126,6 +127,8 @@ export class PanelStack {
 export interface AdsView {
   rewardedVisible(placement: RewardedPlacement): boolean;
   readonly adsHidden: boolean;
+  /** Why ads are hidden (AdsApi.hiddenReason). Missing = unknown: the generic notice. */
+  readonly hiddenReason?: AdsHiddenReason | null;
 }
 
 export interface PairState {
@@ -133,12 +136,25 @@ export interface PairState {
   ad: boolean;
   /** Show its coin / decline twin (identical size and style). */
   alt: boolean;
-  /** Show the short inline "video rewards resting" notice next to the coin option. */
+  /** Show the short inline notice next to the coin option. */
   notice: boolean;
+  /** en.ts key of that notice ('' while no notice is shown): see adsNoticeKey(). */
+  noticeKey: string;
 }
 
 export function newPair(): PairState {
-  return { ad: false, alt: false, notice: false };
+  return { ad: false, alt: false, notice: false, noticeKey: '' };
+}
+
+/**
+ * The one place that picks the "video rewards are off" notice text (QA R1-19). CrazyGames rule: a
+ * feature blocked because of an ad blocker must say so, so the adblock case names it; ads that are
+ * off for the whole session say so too; a plain error keeps the short "resting" line.
+ */
+export function adsNoticeKey(reason: AdsHiddenReason | null | undefined): string {
+  if (reason === 'adblock') return 'ads.adblockNotice';
+  if (reason === 'disabled') return 'ads.unavailableNotice';
+  return 'ads.hiddenNotice';
 }
 
 /** Placements whose twin is a coin (or plain collect) option that works without any ad. */
@@ -156,6 +172,7 @@ export function pairState(ads: AdsView, placement: RewardedPlacement, offerOpen:
     out.ad = false;
     out.alt = false;
     out.notice = false;
+    out.noticeKey = '';
     return out;
   }
   const coinAlt = hasCoinAlternative(placement);
@@ -163,6 +180,7 @@ export function pairState(ads: AdsView, placement: RewardedPlacement, offerOpen:
   out.ad = vis;
   out.alt = coinAlt ? true : vis;
   out.notice = coinAlt && !!ads.adsHidden && !vis;
+  out.noticeKey = out.notice ? adsNoticeKey(ads.hiddenReason) : '';
   return out;
 }
 
@@ -340,6 +358,19 @@ export class OvertakeBatch {
 // ---------------------------------------------------------------------------------------------
 // Formatting helpers
 // ---------------------------------------------------------------------------------------------
+
+/**
+ * Name lists read as a sentence (QA R1-29): "A", "A and B", "A, B and C". `and` joins the last
+ * pair, e.g. (first, last) => t('return.and', { first, last }), so the word order stays in en.ts.
+ */
+export function joinNames(names: readonly string[], and: (first: string, last: string) => string): string {
+  const n = names.length;
+  if (n === 0) return '';
+  if (n === 1) return names[0];
+  let head = names[0];
+  for (let i = 1; i < n - 1; i++) head += ', ' + names[i];
+  return and(head, names[n - 1]);
+}
 
 /** 12345 -> "12,345" (depths: exact metres read better than 12.3K). */
 export function groupInt(n: number): string {

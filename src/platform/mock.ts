@@ -38,6 +38,8 @@ export class MockPlatform implements Platform {
   private readonly user: PlatformUser | null;
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
   private muteListeners: ((muted: boolean) => void)[] = [];
+  /** deviceType() result, computed on first use (URL flag or matchMedia; neither changes in a session). */
+  private device: 'desktop' | 'tablet' | 'mobile' | null = null;
 
   constructor(opts: MockOptions = {}) {
     this.env = opts.env ?? browserEnv();
@@ -81,7 +83,7 @@ export class MockPlatform implements Platform {
   /**
    * Known up front that ads cannot work this session (the default 'disabled' mode: the SDK is
    * missing or environment === 'disabled'): the ads manager hides every rewarded button from boot.
-   * Optional probe, not in the Platform contract yet (requested in the Phase 4 ads report).
+   * Optional Platform.adsUnavailable() (contract since Phase 4).
    */
   adsUnavailable(): boolean {
     return this.adMode === 'disabled';
@@ -100,9 +102,10 @@ export class MockPlatform implements Platform {
   }
 
   deviceType(): 'desktop' | 'tablet' | 'mobile' {
+    if (this.device !== null) return this.device;
     const forced = queryParam(this.env, 'mockDevice');
-    if (forced === 'desktop' || forced === 'tablet' || forced === 'mobile') return forced;
-    return detectDevice(this.env);
+    this.device = forced === 'desktop' || forced === 'tablet' || forced === 'mobile' ? forced : detectDevice(this.env);
+    return this.device;
   }
 
   platformMuted(): boolean {

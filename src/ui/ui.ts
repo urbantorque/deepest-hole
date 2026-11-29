@@ -114,10 +114,24 @@ export function createUi(ctx: Ctx): UiImpl {
     coins: 0, dirtEggPrice: 0, blocksBroken: 0, soldOnce: false, mechHint: false,
   };
 
+  /**
+   * Touch device? The platform's device class is read once (it runs matchMedia / SDK lookups and
+   * this is asked at the HUD rate); input.isTouch is a plain getter that flips on the first real
+   * touch, so hints still switch to their touch wording the moment the player touches.
+   */
+  let deviceTouch: boolean | null = null;
   const isTouch = (): boolean => {
     if (ctx.input && ctx.input.isTouch) return true;
-    const dev = ctx.platform ? ctx.platform.deviceType() : 'desktop';
-    return dev === 'mobile' || dev === 'tablet';
+    if (deviceTouch === null) {
+      let dev = 'desktop';
+      try {
+        dev = ctx.platform ? ctx.platform.deviceType() : 'desktop';
+      } catch {
+        dev = 'desktop';
+      }
+      deviceTouch = dev === 'mobile' || dev === 'tablet';
+    }
+    return deviceTouch;
   };
 
   const kit: Kit = {
@@ -161,15 +175,37 @@ export function createUi(ctx: Ctx): UiImpl {
     focusDialog(v.hub.el);
   }
 
-  /** Dialogs take focus on open (screen readers announce them); focus returns to the canvas on close. */
+  /** Dialog sheet waiting for focus (see focusDialog), and the panel it belongs to. */
+  let focusNext: HTMLElement | null = null;
+  let focusOwner: HTMLElement | null = null;
+
+  /**
+   * Dialogs take focus on open (screen readers announce them); focus returns to the canvas on close.
+   * The focus() call waits for the start of the next ui.update: the panel was shown in this frame,
+   * and focusing it now would force a synchronous style pass over the whole panel (QA R1-11).
+   */
   function focusDialog(el: HTMLElement): void {
     const sheet = (el.querySelector('[aria-modal="true"]') as HTMLElement | null) ?? el;
     if (!sheet.hasAttribute('tabindex')) sheet.setAttribute('tabindex', '-1');
+    focusNext = sheet;
+    focusOwner = el;
+  }
+  function flushFocus(): void {
+    const sheet = focusNext;
+    focusNext = null;
+    focusOwner = null;
+    if (!sheet) return;
     try {
       sheet.focus({ preventScroll: true });
     } catch {
       /* focus is best-effort */
     }
+  }
+  /** A panel closed before its deferred focus landed: drop it. */
+  function dropFocus(el: HTMLElement): void {
+    if (focusOwner !== el) return;
+    focusNext = null;
+    focusOwner = null;
   }
   function focusCanvas(): void {
     const doc = v ? v.root.ownerDocument : null;
@@ -201,6 +237,7 @@ export function createUi(ctx: Ctx): UiImpl {
     if (!v) return;
     v.hub.hide();
     panels.closePanel('hub');
+    dropFocus(v.hub.el);
     focusCanvas();
   }
 
@@ -215,6 +252,7 @@ export function createUi(ctx: Ctx): UiImpl {
     if (!v) return;
     v.cavein.close();
     panels.closePanel('caveIn');
+    dropFocus(v.cavein.el);
     focusCanvas();
   }
 
@@ -314,7 +352,10 @@ export function createUi(ctx: Ctx): UiImpl {
       if (v && record.onRecord(p.depth)) v.banners.show(t('banner.record'), t('banner.recordSub', { depth: Math.floor(p.depth) }), true);
     });
     bus.on('mechanic:first', (p) => {
-      if (v && book.claim('mech.' + p.mechanic)) v.mech.show(t('hint.mech.' + p.mechanic));
+      if (!v || !book.claim('mech.' + p.mechanic)) return;
+      // Void: name the real control (↑ / W on desktop, ▲ on touch), not both (QA R1-22).
+      if (p.mechanic === 'void') v.mech.show(t(isTouch() ? 'hint.mech.void.touch' : 'hint.mech.void.desktop'));
+      else v.mech.show(t('hint.mech.' + p.mechanic));
     });
 
     // juice
@@ -602,6 +643,8 @@ export function createUi(ctx: Ctx): UiImpl {
 
     update(dt: number): void {
       if (!v) return;
+      // Reads before writes: a dialog opened last frame takes focus before this frame touches the DOM.
+      if (focusNext) flushFocus();
       const d = dt > 0 && Number.isFinite(dt) ? Math.min(dt, 0.25) : 0;
       uiTime += d;
       acc10 += d;
