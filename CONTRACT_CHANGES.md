@@ -12,3 +12,109 @@ Lanes append requests here; the lead applies them (SPEC §0.2 Phase 1). One entr
 ```
 
 ---
+
+## Lane A (world) · Wall-seam tunables in BALANCE (P2, SPEC §8)
+- File: src/config/balance.ts
+- Change: add under `world`: `seams: { startRow: 30, everyM: 40, jitterRows: 20 }`
+- Why: SPEC rule "every tunable lives in balance.ts". The P2 seam generator (src/world/generation.ts `SEAM`, `isSeamRow`) currently uses a local constant with these exact values.
+- Workaround in the meantime: local `export const SEAM = { startRow: 30, everyM: 40, jitterRows: 20 }` in src/world/generation.ts. After the key exists, replace `SEAM.*` reads with `BALANCE.world.seams.*` (tests import SEAM; keep the export as an alias).
+- Status: applied (lead, Phase 2)
+
+## Lane B · tunables
+- File: src/config/balance.ts
+- Change: add `dig.hitIntervalS: 0.15`; `movement.shoveCellsPerS: 10`; `mechanics.gas.shoveRange: 2`; `mechanics.heat.frostDrainRange: 2`; `mechanics.scan: { firstS: 0.25, proximityS: 0.1 }`.
+- Why: SPEC rule "every tunable lives in balance.ts". These drive the block:hit cadence, the gas shove, frost-geode cooling and the first-seen / crystal-glow scan rates.
+- Workaround in the meantime: local `PLAYER_TUNING` (src/player/tuning.ts) and `LANE_B_TUNING` (src/mechanics/common.ts) with these exact values. After the keys exist, read BALANCE and delete the locals.
+- Status: applied (lead, Phase 2)
+- Amendment (Lane B): the first-seen scan became incremental; use `mechanics.scan: { firstRowsPerStep: 3, proximityS: 0.1 }` instead of `firstS`.
+
+## Lane C · EconomyApi.update(dt) for the 2x Ore boost expiry
+- File: src/core/contracts.ts (EconomyApi) + src/main.ts fixed step
+- Change: add `update(dt: number): void;` to `EconomyApi`; main calls `ctx.economy.update(dt)` in the fixed step (after `pets.update`).
+- Why: `'oreBoost:changed' {active:false}` should fire the moment the 5-minute boost ends. EconomyApi has no per-step hook, so expiry is only noticed when something calls `oreBoostActive()` / `oreValue()` / `collectOre()` (it then emits the event). A UI that only listens to the event could keep showing an expired boost until the next ore.
+- Workaround in the meantime: lazy expiry check inside `oreBoostActive()`, `oreValue()`, `collectOre()`, `startOreBoost()`. Lane D can poll `oreBoostActive()` at its 10 Hz HUD rate. Once the hook exists, createEconomy will add `update()` that just calls the same check.
+- Status: applied (lead, Phase 2)
+
+## Lane C · 'ore:collected' gets a `lucky` flag
+- File: src/core/events.ts
+- Change: `'ore:collected': { ...; lucky: boolean }` (true when the Luck roll bumped the ore one rarity tier on collection).
+- Why: ARCHITECTURE §12 Luck: "C rolls luck for a one-tier bump ("Lucky!")" and D shows the "Lucky!" pop text; without a flag D cannot tell a bumped ore from a naturally rare one.
+- Workaround in the meantime: none needed to compile; the payload's `rarity` is already the bumped rarity. Lucky pets also emit `'pet:ability' {ability:'lucky'}` on every Rare+ drop, which D/F can use for a sparkle.
+- Status: applied (lead, Phase 2)
+
+## Lane E · tunables
+- File: src/config/balance.ts
+- Change: add `rivals.expectedCurve: { t: [0,45,120,300,660,1260,2100,3300,4800,7200,10800,14400,21600,36000], d: [0,6,14,32,75,120,175,270,375,560,800,1000,1150,1350] }`, `rivals.noiseRate: 0.6`, `rivals.offlineRate: 0.5`, `rivals.nemesisMinLeadM: 1.5`, `rivals.nemesisMaxLeadM: 4`, `rivals.nemesisLeadPeriodS: 150`, `rivals.overtakeCrewCooldownS: 45`, `rivals.overtakeGapS: 4`, `rivals.startTauS: [30, 200]`; `events.wendyCastingStep: 2`; `ads.startWatchdogS: 12`, `ads.playWatchdogS: 120`; `platform: { initTimeoutMs: 6000 }`. (`rivals.noiseM` becomes unused: rival noise is on the dig rate.)
+- Why: SPEC rule "every tunable lives in balance.ts".
+- Workaround in the meantime: `RIVAL_TUNING` (src/rivals/rivals.ts), `CURVE_T/CURVE_D` (src/rivals/curve.ts), `WENDY_CASTING_STEP` (src/events/wendy.ts), `AD_WATCHDOG` (src/platform/ads.ts), `PLATFORM_INIT_TIMEOUT_MS` (src/platform/platform.ts) with these exact values.
+- Status: applied (lead, Phase 2)
+
+## Lane E · Wendy head position in EventsApi.wendy()
+- File: src/core/contracts.ts
+- Change: `wendy(): { y: number; t: number; durationS: number; headX: number } | null` where headX = world x of her head = -6 + t * (FIELD_COLS + 12).
+- Why: the Lane F Wendy model, the Lane A camera pan and the Lane E rival-lane tunnels and cell clearing must agree on where she is; today each maps t to x on its own.
+- Workaround in the meantime: the Lane E implementation already returns `headX` (structurally compatible); consumers can read it through a cast or use the same formula.
+- Status: applied (lead, Phase 2)
+
+## Lane E · RivalsApi.frame(dt) render hook
+- File: src/core/contracts.ts (+ src/main.ts render frame)
+- Change: add `frame(dt: number): void` to `RivalsApi` (per render frame: rival shafts, cages, Wendy tunnels) and call `ctx.rivals.frame(dt)` in the main render() next to `characters.update`.
+- Why: rival lift cages animate per render frame (smooth at 144 Hz, and while menus are open); without the call the shafts are driven from the 60 Hz step and freeze while paused.
+- Workaround in the meantime: `createRivals` returns `RivalsImpl` with `frame(dt)`; until it is called, `rivals.update(dt)` drives the renderer.
+- Status: applied (lead, Phase 2)
+
+## Lane E · rival:overtake payload doc
+- File: src/core/events.ts
+- Change: comment only: `crewId` is the rival index 0..6 (RIVAL_LANES order, same id as BoardRow.id); use `rivals.nameOf(crewId)` for the name.
+- Why: `crewId` could be read as a CREWS index.
+- Workaround in the meantime: documented in DECISIONS.md (Lane E).
+- Status: applied (lead, Phase 2)
+
+## Lane D (ui) · 'ore:collected' gets a luck flag
+- File: src/core/events.ts
+- Change: `'ore:collected': { ...; lucky: boolean }` (true when Luck bumped the rarity one tier on collection; Lane C sets it in collectOre)
+- Why: ARCHITECTURE §12 says D shows "Lucky!" on bumped ore, but the payload cannot say so.
+- Workaround in the meantime: src/ui/popups.ts holds ore pops one beat and compares with the cell rarity from the matching 'block:broken' / 'ore:pulled'.
+- Status: applied (lead, Phase 2)
+
+## Lane D (ui) · 'inspector:say' carries its params
+- File: src/core/events.ts
+- Change: `'inspector:say': { key: string; trigger: string; priority: boolean; params?: Record<string, string | number> }`
+- Why: lines like "{crew} just passed you" need params; the bubble only receives the key.
+- Workaround in the meantime: src/ui/ui.ts reads params from `inspector.current()` when its key matches; leftover placeholders read "Someone".
+- Status: applied (lead, Phase 2)
+
+## Lane D (ui) · document who pays offline earnings
+- File: ARCHITECTURE.md §5 "Offline"
+- Change: state that Lane C's economy adds the coins on 'offline:collected' {coins (already doubled), doubled} and that the UI never calls addCoins for it.
+- Why: the Lane D brief said "[Collect] -> economy.addCoins + 'offline:collected'" while Lane C's economy adds on the event: doing both doubles the payout.
+- Workaround in the meantime: the UI emits 'offline:collected' and calls addCoins only if state.coins did not change.
+- Status: applied (lead, Phase 2)
+
+## Lane F (characters & museum) · tunables
+- File: src/config/balance.ts
+- Change: extend `inspector` with `queueCap: 6, milestoneTtlS: 30, normalTtlS: 10, knockLineEveryS: 75, nearLineEveryS: 60, recordLineMinPrevM: 10, gradeThresholds: [0.3, 0.6, 0.95, 1.35], gradeWeights: { ore: 0.5, depth: 0.3, find: 0.2 }, gradeCaps: { ore: 2.5, depth: 1.5, finds: 2 }, depthPerTrip: [8, 10, 10, 12, 12, 14, 14]`; extend `gerald` with `knockEveryS: 3.4, knockPairGapS: 0.32, syncMinS: 0.42, syncHoldS: 1.2, revealHoldS: 3.5, revealZoom: 1.3`.
+- Why: SPEC rule "every tunable lives in balance.ts".
+- Workaround in the meantime: `INSPECTOR_TUNING` (src/characters/inspector.ts) and `GERALD_TUNING` (src/characters/gerald.ts) with these exact values. Once the keys exist, read BALANCE and keep the exports as aliases (tests import INSPECTOR_TUNING).
+- Status: applied (lead, Phase 2)
+
+## Lane F (characters & museum) · GameState.roomsEver
+- File: src/core/state.ts (+ src/core/save.ts serialisation, Lane C)
+- Change: `roomsEver: boolean[]` (length ROOM_IDS.length, default false, never reset by rebirth), saved as a bitset like `rooms`.
+- Why: Lane C resets `state.rooms` per field on rebirth (rooms can be discovered again), but SPEC §12 keeps the Museum: its room list and collection % need a lifetime record.
+- Workaround in the meantime: src/museum/museum.ts also sets `state.hints['museum.room.<id>'] = true` (saved string flags) and collectionPercent() counts either; the Museum tab still reads state.rooms.
+- Status: applied (lead, Phase 2)
+
+## Lane F (characters & museum) · InspectorApi.grade takes the trip's deepest metre
+- File: src/core/contracts.ts
+- Change: `grade(trip: { depthGained: number; oreValue: number; finds: number; maxDepth?: number }): { grade: Grade; verdictKey: string }`
+- Why: the grade is normalised by the layer of the trip's deepest point ('surface:arrived' already carries maxDepth); without it the layer must be guessed from state.
+- Workaround in the meantime: the implementation accepts the optional field (structurally compatible) and falls back to state.trip.maxDepth.
+- Status: applied (lead, Phase 2)
+
+## Lane F (characters & museum) · RenderApi camera cut
+- File: src/core/contracts.ts (RenderApi, Lane A)
+- Change: `cut(wx: number, wy: number, holdS: number, zoom?: number): void`, like focus() but the camera jumps there at once (no blend).
+- Why: the rebirth cinematic shows Gerald 1,000 m below the lawn where Wake Gerald is pressed; focus() blends, which would become a 1,000 m fly-through, so the cinematic teleports the miner to the cavern floor instead.
+- Workaround in the meantime: player.teleport to the cavern floor + focus(), then the orchestration's teleport back (DECISIONS: Lane F characters & museum).
+- Status: applied (lead, Phase 2)
