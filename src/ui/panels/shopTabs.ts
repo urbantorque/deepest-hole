@@ -28,6 +28,8 @@ export class CostButton {
   private readonly poor: Flag;
   private lastCost = -1;
   private lastMode = '';
+  private itemName = '';
+  private costText = '';
   constructor(kit: Kit, id: string | null, onPress: () => void, cls = 'dh-btn--primary') {
     const doc = kit.doc;
     this.btn = button(doc, cls, null, onPress, kit.unlock);
@@ -43,10 +45,21 @@ export class CostButton {
       this.lastMode = mode;
       this.lastCost = cost;
       this.coin.classList.toggle('dh-gone', mode !== 'buy');
-      this.txt.set(mode === 'buy' ? fmtCoins(cost) : mode === 'max' ? t('shop.max') : lockedText || t('shop.locked'));
+      this.costText = mode === 'buy' ? fmtCoins(cost) : mode === 'max' ? t('shop.max') : lockedText || t('shop.locked');
+      this.txt.set(this.costText);
       this.btn.disabled = mode !== 'buy';
+      this.applyLabel();
     }
     this.poor.set(mode === 'buy' && !affordable);
+  }
+  /** Item name for the accessible label ("Pickaxe: 6"), so buttons don't all read as a price. */
+  setName(name: string): void {
+    if (name === this.itemName) return;
+    this.itemName = name;
+    this.applyLabel();
+  }
+  private applyLabel(): void {
+    if (this.itemName) this.btn.setAttribute('aria-label', this.itemName + ': ' + this.costText);
   }
 }
 
@@ -145,6 +158,7 @@ export class ToolsTab implements HubTab {
         } else {
           this.kicker.set(v.level === 0 ? t('tools.nextTier') : t('tools.nextLevel'));
           this.name.set(v.level > 0 ? t('tools.level', { name: t(v.nameKey), level: v.level }) : t(v.nameKey));
+          this.buy.setName(v.level > 0 ? t('tools.level', { name: t(v.nameKey), level: v.level }) : t(v.nameKey));
           this.stat.set(t('tools.power', { cur: fmtStat(v.current), next: fmtStat(v.next) }));
         }
       }
@@ -208,6 +222,7 @@ export class UpgradesTab implements HubTab {
       const desc = h(doc, 'div', 'dh-tile__desc', t('upgrade.' + kind + '.desc'));
       const val = h(doc, 'div', 'dh-tile__val');
       const btn = new CostButton(kit, 'shop-buy-' + kind, () => this.purchase(kind));
+      btn.setName(t('upgrade.' + kind));
       add(tile, ic, name, btn.btn, desc, val);
       this.root.appendChild(tile);
       this.rows.push({

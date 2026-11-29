@@ -155,6 +155,23 @@ export function createUi(ctx: Ctx): UiImpl {
     const first = !book.seen('pickaxe');
     panels.openPanel('hub');
     v.hub.show(first ? 'tools' : tab);
+    focusDialog(v.hub.el);
+  }
+
+  /** Dialogs take focus on open (screen readers announce them); focus returns to the canvas on close. */
+  function focusDialog(el: HTMLElement): void {
+    const sheet = (el.querySelector('[aria-modal="true"]') as HTMLElement | null) ?? el;
+    if (!sheet.hasAttribute('tabindex')) sheet.setAttribute('tabindex', '-1');
+    try {
+      sheet.focus({ preventScroll: true });
+    } catch {
+      /* focus is best-effort */
+    }
+  }
+  function focusCanvas(): void {
+    const doc = v ? v.root.ownerDocument : null;
+    const c = doc ? (doc.getElementById('game') as HTMLElement | null) : null;
+    if (c && doc && doc.activeElement && c !== doc.activeElement && v && v.root.contains(doc.activeElement)) c.focus({ preventScroll: true });
   }
 
   /** Coin counter position for flying coins: read once per 2 s at most (event handlers only). */
@@ -181,18 +198,21 @@ export function createUi(ctx: Ctx): UiImpl {
     if (!v) return;
     v.hub.hide();
     panels.closePanel('hub');
+    focusCanvas();
   }
 
   function openCaveIn(value: number): void {
     if (!v) return;
     panels.openPanel('caveIn');
     v.cavein.open(value);
+    focusDialog(v.cavein.el);
   }
 
   function closeCaveIn(): void {
     if (!v) return;
     v.cavein.close();
     panels.closePanel('caveIn');
+    focusCanvas();
   }
 
   // ---- helpers ----------------------------------------------------------------------------
@@ -508,7 +528,6 @@ export function createUi(ctx: Ctx): UiImpl {
       parts.reward = new RewardBurst(doc, root);
       const busy = testid(h(doc, 'div', 'dh-busy dh-off'), 'ad-busy');
       busy.setAttribute('role', 'alert');
-      busy.setAttribute('aria-busy', 'true');
       add(busy, h(doc, 'div', 'dh-spinner'), h(doc, 'div', undefined, t('ads.wait')));
       root.appendChild(busy);
       parts.busy = new Vis(busy);

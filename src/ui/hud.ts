@@ -72,6 +72,7 @@ export class Hud {
   private readonly liftFull: Flag;
   private readonly liftRumble: Flag;
   private readonly liftLabel: TextSlot;
+  private liftAriaRumble = false;
   private readonly shopVis: Vis;
 
   private readonly packEl: HTMLElement;
@@ -164,6 +165,8 @@ export class Hud {
     const row = h(doc, 'div', 'dh-right__row');
     this.chip = testid(h(doc, 'div', 'dh-chip'), 'event-chip');
     this.chip.setAttribute('role', 'status');
+    // The countdown changes every second: announce event starts via toasts/banners, not the timer.
+    this.chip.setAttribute('aria-live', 'off');
     const chipTxt = h(doc, 'span');
     this.chip.appendChild(chipTxt);
     this.chipTxt = new TextSlot(chipTxt);
@@ -330,6 +333,10 @@ export class Hud {
     this.liftFull.set(full && !rumble);
     this.liftRumble.set(rumble);
     this.liftLabel.set(rumble ? t('hud.lift.rideUp') : t('hud.lift'));
+    if (rumble !== this.liftAriaRumble) {
+      this.liftAriaRumble = rumble;
+      this.liftBtn.setAttribute('aria-label', rumble ? t('hud.lift.rideUp') : t('hud.lift.aria'));
+    }
     this.shopVis.set(
       atSurface && !riding && p.mode !== 'autoWalk' && !this.hooks.hubOpen() && (st.stats.trips > 0 || st.coins > 0 || st.backpack.count > 0 || st.totalEarned > 0),
     );

@@ -77,6 +77,7 @@ export class Board {
     head.type = 'button';
     head.className = 'dh-board__head';
     head.setAttribute('aria-label', t('board.toggle'));
+    this.head = head;
     const chev = icon(doc, ICON_DOWN, 'dh-ico dh-board__chev');
     const title = h(doc, 'span', 'dh-board__title', t('board.title'));
     const rank = h(doc, 'span', 'dh-board__rank');
@@ -150,7 +151,9 @@ export class Board {
   setCollapsed(on: boolean): void {
     this.collapsed = on;
     this.el.classList.toggle('is-collapsed', on);
+    if (this.head) this.head.setAttribute('aria-expanded', on ? 'false' : 'true');
   }
+  private head: HTMLButtonElement | null = null;
 
   private node(id: number): RowNode | null {
     let idx = this.nodeOf.get(id);

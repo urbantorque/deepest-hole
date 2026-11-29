@@ -34,7 +34,8 @@ export class ReturnCard {
     const doc = kit.doc;
     this.logic = new ReturnCardLogic(kit.ctx.balance.offline.returnCardAutoCollectS);
     this.el = testid(h(doc, 'div', 'dh-return dh-off'), 'return-card');
-    this.el.setAttribute('role', 'dialog');
+    // Non-blocking card: a polite status region, not a dialog.
+    this.el.setAttribute('role', 'status');
     this.el.setAttribute('aria-live', 'polite');
     const title = h(doc, 'div', 'dh-return__title');
     const titleTxt = h(doc, 'span');

@@ -694,6 +694,7 @@ export const en: Record<string, string> = {
   'museum.collection': 'Collection {pct}%',
   'museum.finds': 'Finds Journal {n}/{total}',
   'museum.unfound': '???',
+  'museum.undiscovered': 'Undiscovered find',
   'museum.pick': 'Pick a find to read its label.',
   'museum.lockedFind': 'Not found yet. Try around {depth}m.',
   'museum.fossils': 'Fossil sets',

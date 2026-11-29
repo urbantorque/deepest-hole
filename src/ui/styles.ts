@@ -23,7 +23,7 @@ color:var(--ink);--ink:#fff4e2;--ink-dim:#e8d5b8;--ink-dark:#2a1a0c;--edge:#120b
 color-scheme:dark;-webkit-font-smoothing:antialiased;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 .dh-ui.is-touch{--tap:52px}
 .dh-ui.is-capture{display:none!important}
-.dh-ui.is-cinematic>*:not(.dh-cineskip):not(.dh-toasts){opacity:0!important;pointer-events:none!important;transition:opacity .3s}
+.dh-ui.is-cinematic>*:not(.dh-cineskip):not(.dh-toasts){opacity:0!important;visibility:hidden!important;pointer-events:none!important;transition:opacity .3s,visibility 0s .3s}
 .dh-cineskip{position:absolute;z-index:8;right:calc(var(--pad) + var(--sar));bottom:calc(var(--pad) + var(--sab));pointer-events:auto;min-height:48px;padding:0 1.1em}
 .dh-ui *{box-sizing:border-box}
 .dh-ui .dh-off{visibility:hidden!important;opacity:0!important;pointer-events:none!important}
@@ -223,6 +223,9 @@ text-shadow:none!important;-webkit-text-stroke:.05em var(--edge)}
 background:var(--panel-solid);border:.15em solid var(--edge);font-weight:900;text-align:center;box-shadow:0 .2em 0 rgba(0,0,0,.4);
 transform:translateY(calc(var(--slot,0) * 2.9em));transition:transform .25s cubic-bezier(.2,.9,.3,1.2),opacity .2s,visibility 0s}
 .dh-toast.dh-off{transform:translateY(calc(var(--slot,0) * 2.9em - .6em));transition:transform .2s,opacity .2s,visibility 0s .2s}
+.dh-ui.is-short .dh-toasts{width:min(30em,72vw)}
+.dh-ui.is-short .dh-toast{transform:translateY(calc(var(--slot,0) * 3.3em))}
+.dh-ui.is-short .dh-toast.dh-off{transform:translateY(calc(var(--slot,0) * 3.3em - .6em))}
 .dh-toast.t-good{background:#1f4a22;color:#d4ffc8}
 .dh-toast.t-epic{background:#3d1f63;color:#f1e2ff;box-shadow:0 0 0 .15em rgba(180,92,255,.6),0 .2em 0 rgba(0,0,0,.4)}
 .dh-toast.t-warn{background:#5a1d14;color:#ffd8d0}
@@ -501,7 +504,11 @@ border:.18em solid rgba(18,11,7,.9);box-shadow:0 .22em 0 rgba(0,0,0,.45);touch-a
 .dh-ui .dh-brow,.dh-ui .dh-card,.dh-ui .dh-return,.dh-ui .dh-toast{transition-duration:.01ms!important}
 .dh-ui .dh-fly-a,.dh-ui .dh-fly-b,.dh-ui .dh-fly-a>i,.dh-ui .dh-fly-b>i{animation:none!important;opacity:0!important}
 .dh-ui .dh-hatch.is-reveal .dh-hatch__egg{opacity:0}
+.dh-ui .dh-banner-a,.dh-ui .dh-banner-b,.dh-ui .dh-reward-a,.dh-ui .dh-reward-b{animation-name:dh-rm-inout!important}
+.dh-ui .dh-stamp-a .dh-stamp__ring,.dh-ui .dh-stamp-b .dh-stamp__ring,.dh-ui .dh-hatch.is-reveal .dh-hatch__pet{animation-name:dh-rm-in!important}
 }
+@keyframes dh-rm-in{from{opacity:0}to{opacity:1}}
+@keyframes dh-rm-inout{0%{opacity:0}10%{opacity:1}85%{opacity:1}100%{opacity:0}}
 `;
 
 /** Inject the stylesheet once per document. */

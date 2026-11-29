@@ -168,7 +168,7 @@ export class MuseumTab implements HubTab {
       e.el.setAttribute('data-found', found ? 'true' : 'false');
       e.unfound.set(!found);
       e.name.set(found ? tf('find.' + def.key + '.name', 'card.find.fallbackName') : t('museum.unfound'));
-      e.el.setAttribute('aria-label', found ? tf('find.' + def.key + '.name', 'card.find.fallbackName') : t('museum.unfound'));
+      e.el.setAttribute('aria-label', found ? tf('find.' + def.key + '.name', 'card.find.fallbackName') : t('museum.undiscovered'));
     }
     for (const fs of this.fossils) {
       const def = FOSSIL_SETS[fs.set];

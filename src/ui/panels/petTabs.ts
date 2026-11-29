@@ -46,6 +46,7 @@ export class EggsTab implements HubTab {
       const name = h(doc, 'div', 'dh-tile__name', t('egg.' + kind));
       const desc = h(doc, 'div', 'dh-tile__desc', t('eggs.holds', { list: speciesList(kind) }));
       const btn = new CostButton(kit, 'shop-buy-egg-' + kind, () => this.buy(kind));
+      btn.setName(t('egg.' + kind));
       add(tile, ic, name, btn.btn, desc);
       grid.appendChild(tile);
       this.shop.push({ kind, btn });
