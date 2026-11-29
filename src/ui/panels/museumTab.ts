@@ -184,7 +184,7 @@ export class MuseumTab implements HubTab {
     }
     for (const r of this.rooms) {
       const def = ROOM_DEFS[r.idx];
-      const known = st.rooms[r.idx] === true;
+      const known = st.rooms[r.idx] === true || st.roomsEver?.[r.idx] === true;
       r.known.set(known);
       r.name.set(known ? tf('room.' + def.key + '.name', 'card.room.fallbackName') : t('museum.unfound'));
       r.note.set(known ? tf('room.' + def.key + '.note', 'card.room.fallbackNote') : t('museum.roomUnknown', { depth: groupInt(def.depth) }));

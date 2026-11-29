@@ -112,6 +112,8 @@ export interface GameState {
   /** fossils[set][piece] (SPEC §10.2). */
   fossils: boolean[][];
   rooms: boolean[];
+  /** Rooms ever discovered in any field (the Museum keeps them across rebirths). */
+  roomsEver: boolean[];
   /** Certificate depths earned (100, 250, 500, 1000). */
   certificates: number[];
   geraldSeen: boolean;
@@ -175,6 +177,7 @@ export function createInitialState(nowMs: number): GameState {
     finds: new Array(FIND_COUNT).fill(false),
     fossils: Array.from({ length: FOSSIL_SET_COUNT }, () => new Array(FOSSIL_PIECES).fill(false)),
     rooms: new Array(ROOM_IDS.length).fill(false),
+    roomsEver: new Array(ROOM_IDS.length).fill(false),
     certificates: [],
     geraldSeen: false,
     layersSeen: [true, false, false, false, false, false, false],

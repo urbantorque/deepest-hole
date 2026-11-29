@@ -5,14 +5,15 @@
  *  - SDK.environment === 'disabled' (SDK calls throw there).
  * Never throws: the game always gets a working Platform. Nothing else touches window.CrazyGames.
  */
+import { BALANCE } from '../config/balance';
 import type { Platform } from '../core/contracts';
 import { CrazyPlatform } from './crazy';
 import { browserEnv, type BrowserEnv } from './env';
 import { MockPlatform } from './mock';
 import type { CrazySdk, CrazyWindow } from './sdk';
 
-/** Guard for a hanging SDK init (CONTRACT_CHANGES: BALANCE.platform.initTimeoutMs). */
-export const PLATFORM_INIT_TIMEOUT_MS = 6000;
+/** Guard for a hanging SDK init (BALANCE.platform.initTimeoutMs). */
+export const PLATFORM_INIT_TIMEOUT_MS = BALANCE.platform.initTimeoutMs;
 
 export interface CreatePlatformOptions {
   /** Window to read CrazyGames from (tests); default the real window. null = no window. */

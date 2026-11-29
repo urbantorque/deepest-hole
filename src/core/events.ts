@@ -71,6 +71,8 @@ export interface GameEvents {
     goldRush: boolean;
     value: number;
     layer: LayerId;
+    /** True when the Luck roll bumped this ore one rarity tier on collection ("Lucky!"). */
+    lucky?: boolean;
   };
   'ore:lost': { x: number; y: number; rarity: RarityId };
   'backpack:full': { capacity: number };
@@ -143,7 +145,7 @@ export interface GameEvents {
   certificate: { depth: number };
 
   // ---- characters (SPEC §11-12) --------------------------------------------------------------
-  'inspector:say': { key: string; trigger: string; priority: boolean };
+  'inspector:say': { key: string; trigger: string; priority: boolean; params?: Record<string, string | number> };
   'grade:stamped': { grade: Grade; verdictKey: string };
   'gerald:seen': Record<string, never>;
   'gerald:snore': { strength: number };
@@ -153,6 +155,7 @@ export interface GameEvents {
   'rebirth:done': { rebirths: number; fieldNumber: number };
 
   // ---- rivals & events (SPEC §8-9) ------------------------------------------------------------
+  /** crewId = rival index 0..6 (RIVAL_LANES order, same as BoardRow.id), NOT a CREWS index: use rivals.nameOf(crewId). */
   'rival:overtake': { crewId: number; byPlayer: boolean; bonus: number };
   'event:start': { kind: EventKind; endsAt: number };
   'event:end': { kind: EventKind };

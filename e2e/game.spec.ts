@@ -32,7 +32,8 @@ async function boot(page: Page, url = '/'): Promise<string[]> {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   page.on('console', (m) => {
-    if (m.type() === 'error') errors.push('console: ' + m.text());
+    // The SDK request is blocked on purpose (MockPlatform path); its load failure is expected.
+    if (m.type() === 'error' && !/crazygames/i.test(m.location().url)) errors.push('console: ' + m.text());
   });
   await page.route(/sdk\.crazygames\.com/, (r) => r.abort());
   await page.goto(url);

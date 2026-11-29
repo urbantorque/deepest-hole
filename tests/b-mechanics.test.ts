@@ -2,6 +2,7 @@
  * Lane B: signature layer mechanics (SPEC §3.1, §20.2): worm boost timing, pot payout, fault-line
  * chains, gas blasts (3x3, clamped, shove), resonance combos, heat, Void float/drift, phasing.
  */
+import { BALANCE } from '../src/config/balance';
 import { describe, expect, it } from 'vitest';
 import type { CellInfo } from '../src/core/contracts';
 import type { Ctx } from '../src/core/context';
@@ -309,10 +310,10 @@ describe('Magma: heat', () => {
   it('fills while digging in Magma, halves dig speed at full, keeps it hot until cooled', () => {
     const { r } = heatRig();
     r.step(60);
-    // gainPerDigS 0.07/s
-    expect(r.mech.heat01()).toBeCloseTo(0.07, 2);
+    const G = BALANCE.mechanics.heat.gainPerDigS;
+    expect(r.mech.heat01()).toBeCloseTo(G, 2);
     expect(events(r, 'mechanic:first').map((e) => (e.payload as { mechanic: string }).mechanic)).toContain('heat');
-    r.step(Math.ceil((1 / 0.07) * 60));
+    r.step(Math.ceil((1 / G) * 60));
     expect(r.mech.heat01()).toBe(1);
     expect(r.mech.heatSlowed()).toBe(true);
     expect(r.mech.digSpeedMult()).toBe(0.5);
@@ -327,14 +328,14 @@ describe('Magma: heat', () => {
     const { r } = heatRig();
     r.ctx.economy = { ...noopEconomy(), heatGainMult: () => 0.5 };
     r.step(60);
-    expect(r.mech.heat01()).toBeCloseTo(0.035, 2);
+    expect(r.mech.heat01()).toBeCloseTo(BALANCE.mechanics.heat.gainPerDigS * 0.5, 2);
   });
 
   it('a broken frost geode resets heat; standing near one drains it below the slow threshold', () => {
     const { r, frost } = heatRig();
-    r.step(Math.ceil((1 / 0.07) * 60) + 2);
+    r.step(Math.ceil((1 / BALANCE.mechanics.heat.gainPerDigS) * 60) + 2);
     expect(r.mech.heatSlowed()).toBe(true);
-    frost.on = true; // a geode two cells away: drains 0.25/s against 0.07/s gain
+    frost.on = true; // a geode two cells away: drains drainPerS against the dig gain
     r.step(60 * 4); // net -0.18/s: below the 0.35 threshold
     expect(r.mech.heatSlowed()).toBe(false);
     expect(r.mech.heat01()).toBeLessThan(0.5);
@@ -346,7 +347,7 @@ describe('Magma: heat', () => {
 
   it('drains at the surface', () => {
     const { r } = heatRig();
-    r.step(Math.ceil((1 / 0.07) * 60) + 2);
+    r.step(Math.ceil((1 / BALANCE.mechanics.heat.gainPerDigS) * 60) + 2);
     expect(r.mech.internals.heat.raw()).toBe(1);
     r.ctx.input.setVirtual('dig', false);
     r.ctx.player.teleport(25, -1);

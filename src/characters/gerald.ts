@@ -12,6 +12,7 @@
  *  - Cinematic controls: eye (open 0..1), yawn (0..1), sneeze lean.
  * Zero allocation per frame (payload objects reused).
  */
+import { BALANCE } from '../config/balance';
 import { Group, Mesh, type Material } from 'three';
 import type { Ctx } from '../core/context';
 import type { GameEvents } from '../core/events';
@@ -21,18 +22,18 @@ import { GERALD_BODY, GERALD_FACE, bodySurfaceZ, buildGeraldHat, buildGeraldPart
 /** Lane F tunables (requested for BALANCE in CONTRACT_CHANGES.md; same values). */
 export const GERALD_TUNING = {
   /** Slow rhythm: seconds between knock pairs, gap inside a pair. */
-  knockEveryS: 3.4,
-  knockPairGapS: 0.32,
+  knockEveryS: BALANCE.gerald.knockEveryS,
+  knockPairGapS: BALANCE.gerald.knockPairGapS,
   /** Synced knocks at most this often (block:hit fires every 0.15 s while digging). */
-  syncMinS: 0.42,
+  syncMinS: BALANCE.gerald.syncMinS,
   /** While digging (a hit within this many seconds) the slow rhythm pauses for the synced one. */
-  syncHoldS: 1.2,
+  syncHoldS: BALANCE.gerald.syncHoldS,
   /** Camera rows around the cavern where Gerald exists. */
   nearAboveRows: 34,
   nearBelowRows: 40,
   /** Reveal focus on his face. */
-  revealHoldS: 3.5,
-  revealZoom: 1.3,
+  revealHoldS: BALANCE.gerald.revealHoldS,
+  revealZoom: BALANCE.gerald.revealZoom,
 };
 
 /** World position of Gerald's root (cavern floor under his centre). */

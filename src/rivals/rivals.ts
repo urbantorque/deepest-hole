@@ -15,6 +15,7 @@
  *  - Player hole depth = state.fieldMaxDepth (riding up to sell never drops you down the board).
  * Allocation-free per step; rows() reuses its 8 row objects (read them, don't keep them).
  */
+import { BALANCE } from '../config/balance';
 import type { Ctx } from '../core/context';
 import type { BoardRow, PlatformUser, RivalsApi } from '../core/contracts';
 import type { GameEvents } from '../core/events';
@@ -27,22 +28,22 @@ import { expectedDepth, expectedTime } from './curve';
 import { nemesisLead, nemesisStep, type NemesisTuning } from './nemesis';
 import { createRivalRender, type RivalRender } from './render';
 
-/** Lane-local tunables (CONTRACT_CHANGES: BALANCE.rivals.*). */
+/** Rival tunables (values in BALANCE.rivals; alias kept for existing imports). */
 export const RIVAL_TUNING = {
   /** Crew dig-rate noise: rate = 1 + noiseRate x n, n in [-1, 1]. */
-  noiseRate: 0.6,
+  noiseRate: BALANCE.rivals.noiseRate,
   /** Offline: crews advance at this fraction of the time away (capped by your offline cap). */
-  offlineRate: 0.5,
+  offlineRate: BALANCE.rivals.offlineRate,
   /** Nemesis absolute lead in the first metres. */
-  nemesisMinLeadM: 1.5,
-  nemesisMaxLeadM: 4,
-  nemesisLeadPeriodS: 150,
+  nemesisMinLeadM: BALANCE.rivals.nemesisMinLeadM,
+  nemesisMaxLeadM: BALANCE.rivals.nemesisMaxLeadM,
+  nemesisLeadPeriodS: BALANCE.rivals.nemesisLeadPeriodS,
   /** Same crew can't swap places with you again for this long (game s). */
-  overtakeCrewCooldownS: 45,
+  overtakeCrewCooldownS: BALANCE.rivals.overtakeCrewCooldownS,
   /** At most one overtake toast per this many game seconds. */
-  overtakeGapS: 4,
+  overtakeGapS: BALANCE.rivals.overtakeGapS,
   /** Crews start a field this far into their curve (s): already digging when you spawn. */
-  startTauS: [30, 200] as const,
+  startTauS: BALANCE.rivals.startTauS,
   /** Board colour of your row. */
   playerColor: 0xffd24a,
 } as const;

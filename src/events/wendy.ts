@@ -9,6 +9,7 @@
  *  - Through rival lanes the tunnel is visual only (src/rivals/render.ts draws it from wendy()).
  * Allocation-free per step.
  */
+import { BALANCE } from '../config/balance';
 import type { WorldApi } from '../core/contracts';
 import { DIG_COLS, DIG_MIN_X, FIELD_COLS, PLAYER_X0, PLAYER_X1 } from '../core/field';
 import { RARITY } from '../core/ids';
@@ -17,7 +18,7 @@ import { RARITY } from '../core/ids';
 export const WENDY_X0 = -6;
 export const WENDY_X1 = FIELD_COLS + 6;
 /** Castings every N columns of the player's lane, starting at its first column (x 23, 25, 27). */
-export const WENDY_CASTING_STEP = 2;
+export const WENDY_CASTING_STEP = BALANCE.events.wendyCastingStep;
 
 export function wendyHeadX(t: number): number {
   const c = t < 0 ? 0 : t > 1 ? 1 : t;

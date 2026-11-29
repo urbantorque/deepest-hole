@@ -2,6 +2,7 @@
  * Lane B: rumble and cave-in (SPEC §6, §20.2): depth/fill/grace/spacing rules, chance formula,
  * escape by lift, cave-in options (ad / coins / let go), Guard pet absorbs once, depth kept.
  */
+import { BALANCE } from '../src/config/balance';
 import { describe, expect, it } from 'vitest';
 import type { EconomyApi, PetsApi } from '../src/core/contracts';
 import type { Ctx } from '../src/core/context';
@@ -122,11 +123,12 @@ describe('rumble eligibility (SPEC §6)', () => {
 
   it('chance = base x layer x fill/0.5 x (1 - supports)', () => {
     const r = rig({ economy: { rumbleReduction: () => 0.5 } });
-    // Clay (layer mult 1), fill 0.6 -> 0.0035 x 1 x 1.2 x 0.5
-    expect(r.hazard.rollChance()).toBeCloseTo(0.0035 * 1 * 1.2 * 0.5, 12);
+    // Clay (layer mult 1), fill 0.6 -> base x 1 x 1.2 x 0.5
+    const base = BALANCE.rumble.baseChancePerBreak;
+    expect(r.hazard.rollChance()).toBeCloseTo(base * 1 * 1.2 * 0.5, 12);
     r.ctx.player.teleport(SPAWN_X, 400); // Crystal: mult 1.6
     r.ctx.state.backpack.count = 10;
-    expect(r.hazard.rollChance()).toBeCloseTo(0.0035 * 1.6 * 2 * 0.5, 12);
+    expect(r.hazard.rollChance()).toBeCloseTo(base * 1.6 * 2 * 0.5, 12);
   });
 
   it('never in the first 5 minutes of the first session', () => {

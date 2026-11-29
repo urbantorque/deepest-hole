@@ -15,6 +15,7 @@
  * Game time (ctx.clock.gameS) drives the gap and the bubble, so nothing piles up behind menus.
  * Variant counts and milestone flags are read from src/content/inspector.ts at runtime.
  */
+import { BALANCE } from '../config/balance';
 import { FINDS } from '../content/finds';
 import { GRADE_VARIANTS, INSPECTOR_TRIGGERS, type InspectorTrigger } from '../content/inspector';
 import { ROOM_DEFS } from '../content/rooms';
@@ -30,21 +31,21 @@ import { has } from '../ui/i18n';
 /** Lane F tunables (requested for BALANCE in CONTRACT_CHANGES.md; same values). */
 export const INSPECTOR_TUNING = {
   /** Queued milestone lines expire after this many game seconds. */
-  milestoneTtlS: 30,
+  milestoneTtlS: BALANCE.inspector.milestoneTtlS,
   /** Queued normal lines expire after this many game seconds. */
-  normalTtlS: 10,
-  queueCap: 6,
+  normalTtlS: BALANCE.inspector.normalTtlS,
+  queueCap: BALANCE.inspector.queueCap,
   /** Nervous Gerald lines: at most one per this many game seconds on slow / synced knocks. */
-  knockLineEveryS: 75,
-  nearLineEveryS: 60,
+  knockLineEveryS: BALANCE.inspector.knockLineEveryS,
+  nearLineEveryS: BALANCE.inspector.nearLineEveryS,
   /** A record line only once the previous record is at least this deep (the first trip beats 0 m). */
-  recordLineMinPrevM: 10,
+  recordLineMinPrevM: BALANCE.inspector.recordLineMinPrevM,
   /** Hole Grade score -> letter boundaries (score < t[0] = D, ... >= t[3] = S). */
-  gradeThresholds: [0.3, 0.6, 0.95, 1.35] as readonly number[],
+  gradeThresholds: BALANCE.inspector.gradeThresholds as readonly number[],
   /** Expected metres gained per full trip, by layer (normalises the depth part of the grade). */
-  depthPerTrip: [8, 10, 10, 12, 12, 14, 14] as readonly number[],
-  gradeWeights: { ore: 0.5, depth: 0.3, find: 0.2 },
-  gradeCaps: { ore: 2.5, depth: 1.5, finds: 2 },
+  depthPerTrip: BALANCE.inspector.depthPerTrip as readonly number[],
+  gradeWeights: BALANCE.inspector.gradeWeights,
+  gradeCaps: BALANCE.inspector.gradeCaps,
 };
 
 export interface InspectorOptions {

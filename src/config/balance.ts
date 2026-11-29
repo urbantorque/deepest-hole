@@ -18,7 +18,8 @@ export const BALANCE = {
     /** Wall columns: 2x hardness and more ore (SPEC §2). */
     wallHpMult: 2,
     wallOreMult: 2.25,
-    /** Outer edge columns of the whole field are unbreakable bedrock-like rock (visual only). */
+    /** P2 wall seams (SPEC §8): one ore row per band through every wall (Lane A). */
+    seams: { startRow: 30, everyM: 40, jitterRows: 20 },
   },
 
   /** SPEC §3 table. startDepth in metres (= row index of the first row of the layer). */
@@ -71,12 +72,16 @@ export const BALANCE = {
     minBreakS: 0.08,
     /** Partial damage is kept for this long after releasing (SPEC §2). */
     partialKeepS: 2,
+    /** 'block:hit' cadence while holding dig on one block (crack stages + dig-hit sfx). */
+    hitIntervalS: 0.15,
   },
 
   movement: {
     walkCellsPerS: 6,
     fallCellsPerS: 14,
     surfaceWalkCellsPerS: 5,
+    /** Gas-blast shove slide speed. */
+    shoveCellsPerS: 10,
   },
 
   /** SPEC §4 tools. power per tier; each tier has 5 levels at +15% power each. */
@@ -123,10 +128,12 @@ export const BALANCE = {
     worm: { chance: 0.03, digSpeedBonus: 0.5, durationS: 5 },
     pot: { chance: 0.02, oreEquivalent: 10 },
     fault: { linesPer100Cells: 0.9, minLen: 4, maxLen: 8, rippleMs: 50 },
-    gas: { chance: 0.02, fuseS: 1, radius: 1 },
+    gas: { chance: 0.02, fuseS: 1, radius: 1, shoveRange: 2 },
     crystal: { chance: 0.06, colours: 4, comboWindowS: 4, maxMult: 5, lampBonus: 2, nearRadius: 1 },
-    heat: { gainPerDigS: 0.035, drainPerS: 0.25, surfaceDrainPerS: 1, slowMult: 0.5, coolBelow: 0.35 },
+    heat: { gainPerDigS: 0.035, drainPerS: 0.25, surfaceDrainPerS: 1, slowMult: 0.5, coolBelow: 0.35, frostDrainRange: 2 },
     frost: { everyM: 15 },
+    /** First-seen scan (rows of the lamp window per step) and proximity re-check period. */
+    scan: { firstRowsPerStep: 3, proximityS: 0.1 },
     void: {
       fallMult: 0.3,
       floatIntervalS: 0.5,
@@ -207,10 +214,22 @@ export const BALANCE = {
     nemesisLeadMin: 0.05,
     nemesisLeadMax: 0.15,
     nemesisLagS: 8,
-    noiseM: 3,
     overtakeBonusCoinsFrac: 0.15,
     overtakeBonusMin: 5,
     liftEveryS: [20, 60],
+    /** Expected player depth (m) vs active play seconds, from the SPEC §4 pacing targets (Lane E). */
+    expectedCurve: {
+      t: [0, 45, 120, 300, 660, 1260, 2100, 3300, 4800, 7200, 10800, 14400, 21600, 36000],
+      d: [0, 6, 14, 32, 75, 120, 175, 270, 375, 560, 800, 1000, 1150, 1350],
+    },
+    noiseRate: 0.6,
+    offlineRate: 0.5,
+    nemesisMinLeadM: 1.5,
+    nemesisMaxLeadM: 4,
+    nemesisLeadPeriodS: 150,
+    overtakeCrewCooldownS: 45,
+    overtakeGapS: 4,
+    startTauS: [30, 200],
   },
 
   /** SPEC §9. */
@@ -221,6 +240,7 @@ export const BALANCE = {
     wendyDurationS: 8,
     wendyTunnelRows: 2,
     crystalRainShare: 0.2,
+    wendyCastingStep: 2,
   },
 
   /** SPEC §10. */
@@ -233,10 +253,39 @@ export const BALANCE = {
   },
 
   /** SPEC §11. */
-  inspector: { minGapS: 20, bubbleS: 3, idleS: 60, certificateDepths: [100, 250, 500, 1000] },
+  inspector: {
+    minGapS: 20,
+    bubbleS: 3,
+    idleS: 60,
+    certificateDepths: [100, 250, 500, 1000],
+    queueCap: 6,
+    milestoneTtlS: 30,
+    normalTtlS: 10,
+    knockLineEveryS: 75,
+    nearLineEveryS: 60,
+    recordLineMinPrevM: 10,
+    /** Hole Grade score -> letter boundaries (score < t[0] = D, ... >= t[3] = S). */
+    gradeThresholds: [0.3, 0.6, 0.95, 1.35],
+    gradeWeights: { ore: 0.5, depth: 0.3, find: 0.2 },
+    gradeCaps: { ore: 2.5, depth: 1.5, finds: 2 },
+    /** Expected metres gained per full trip, by layer (normalises the depth part of the grade). */
+    depthPerTrip: [8, 10, 10, 12, 12, 14, 14],
+  },
 
   /** SPEC §12. */
-  gerald: { cavernTopRow: 1000, cavernRows: 14, knockFromM: 500, syncFromM: 900, snoreEveryS: 4.5 },
+  gerald: {
+    cavernTopRow: 1000,
+    cavernRows: 14,
+    knockFromM: 500,
+    syncFromM: 900,
+    snoreEveryS: 4.5,
+    knockEveryS: 3.4,
+    knockPairGapS: 0.32,
+    syncMinS: 0.42,
+    syncHoldS: 1.2,
+    revealHoldS: 3.5,
+    revealZoom: 1.3,
+  },
   rebirth: { valueBonusPerRebirth: 0.5, cinematicS: 6 },
 
   /** SPEC §13 FTUE guarantees (spawn column = lane centre). */
@@ -262,7 +311,13 @@ export const BALANCE = {
     keepBackpackCooldownS: 300,
     hideAfterErrorS: 600,
     midgameMinSessionS: 180,
+    /** Watchdogs for an SDK that never calls back (adStarted / adFinished). */
+    startWatchdogS: 12,
+    playWatchdogS: 120,
   },
+
+  /** Platform (SPEC §16): fall back to the mock if SDK init hangs. */
+  platform: { initTimeoutMs: 6000 },
 
   /** SPEC §17. */
   save: { key: 'dh_save_v1', backupKey: 'dh_save_v1_backup', autosaveS: 15, throttleMs: 500, targetBytes: 50_000, maxBytes: 200_000 },

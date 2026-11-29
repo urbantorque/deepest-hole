@@ -15,6 +15,7 @@
  * 'surface:ready' (after the midgame, or straight away).
  * Also installs the happytime() gate (happy.ts).
  */
+import { BALANCE } from '../config/balance';
 import type { Ctx } from '../core/context';
 import type { AdCallbacks, AdsApi } from '../core/contracts';
 import type { GameEvents } from '../core/events';
@@ -36,7 +37,7 @@ export interface AdsOptions {
 }
 
 /** Watchdogs so a silent SDK can never leave the game paused behind a spinner. */
-export const AD_WATCHDOG = { startMs: 12_000, playMs: 120_000 } as const;
+export const AD_WATCHDOG = { startMs: BALANCE.ads.startWatchdogS * 1000, playMs: BALANCE.ads.playWatchdogS * 1000 } as const;
 /** A skip-ride offer needs at least this much ride left to be worth showing. */
 const SKIP_RIDE_MIN_LEFT_S = 0.5;
 

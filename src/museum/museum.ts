@@ -164,7 +164,7 @@ export function createMuseum(ctx: Ctx): MuseumImpl {
     const st = ctx.state;
     if (p.roomId < 0 || p.roomId >= st.rooms.length) return;
     st.rooms[p.roomId] = true;
-    st.hints[roomEverKey(p.roomId)] = true;
+    if (st.roomsEver) st.roomsEver[p.roomId] = true;
     render?.refreshRooms();
   });
   bus.on('world:reset', () => render?.refreshAll());
@@ -205,7 +205,7 @@ export function createMuseum(ctx: Ctx): MuseumImpl {
       for (let r = 0; r < ROOM_DEFS.length; r++) {
         if (!ROOM_DEFS[r].enabled) continue;
         total++;
-        if (st.rooms[r] || st.hints[roomEverKey(r)]) have++;
+        if (st.rooms[r] || st.roomsEver?.[r]) have++;
       }
       const certs = B.inspector.certificateDepths;
       for (let i = 0; i < certs.length; i++) {

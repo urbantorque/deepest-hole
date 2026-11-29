@@ -57,9 +57,9 @@ const VOID_START = layerStartRow(LAYER.Void);
  * P2 wall seams (SPEC §8): one horizontal ore band, one row high, through every wall per `everyM`
  * rows (jittered per band), from Clay down. Seam wall cells always hold ore (Uncommon or better).
  * WorldApi mines out the half next to a rival lane once that crew is deeper than the seam.
- * Local tunables until the lead moves them into BALANCE (CONTRACT_CHANGES.md).
+ * Values: BALANCE.world.seams (alias kept for tests).
  */
-export const SEAM = { startRow: 30, everyM: 40, jitterRows: 20 } as const;
+export const SEAM = BALANCE.world.seams;
 const SALT_SEAM = 0x5ea3;
 
 /** True if row y is a wall-seam row for this seed (the cavern and Topsoil never are). */

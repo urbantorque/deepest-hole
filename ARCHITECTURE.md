@@ -152,7 +152,7 @@ else Guard ready → `pets.consumeGuard()` → `cavein{guard:true}` + `cavein:re
 **Offline** (main + C + E): at boot, `awayS = clamp(now − lastSeen, 0, economy.offlineCapS())`
 (clock rollback → 0) → `coins = economy.offlineEarnings(awayS)`, `passed = rivals.advanceOffline(awayS)`
 → `offline:earnings` → D return card ([Collect] / [▶ ×2], auto-collect after 15 s or on digging).
-C updates `state.lastSeen` on every save.
+C updates `state.lastSeen` on every save. **Payout:** D emits `offline:collected {coins (already doubled), doubled}` and C adds the coins on that event; the UI never calls `addCoins` for the return card.
 
 ## 6. Platform (SPEC §16)
 

@@ -32,7 +32,7 @@ export function createEconomy(ctx: Ctx): EconomyApi {
   const b = ctx.balance;
 
   // ---- reused payloads (zero-alloc hot path) ---------------------------------------------
-  const collected: GameEvents['ore:collected'] = { x: 0, y: 0, rarity: 0, mutation: 0, goldRush: false, value: 0, layer: 0 };
+  const collected: GameEvents['ore:collected'] = { x: 0, y: 0, rarity: 0, mutation: 0, goldRush: false, value: 0, layer: 0, lucky: false };
   const lost: GameEvents['ore:lost'] = { x: 0, y: 0, rarity: 0 };
   const full: GameEvents['backpack:full'] = { capacity: 0 };
   const coinsEv: GameEvents['coins:changed'] = { coins: 0, delta: 0, source: 'sell' };
@@ -96,6 +96,10 @@ export function createEconomy(ctx: Ctx): EconomyApi {
   }
 
   const api: EconomyApi = {
+    update(): void {
+      checkBoost();
+    },
+
     // ---- derived stats ------------------------------------------------------------------
     digPower: () => toolPower(b, ctx.state.tool.tier, ctx.state.tool.level),
     backpackCapacity: () => capacityFor(ctx.state.upgrades.backpack),
@@ -168,6 +172,7 @@ export function createEconomy(ctx: Ctx): EconomyApi {
       collected.goldRush = goldRush;
       collected.value = value;
       collected.layer = layer;
+      collected.lucky = r !== rarity;
       ctx.bus.emit('ore:collected', collected);
       if (r === RARITY.Mythic && !s.happy.mythic) ctx.bus.emit('happytime', { reason: 'mythic' });
       if (bp.count >= cap) {

@@ -183,6 +183,7 @@ export function noopRender(): RenderApi {
     },
     shake: noop,
     focus: noop,
+    cut: noop,
     setScreenFx: noop,
     setCaptureMode: noop,
     createLitMaterial: () => new THREE.MeshLambertMaterial({ vertexColors: true }),
@@ -279,6 +280,7 @@ export function noopEconomy(): EconomyApi {
     applyRebirth: noop,
     offlineEarnings: () => 0,
     debugFillBackpack: noop,
+    update: noop,
   };
 }
 
@@ -394,6 +396,7 @@ export function noopRivals(): RivalsApi {
     advanceOffline: () => [],
     newField: noop,
     setPlayerIdentity: noop,
+    frame: noop,
   };
 }
 

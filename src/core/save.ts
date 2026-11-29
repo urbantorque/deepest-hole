@@ -173,6 +173,7 @@ export function serializeState(state: GameState): string {
     finds: encodeBits(s.finds),
     fossils: encodeBits(fossils),
     rooms: encodeBits(s.rooms),
+    roomsEver: encodeBits(s.roomsEver),
     certificates: s.certificates.slice(),
     geraldSeen: s.geraldSeen,
     layersSeen: encodeBits(s.layersSeen),
@@ -396,6 +397,8 @@ function readCurrent(raw: Raw, nowMs: number): GameState | null {
   const fb = decodeBits(raw.fossils, FOSSIL_SET_COUNT * FOSSIL_PIECES);
   s.fossils = Array.from({ length: FOSSIL_SET_COUNT }, (_, a) => fb.slice(a * FOSSIL_PIECES, (a + 1) * FOSSIL_PIECES));
   s.rooms = decodeBits(raw.rooms, ROOM_IDS.length);
+  // Lifetime rooms (added in Phase 2; older blobs fall back to this field's rooms).
+  s.roomsEver = raw.roomsEver !== undefined ? decodeBits(raw.roomsEver, ROOM_IDS.length) : s.rooms.slice();
   const certs = numArr(raw.certificates) ?? [];
   s.certificates = certs.filter((d) => BALANCE.inspector.certificateDepths.includes(d)).filter((d, i, a) => a.indexOf(d) === i);
   s.geraldSeen = bool(raw.geraldSeen, false);

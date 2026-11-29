@@ -571,6 +571,9 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
       rig.shake(amount, durationS);
     },
 
+    cut(wx: number, wy: number, holdS: number, zoom?: number): void {
+      rig.cut(wx, wy, holdS, zoom ?? 1);
+    },
     focus(wx: number, wy: number, holdS: number, zoom?: number): void {
       rig.focus(wx, wy, holdS, zoom ?? 1);
     },

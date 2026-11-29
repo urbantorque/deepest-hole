@@ -11,7 +11,7 @@ import type { CellInfo } from '../src/core/contracts';
 import { layerOfRow } from '../src/core/field';
 import { SPECIAL, type BreakCause, type LayerId, type RarityId } from '../src/core/ids';
 import { createTestCtx, defaultFakeGen, FakeWorld, noopEconomy } from '../src/core/testing';
-import { createMuseum, roomEverKey } from '../src/museum/museum';
+import { createMuseum } from '../src/museum/museum';
 
 type Spec = Partial<CellInfo>;
 
@@ -155,7 +155,7 @@ describe('Buried Rooms (SPEC §10.3)', () => {
     const p0 = museum.collectionPercent();
     ctx.bus.emit('room:discovered', { roomId: 1, x: 23, y: 121 });
     expect(ctx.state.rooms[1]).toBe(true);
-    expect(ctx.state.hints[roomEverKey(1)]).toBe(true);
+    expect(ctx.state.roomsEver[1]).toBe(true);
     const p1 = museum.collectionPercent();
     expect(p1).toBeGreaterThan(p0);
     // Rebirth resets this field's rooms; the Museum keeps the discovery.

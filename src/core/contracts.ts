@@ -150,6 +150,8 @@ export interface RenderApi {
   shake(amount: number, durationS: number): void;
   /** Temporarily pan the camera to look at a world point (Wendy, rooms). */
   focus(wx: number, wy: number, holdS: number, zoom?: number): void;
+  /** Like focus(), but the camera jumps there at once (cinematic cuts). */
+  cut(wx: number, wy: number, holdS: number, zoom?: number): void;
   /** Heat shimmer 0..1, red rumble vignette 0..1, event tint. */
   setScreenFx(fx: { heat?: number; rumble?: number; tint?: 'none' | 'gold' | 'crystal' }): void;
   setCaptureMode(on: boolean): void;
@@ -337,6 +339,8 @@ export interface EconomyApi {
   offlineEarnings(awayS: number): number;
   /** Debug (__dh.fillBackpack): fill the backpack with Common ore of the current layer. */
   debugFillBackpack(): void;
+  /** Fixed step (after pets.update): exact 2x Ore boost expiry ('oreBoost:changed'). */
+  update(dt: number): void;
 }
 
 export interface SpeciesView {
@@ -473,6 +477,8 @@ export interface RivalsApi extends LeaderboardSource {
   /** New field after rebirth: new crews tuned to the new multiplier. */
   newField(): void;
   setPlayerIdentity(user: PlatformUser | null): void;
+  /** Per render frame: rival shafts, cages and Wendy tunnels animate smoothly (also while paused). */
+  frame(dt: number): void;
 }
 
 export interface EventsApi {
@@ -485,7 +491,8 @@ export interface EventsApi {
   /** Debug: start an event now (runs its normal duration). */
   trigger(kind: EventKind): void;
   /** Wendy's current pass for rendering: progress 0..1 across the field, or null. */
-  wendy(): { y: number; t: number; durationS: number } | null;
+  /** headX = world x of her head (-6 + t * (FIELD_COLS + 12)); always set by the real implementation. */
+  wendy(): { y: number; t: number; durationS: number; headX?: number } | null;
 }
 
 // =====================================================================================
@@ -499,7 +506,7 @@ export interface InspectorApi {
   /** Line currently shown, or null. */
   current(): { key: string; params?: Record<string, string | number>; untilS: number } | null;
   /** Grade a trip (SPEC §11.2). */
-  grade(trip: { depthGained: number; oreValue: number; finds: number }): { grade: Grade; verdictKey: string };
+  grade(trip: { depthGained: number; oreValue: number; finds: number; maxDepth?: number }): { grade: Grade; verdictKey: string };
 }
 
 export interface CharactersApi {

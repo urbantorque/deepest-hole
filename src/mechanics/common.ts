@@ -5,6 +5,7 @@
  * Comparisons use EPS so that "50 ms" at a 60 Hz fixed step lands on exactly the 3rd step and
  * "5 s" on exactly the 300th, regardless of float drift in the accumulated clock.
  */
+import { BALANCE } from '../config/balance';
 
 /** Float tolerance for game-time comparisons (well below one 60 Hz step). */
 export const EPS = 1e-6;
@@ -15,11 +16,11 @@ export const EPS = 1e-6;
  */
 export const LANE_B_TUNING = {
   /** Gas: the player is shoved if within this Chebyshev distance of the blast centre (3x3 + adjacent ring). */
-  gasShoveRange: 2,
+  gasShoveRange: BALANCE.mechanics.gas.shoveRange,
   /** Heat: standing within this Chebyshev distance of a frost geode drains heat at heat.drainPerS. */
-  frostDrainRange: 2,
+  frostDrainRange: BALANCE.mechanics.heat.frostDrainRange,
   /** Rows of the lamp window the "first time a mechanic block is in the lamp" scan checks per step. */
-  firstScanRowsPerStep: 3,
+  firstScanRowsPerStep: BALANCE.mechanics.scan.firstRowsPerStep,
   /** How often the crystal lamp bonus / frost proximity are re-checked (s). */
-  proximityScanS: 0.1,
+  proximityScanS: BALANCE.mechanics.scan.proximityS,
 } as const;

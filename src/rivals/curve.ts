@@ -3,13 +3,14 @@
  * in a field, derived from the SPEC §4 pacing targets (75 m @ ~11 min, 175 m @ ~35 min,
  * 375 m @ ~80 min, 1000 m @ ~4 h; first metres fast for the FTUE, slow growth in the Void).
  * Rival crews follow it x their skill (SPEC §8). Piecewise linear, monotonic, invertible.
- * (CONTRACT_CHANGES: move to BALANCE.rivals.expectedCurve.)
+ * Values: BALANCE.rivals.expectedCurve.
  */
+import { BALANCE } from '../config/balance';
 
 /** Seconds of active play in the field. */
-export const CURVE_T: readonly number[] = [0, 45, 120, 300, 660, 1260, 2100, 3300, 4800, 7200, 10800, 14400, 21600, 36000];
+export const CURVE_T: readonly number[] = BALANCE.rivals.expectedCurve.t;
 /** Expected hole depth (m) at CURVE_T. */
-export const CURVE_D: readonly number[] = [0, 6, 14, 32, 75, 120, 175, 270, 375, 560, 800, 1000, 1150, 1350];
+export const CURVE_D: readonly number[] = BALANCE.rivals.expectedCurve.d;
 const N = CURVE_T.length;
 /** Past the last point (deep Void): keep the last segment's pace. */
 const TAIL_SLOPE = (CURVE_D[N - 1] - CURVE_D[N - 2]) / (CURVE_T[N - 1] - CURVE_T[N - 2]);

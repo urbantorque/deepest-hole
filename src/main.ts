@@ -150,6 +150,7 @@ async function boot(): Promise<void> {
       ctx.player.update(dt);
       ctx.mechanics.update(dt);
       ctx.pets.update(dt);
+      ctx.economy.update(dt);
       ctx.hazard.update(dt);
       ctx.rivals.update(dt);
       ctx.inspector.update(dt);
@@ -166,6 +167,7 @@ async function boot(): Promise<void> {
       const dt = Math.min(0.1, frameMs / 1000);
       ctx.player.interpolate(alpha);
       ctx.characters.update(dt, alpha);
+      ctx.rivals.frame(dt);
       ctx.render.render(alpha, frameMs);
       if (sampleCb) {
         const cb = sampleCb;

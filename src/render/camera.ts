@@ -117,6 +117,13 @@ export class CameraRig {
     this.focusLeft = Math.max(0, holdS);
   }
 
+  /** Instant camera cut to a focus point (no fly-through). */
+  cut(wx: number, wy: number, holdS: number, zoom = 1): void {
+    this.focus(wx, wy, holdS, zoom);
+    this.focusBlend = 1;
+    this.snapNext = true;
+  }
+
   get focusing(): boolean {
     return this.focusLeft > 0 || this.focusBlend > 0.01;
   }

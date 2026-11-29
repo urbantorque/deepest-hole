@@ -73,7 +73,8 @@ describe('A world generation: FTUE guarantees (SPEC §13)', () => {
           n++;
           if (c.ore >= 0) ore++;
         }
-    expect(ore / n).toBeGreaterThan(0.2);
+    // At least the configured dense chance (lane cells; walls are richer still).
+    expect(ore / n).toBeGreaterThan(BALANCE.ftue.denseOreChance * 0.8);
   });
 });
 
