@@ -35,7 +35,7 @@ function literalKeys(src: string): string[] {
  * uses them only behind has() with an existing fallback, so no raw key can reach the screen.
  * Remove an entry once en.ts has it.
  */
-const PENDING_KEYS = new Set<string>(['toast.overtookMany']);
+const PENDING_KEYS = new Set<string>([]);
 
 /** Content keys (Lane F, en.content.ts) that may be built dynamically and are not ours to check here. */
 const CONTENT_PREFIX = /^(insp\.|find\.|fossil\.|room\.|cert\.|grade\.[A-Z]\.)/;

@@ -328,9 +328,10 @@ export const BALANCE = {
     keepBackpackCooldownS: 300,
     hideAfterErrorS: 600,
     midgameMinSessionS: 180,
-    /** Watchdogs for an SDK that never calls back (adStarted / adFinished). */
-    startWatchdogS: 12,
+    /** Safety timeout for an SDK that never calls back: counted from the request, re-armed on adStarted. Late callbacks are still honoured. */
     playWatchdogS: 120,
+    /** Longest wait for hasAdblock() before rewarded buttons may show. */
+    adblockCheckMaxMs: 5000,
   },
 
   /** Platform (SPEC §16): fall back to the mock if SDK init hangs. */

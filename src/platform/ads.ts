@@ -65,14 +65,14 @@ export interface AdsOptions {
   manualInit?: boolean;
 }
 
-/** Long safety timeout (BALANCE.ads.playWatchdogS, 120 s). BALANCE.ads.startWatchdogS is no longer used. */
+/** Long safety timeout (BALANCE.ads.playWatchdogS, 120 s). */
 export const AD_SAFETY_MS = BALANCE.ads.playWatchdogS * 1000;
 /** A skip-ride offer needs at least this much ride left to be worth showing. */
 const SKIP_RIDE_MIN_LEFT_S = 0.5;
 /** 'ads:hiddenChanged'.until while ads are off for the whole session. */
 const FOREVER = Number.POSITIVE_INFINITY;
 /** Longest wait for a hasAdblock() answer before rewarded buttons may show (lane-local tunable). */
-export const ADBLOCK_CHECK_MAX_MS = 5000;
+export const ADBLOCK_CHECK_MAX_MS = BALANCE.ads.adblockCheckMaxMs;
 
 export interface AdsImpl extends AdsApi {
   /** Check hasAdblock() (runs automatically one microtask after creation). */
