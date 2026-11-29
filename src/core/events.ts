@@ -1,0 +1,235 @@
+/**
+ * Typed event bus (lead-owned). Every cross-module notification goes through here.
+ *
+ * Rules (ARCHITECTURE.md §Events):
+ *  - Emitters MAY reuse payload objects (zero-alloc hot paths). Listeners must copy anything
+ *    they keep beyond the call.
+ *  - Listeners must not throw; the bus catches and logs so one lane cannot crash another.
+ *  - Adding an event or a payload field = contract change (CONTRACT_CHANGES.md).
+ */
+import type {
+  AbilityId,
+  BreakCause,
+  EggKind,
+  EventKind,
+  Grade,
+  LayerId,
+  MechanicId,
+  MutationId,
+  PanelId,
+  RarityId,
+  RewardedPlacement,
+  SpecialId,
+  UpgradeKind,
+} from './ids';
+
+/** Snapshot of the broken cell, taken before it was cleared. */
+export interface BrokenCell {
+  x: number;
+  y: number;
+  layer: LayerId;
+  wall: boolean;
+  special: SpecialId;
+  /** Ore rarity or -1. */
+  ore: number;
+  crystalColor: number;
+  faultId: number;
+  findId: number;
+  fossilSet: number;
+  fossilPiece: number;
+  roomId: number;
+  cause: BreakCause;
+}
+
+export type CoinSource =
+  | 'sell'
+  | 'pot'
+  | 'chest'
+  | 'overtake'
+  | 'duplicate'
+  | 'offline'
+  | 'grant'
+  | 'refund'
+  | 'oreBoostCoin';
+
+export interface GameEvents {
+  // ---- digging / world --------------------------------------------------------------
+  /** A dig hit landed (for crack stages, dig-hit sfx). progress 0..1. */
+  'block:hit': { x: number; y: number; layer: LayerId; progress: number; hp: number };
+  'block:broken': BrokenCell;
+  /** Cells changed in bulk (load, rebirth, debug setDepth): renderers should rebuild. */
+  'world:reset': { fieldNumber: number };
+  /** Ore left its block without the block breaking (Void drift, Magnet pet). */
+  'ore:pulled': { x: number; y: number; rarity: RarityId; cause: 'void' | 'magnet' };
+
+  // ---- economy ------------------------------------------------------------------------
+  'ore:collected': {
+    x: number;
+    y: number;
+    rarity: RarityId;
+    mutation: MutationId;
+    goldRush: boolean;
+    value: number;
+    layer: LayerId;
+  };
+  'ore:lost': { x: number; y: number; rarity: RarityId };
+  'backpack:full': { capacity: number };
+  'coins:changed': { coins: number; delta: number; source: CoinSource | 'spend'; x?: number; y?: number };
+  sell: { amount: number; count: number };
+  purchase: { item: 'tool' | UpgradeKind | 'egg'; level: number; cost: number };
+
+  // ---- player / movement ----------------------------------------------------------------
+  /** Player row changed (fires on every row change, cheap payload). depth in metres. */
+  'depth:changed': { depth: number; row: number };
+  'depth:record': { depth: number; previous: number };
+  'layer:entered': { layer: LayerId; first: boolean };
+  /** First time a signature mechanic block comes into view or is broken (hint + inspector). */
+  'mechanic:first': { mechanic: MechanicId };
+  'player:moved': { x: number; y: number };
+  'player:shoved': { fromX: number; toX: number; y: number };
+  'player:digStart': Record<string, never>;
+  'player:idle': { seconds: number };
+
+  // ---- lift (SPEC §5) -------------------------------------------------------------------
+  'lift:called': { fromDepth: number };
+  'lift:rideStart': { dir: 'up' | 'down'; durationS: number };
+  'lift:rideSkipped': { dir: 'up' | 'down' };
+  'lift:arrived': { where: 'surface' | 'depth'; depth: number };
+  /** Miner finished auto-walking to the sell stand. tripSummary feeds the Hole Grade. */
+  'surface:arrived': { depthGained: number; oreValue: number; finds: number; maxDepth: number };
+  /** Grade stamp finished animating (UI emits). Ads may run a midgame now. */
+  'grade:done': Record<string, never>;
+  /** Safe to open the hub (after the midgame, if any). */
+  'surface:ready': Record<string, never>;
+  'surface:left': Record<string, never>;
+
+  // ---- signature mechanics (SPEC §3.1) ------------------------------------------------------
+  'worm:boost': { x: number; y: number; durationS: number };
+  'pot:burst': { x: number; y: number; coins: number };
+  'fault:chain': { faultId: number; cells: number };
+  'fault:ripple': { x: number; y: number; index: number };
+  'gas:fuse': { x: number; y: number; fuseS: number };
+  'gas:blast': { x: number; y: number; cleared: number };
+  combo: { color: number; mult: number; step: number };
+  'combo:end': { mult: number };
+  'heat:full': Record<string, never>;
+  'heat:cooled': { by: 'frost' | 'surface' | 'drain' };
+  'void:float': { x: number; y: number };
+  'phase:blocked': { x: number; y: number };
+
+  // ---- hazard (SPEC §6) ---------------------------------------------------------------------
+  'rumble:start': { warnS: number };
+  'rumble:escaped': Record<string, never>;
+  /** Cave-in happened; backpack at risk. guard=true means a Guard pet absorbed it (no panel). */
+  'cavein': { backpackValue: number; guard: boolean };
+  'cavein:resolved': { kept: boolean; via: 'ad' | 'coins' | 'guard' | 'none' };
+
+  // ---- pets & eggs (SPEC §7) ------------------------------------------------------------------
+  'egg:found': { x: number; y: number; kind: EggKind };
+  'egg:bought': { kind: EggKind };
+  'hatch:start': { eggId: number; kind: EggKind };
+  'pet:hatched': { petId: number; species: number; rarity: number };
+  'pet:equipped': { petId: number; slot: number };
+  'pet:ability': { petId: number; ability: AbilityId; x: number; y: number };
+  'offline:earnings': { coins: number; awayS: number; cappedS: number; passedBy: string[] };
+  'offline:collected': { coins: number; doubled: boolean };
+
+  // ---- discoveries (SPEC §10) ---------------------------------------------------------------
+  'find:found': { id: number; duplicate: boolean; coins: number; x: number; y: number };
+  'fossil:found': { set: number; piece: number; duplicate: boolean; coins: number };
+  'fossil:setComplete': { set: number };
+  'room:discovered': { roomId: number; x: number; y: number };
+  'room:chest': { roomId: number; coins: number; ore: number };
+  certificate: { depth: number };
+
+  // ---- characters (SPEC §11-12) --------------------------------------------------------------
+  'inspector:say': { key: string; trigger: string; priority: boolean };
+  'grade:stamped': { grade: Grade; verdictKey: string };
+  'gerald:seen': Record<string, never>;
+  'gerald:snore': { strength: number };
+  'gerald:knock': { strength: number; synced: boolean };
+  'rebirth:request': Record<string, never>;
+  'rebirth:cinematicStart': Record<string, never>;
+  'rebirth:done': { rebirths: number; fieldNumber: number };
+
+  // ---- rivals & events (SPEC §8-9) ------------------------------------------------------------
+  'rival:overtake': { crewId: number; byPlayer: boolean; bonus: number };
+  'event:start': { kind: EventKind; endsAt: number };
+  'event:end': { kind: EventKind };
+  /** Wendy begins her pass. y = top row of her 2-row tunnel. */
+  'wendy:start': { y: number; durationS: number };
+  'wendy:end': { y: number; cleared: number };
+
+  // ---- ui / platform -------------------------------------------------------------------
+  'ui:panel': { panel: PanelId; open: boolean };
+  'hint:show': { id: string };
+  'hint:hide': { id: string };
+  toast: { key: string; params?: Record<string, string | number>; tone?: 'info' | 'good' | 'epic' | 'warn' };
+  'ad:requested': { type: 'midgame' | 'rewarded'; placement?: RewardedPlacement };
+  'ad:started': { type: 'midgame' | 'rewarded' };
+  'ad:finished': { type: 'midgame' | 'rewarded'; placement?: RewardedPlacement; rewarded: boolean };
+  'ad:error': { type: 'midgame' | 'rewarded'; placement?: RewardedPlacement; code: string };
+  'ads:hiddenChanged': { hidden: boolean; until: number };
+  'reward:granted': { placement: RewardedPlacement };
+  'oreBoost:changed': { active: boolean; until: number };
+  happytime: { reason: 'mythic' | 'fossilSet' | 'rebirth' | 'motherLode' };
+  'save:request': { reason: string; immediate?: boolean };
+  'audio:muted': { muted: boolean };
+  'game:paused': { paused: boolean; reason: string };
+}
+
+export type EventName = keyof GameEvents;
+export type Listener<K extends EventName> = (payload: GameEvents[K]) => void;
+
+export class EventBus {
+  private map = new Map<EventName, Listener<never>[]>();
+  /** Set by tests to rethrow listener errors instead of logging them. */
+  strict = false;
+
+  on<K extends EventName>(name: K, fn: Listener<K>): () => void {
+    let arr = this.map.get(name);
+    if (!arr) this.map.set(name, (arr = []));
+    arr.push(fn as Listener<never>);
+    return () => this.off(name, fn);
+  }
+
+  once<K extends EventName>(name: K, fn: Listener<K>): () => void {
+    const off = this.on(name, (p) => {
+      off();
+      fn(p);
+    });
+    return off;
+  }
+
+  off<K extends EventName>(name: K, fn: Listener<K>): void {
+    const arr = this.map.get(name);
+    if (!arr) return;
+    const i = arr.indexOf(fn as Listener<never>);
+    if (i >= 0) arr.splice(i, 1);
+  }
+
+  emit<K extends EventName>(name: K, payload: GameEvents[K]): void {
+    const arr = this.map.get(name);
+    if (!arr || arr.length === 0) return;
+    // Iterate a stable length: listeners added during emit run next time.
+    for (let i = 0, n = arr.length; i < n && i < arr.length; i++) {
+      const fn = arr[i] as unknown as Listener<K>;
+      if (this.strict) fn(payload);
+      else {
+        try {
+          fn(payload);
+        } catch (err) {
+          console.error(`[bus] listener for "${name}" threw`, err);
+        }
+      }
+    }
+  }
+
+  listenerCount(name: EventName): number {
+    return this.map.get(name)?.length ?? 0;
+  }
+
+  clear(): void {
+    this.map.clear();
+  }
+}

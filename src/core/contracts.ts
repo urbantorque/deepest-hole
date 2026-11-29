@@ -1,0 +1,549 @@
+/**
+ * System contracts (lead-owned). Every lane implements its interfaces here and talks to other
+ * lanes ONLY through these (and the event bus in events.ts). See ARCHITECTURE.md.
+ * Changing anything here = write the request to CONTRACT_CHANGES.md; the lead applies it.
+ */
+import type * as THREE from 'three';
+import type { GameState, PetInstance } from './state';
+import type {
+  AbilityId,
+  BreakCause,
+  EggKind,
+  EventKind,
+  Grade,
+  LayerId,
+  MutationId,
+  PanelId,
+  RarityId,
+  RewardedPlacement,
+  SpecialId,
+  UpgradeKind,
+} from './ids';
+
+// =====================================================================================
+// Lane A: world (src/world)
+// =====================================================================================
+
+/** Full description of one cell. Filled into a caller-owned object (zero alloc). */
+export interface CellInfo {
+  x: number;
+  y: number;
+  /** Solid right now (generation, minus dug cells, rooms' air, Gerald's cavern). */
+  solid: boolean;
+  layer: LayerId;
+  /** Effective HP (layer hp x wall mult x Void growth). 0 for air. */
+  hp: number;
+  /** Field wall/edge column (2x HP, more ore). */
+  wall: boolean;
+  /** Inside the player's diggable area (lane + both walls, y >= 0). */
+  diggable: boolean;
+  special: SpecialId;
+  /** Ore rarity 0..6, or -1. Crystal specials always carry ore. */
+  ore: number;
+  /** 0..3 for Crystal specials, else -1. */
+  crystalColor: number;
+  /** Fault line id for Fault specials, else -1. */
+  faultId: number;
+  /** Weird Find index 0..39 for Find specials, else -1. */
+  findId: number;
+  fossilSet: number;
+  fossilPiece: number;
+  /** Room index (ROOM_IDS) for cells inside a room footprint (shell, air, chest), else -1. */
+  roomId: number;
+  /** 0..1 per-block colour variation. */
+  tint: number;
+}
+
+export function emptyCell(): CellInfo {
+  return {
+    x: 0, y: 0, solid: false, layer: 0, hp: 0, wall: false, diggable: false, special: 0, ore: -1,
+    crystalColor: -1, faultId: -1, findId: -1, fossilSet: -1, fossilPiece: -1, roomId: -1, tint: 0,
+  };
+}
+
+export interface RoomPlacement {
+  roomId: number;
+  /** Top-left cell of the 7x5 footprint. */
+  x0: number;
+  y0: number;
+  w: number;
+  h: number;
+}
+
+export interface FindPlacement {
+  findId: number;
+  x: number;
+  y: number;
+}
+
+export interface WorldApi {
+  readonly seed: number;
+  readonly fieldNumber: number;
+  /** Fill `out` with cell (x, y) as it is now (generation + dug + oreTaken). Zero-alloc. */
+  getCell(x: number, y: number, out: CellInfo): CellInfo;
+  /** Fast solidity test. y < 0 is air (sky/surface). Outside the field: solid. */
+  isSolid(x: number, y: number): boolean;
+  /** Effective HP of the cell (0 if air). */
+  hpAt(x: number, y: number): number;
+  /**
+   * Break a solid cell INSIDE the diggable area: marks it dug and emits 'block:broken' with the
+   * pre-break snapshot. Returns false (and does nothing) for air, out-of-area or bedrock cells.
+   * Every clearing effect (chains, blasts, pets, Wendy) goes through this, so clamping is central.
+   * It does NOT check phasing (callers that care ask mechanics.isPhased first).
+   */
+  breakCell(x: number, y: number, cause: BreakCause): boolean;
+  /** Pull ore out of a solid cell without breaking it (Void drift, Magnet). Returns rarity or -1. Emits 'ore:pulled'. */
+  pullOre(x: number, y: number, cause: 'void' | 'magnet'): number;
+  /** Cells of a fault line as flat [x0, y0, x1, y1, ...] into `out` (cleared first). Returns cell count. */
+  faultLineCells(faultId: number, out: number[]): number;
+  /**
+   * Nearest solid cell within `radius` (Euclidean, in cells) of (x, y) matching `filter`, restricted
+   * to the diggable area. Writes into out and returns true, or false if none.
+   *  - 'rarePlus': Rare+ ore, a Find, a FossilPiece or a FossilEgg (Sniffer, dark glints)
+   *  - 'ore': any ore
+   *  - 'crystal': Crystal special
+   */
+  findNearest(x: number, y: number, radius: number, filter: 'rarePlus' | 'ore' | 'crystal', out: { x: number; y: number }): boolean;
+  /** Room footprints for this field (deterministic). */
+  rooms(): readonly RoomPlacement[];
+  /** Weird Find positions for this field (deterministic, all reachable). */
+  finds(): readonly FindPlacement[];
+  /** Fossil piece positions [set][piece] -> cell. */
+  fossilCells(): readonly { set: number; piece: number; x: number; y: number }[];
+  /** Fossil egg positions. */
+  fossilEggCells(): readonly { x: number; y: number }[];
+  /** Pickups (Wendy's castings). Stored in state.pickups. */
+  addPickup(x: number, y: number, rarity: RarityId): void;
+  /** Remove and return the pickup rarity at (x, y), or -1. */
+  takePickup(x: number, y: number): number;
+  /** Switch to a new field (rebirth) or reload after state replacement. Emits 'world:reset'. */
+  reset(fieldNumber: number): void;
+}
+
+// =====================================================================================
+// Lane A: render (src/render)
+// =====================================================================================
+
+export interface ParticlesApi {
+  /** Debris in a block's colour. World coords (cell centre = x+0.5, -(y+0.5)). */
+  burst(wx: number, wy: number, color: number, count: number, speed?: number): void;
+  sparkle(wx: number, wy: number, color: number, count?: number): void;
+  /** Gold/crystal particles drifting across the view (events). */
+  ambient(kind: 'gold' | 'crystal' | 'dust' | 'none'): void;
+  poof(wx: number, wy: number): void;
+  trail(wx: number, wy: number, color: number): void;
+}
+
+export interface RenderApi {
+  readonly scene: THREE.Scene;
+  readonly camera: THREE.PerspectiveCamera;
+  readonly particles: ParticlesApi;
+  /** Current lamp centre (world units) and radius in cells, updated each frame. */
+  readonly lamp: { x: number; y: number; radius: number };
+  init(canvas: HTMLCanvasElement): void;
+  render(alpha: number, frameMs: number): void;
+  resize(): void;
+  /** Project world (wx, wy, wz=0.5) to CSS px relative to the canvas. Returns false if behind/off-screen. */
+  worldToScreen(wx: number, wy: number, out: { x: number; y: number }): boolean;
+  /** Cell under a CSS-pixel point on the cut plane. */
+  screenToCell(px: number, py: number, out: { x: number; y: number }): void;
+  shake(amount: number, durationS: number): void;
+  /** Temporarily pan the camera to look at a world point (Wendy, rooms). */
+  focus(wx: number, wy: number, holdS: number, zoom?: number): void;
+  /** Heat shimmer 0..1, red rumble vignette 0..1, event tint. */
+  setScreenFx(fx: { heat?: number; rumble?: number; tint?: 'none' | 'gold' | 'crystal' }): void;
+  setCaptureMode(on: boolean): void;
+  /** A vertex-colour Lambert material that also darkens outside the lamp radius (characters, props). */
+  createLitMaterial(opts?: { emissive?: number; transparent?: boolean }): THREE.Material;
+  stats(): { drawCalls: number; triangles: number; dpr: number; chunks: number };
+}
+
+// =====================================================================================
+// Lane B: player, input, mechanics, hazard (src/player, src/input, src/mechanics)
+// =====================================================================================
+
+export type PlayerMode = 'idle' | 'walk' | 'dig' | 'fall' | 'float' | 'lift' | 'autoWalk' | 'frozen';
+
+export interface LiftView {
+  state: 'none' | 'up' | 'down';
+  /** 0..1 progress of the current ride. */
+  t: number;
+  durationS: number;
+  /** World-space y of the cage (for render). */
+  cageY: number;
+  /** Seconds left on the current ride. */
+  remainingS: number;
+}
+
+export interface PlayerApi {
+  /** Current cell. */
+  readonly x: number;
+  readonly y: number;
+  /** Interpolated world-space centre for rendering (updated by interpolate()). */
+  readonly renderX: number;
+  readonly renderY: number;
+  readonly facing: -1 | 1;
+  readonly mode: PlayerMode;
+  readonly atSurface: boolean;
+  /** Cell being dug and its progress 0..1, or null. */
+  readonly digTarget: { x: number; y: number; progress: number } | null;
+  readonly lift: LiftView;
+  /** Displayed depth in metres (0 at surface). */
+  depth(): number;
+  update(dt: number): void;
+  interpolate(alpha: number): void;
+  /** Call the lift from underground (instant cage, then ride up). False if not possible. */
+  callLift(): boolean;
+  /** Ride from the surface back down to the return point. */
+  rideDown(): boolean;
+  /** Finish the current ride instantly (rewarded Skip ride). */
+  skipRide(): void;
+  /** Gas-blast shove one cell sideways if free. */
+  shove(dir: -1 | 1): void;
+  /** Debug/rebirth: place the player at a cell (clears needed cells via world when debug). */
+  teleport(x: number, y: number): void;
+  /** Freeze control (cinematics, cave-in). */
+  setFrozen(on: boolean): void;
+}
+
+export interface InputState {
+  /** Space/S held, or touch-hold on the playfield. */
+  digDown: boolean;
+  left: boolean;
+  right: boolean;
+  /** Up arrow / float button held (Void float). */
+  up: boolean;
+  /** Mouse held on an adjacent block: target cell, or null. */
+  pointerCell: { x: number; y: number } | null;
+  pointerHeld: boolean;
+}
+
+export interface InputApi {
+  readonly state: InputState;
+  readonly isTouch: boolean;
+  /** Game seconds of the last player input (idle detection). */
+  readonly lastActivityS: number;
+  init(canvas: HTMLElement): void;
+  /** Called once per fixed step before player.update. */
+  update(): void;
+  /** True once per press of E/Up/lift button (edge). */
+  consumeLift(): boolean;
+  /** UI virtual buttons (touch ◀ ▶, lift, ▲ float). */
+  setVirtual(button: 'left' | 'right' | 'lift' | 'up' | 'dig', down: boolean): void;
+  /** Disable all input (ads, full panels, cinematics). Releases held keys. */
+  setEnabled(on: boolean): void;
+}
+
+export interface ComboView {
+  mult: number;
+  count: number;
+  color: number;
+  /** Seconds before the combo resets (0 = none). */
+  timeLeft: number;
+}
+
+export interface MechanicsApi {
+  update(dt: number): void;
+  /** Multiplier on dig speed: worm boost (1.5) x heat slow (0.5). */
+  digSpeedMult(): number;
+  wormBoostLeft(): number;
+  /** Magma heat 0..1 (0 outside Magma). */
+  heat01(): number;
+  heatSlowed(): boolean;
+  combo(): ComboView;
+  /** Called by economy exactly once per Crystal block break; updates the combo and returns the value multiplier. */
+  onCrystalBroken(color: number): number;
+  /** Extra lamp radius from standing next to crystal clusters. */
+  lampBonus(): number;
+  /** Void phasing: true while the cell is translucent and unbreakable. */
+  isPhased(x: number, y: number): boolean;
+  /** Active gas fuses (render hiss / UI). */
+  readonly fuses: readonly { x: number; y: number; t: number }[];
+}
+
+export type HazardState = 'none' | 'warning' | 'caveIn';
+
+export interface HazardApi {
+  readonly state: HazardState;
+  /** Seconds left in the rumble warning. */
+  warnLeft(): number;
+  update(dt: number): void;
+  /** Coins needed to keep the backpack (30% of its value). */
+  keepCost(): number;
+  /** Resolve the cave-in panel. 'ad' only after the reward was granted. */
+  resolveCaveIn(via: 'ad' | 'coins' | 'none'): void;
+  /** Debug: force a rumble now. */
+  forceRumble(): void;
+}
+
+// =====================================================================================
+// Lane C: economy, pets, save (src/economy, src/pets, src/core/save.ts)
+// =====================================================================================
+
+export interface ShopItemView {
+  kind: 'tool' | UpgradeKind;
+  /** i18n key for the name. */
+  nameKey: string;
+  level: number;
+  maxed: boolean;
+  locked: boolean;
+  cost: number;
+  affordable: boolean;
+  /** Current and next effect values (for "3 → 4" display). */
+  current: number;
+  next: number;
+}
+
+export interface EconomyApi {
+  // derived stats
+  digPower(): number;
+  backpackCapacity(): number;
+  liftSpeed(): number;
+  /** Ride duration for a given depth: depth / speed, capped at 25 s (SPEC §5). */
+  rideSeconds(depthM: number): number;
+  lampRadius(): number;
+  luck(): number;
+  /** 0..1 reduction of rumble chance. */
+  rumbleReduction(): number;
+  /** Multiplier on Magma heat gain (Cooling Suit + Cooler pets). */
+  heatGainMult(): number;
+  offlineCapS(): number;
+  /** Permanent ore value multiplier (rebirths + fossil sets). */
+  permanentMult(): number;
+  oreBoostActive(): boolean;
+  /** Value of one ore (rarity, layer, mutation, goldRush, combo, boosts). */
+  oreValue(rarity: RarityId, layer: LayerId, mutation: MutationId, goldRush: boolean, extraMult?: number): number;
+  /** Rough coins/second the player is earning now (rewarded coin alternatives). */
+  earningRatePerS(): number;
+  // actions
+  /** Put ore in the backpack (rolls mutation). Emits ore:collected or ore:lost (+ backpack:full). */
+  collectOre(x: number, y: number, rarity: RarityId, layer: LayerId, extraMult?: number): boolean;
+  addCoins(amount: number, source: import('./events').CoinSource, x?: number, y?: number): void;
+  /** Returns false if not enough coins. */
+  spend(amount: number): boolean;
+  /** Sell the whole backpack. Returns coins gained. */
+  sellAll(): number;
+  /** Drop the backpack (cave-in let go). */
+  clearBackpack(): void;
+  shopItems(): ShopItemView[];
+  /** Buy the next level/tier of a shop item. */
+  buy(kind: 'tool' | UpgradeKind): boolean;
+  /** Start the 2x Ore boost (rewarded or coin alternative). */
+  startOreBoost(): void;
+  oreBoostCoinCost(): number;
+  /** Rebirth maths: reset per SPEC §12 (coins, tools, upgrades, depth). */
+  applyRebirth(): void;
+  /** Offline earnings for `awayS` (already capped). */
+  offlineEarnings(awayS: number): number;
+  /** Debug (__dh.fillBackpack): fill the backpack with Common ore of the current layer. */
+  debugFillBackpack(): void;
+}
+
+export interface SpeciesView {
+  index: number;
+  key: string;
+  ability: AbilityId;
+  egg: EggKind;
+  color: number;
+}
+
+export interface PetsApi {
+  update(dt: number): void;
+  equippedPets(): readonly PetInstance[];
+  /** Sum of rarity strength of equipped pets with `ability` (0 if none). */
+  strength(ability: AbilityId): number;
+  /** Sniffer arrow target (cell), or null. */
+  sniffTarget(): { x: number; y: number } | null;
+  guardReady(): boolean;
+  /** Use the Guard (absorbs a cave-in). Returns false if not ready. */
+  consumeGuard(): boolean;
+  species(index: number): SpeciesView;
+  eggPrice(kind: EggKind): number;
+  eggUnlocked(kind: EggKind): boolean;
+  buyEgg(kind: EggKind): boolean;
+  /** Hatch an owned egg: picks species/rarity, emits pet:hatched. */
+  hatch(eggId: number): PetInstance | null;
+  equip(petId: number, slot: number): boolean;
+  unequip(slot: number): void;
+  /** Coins per second all equipped pets earn offline at the current layer. */
+  offlineRatePerS(): number;
+}
+
+export interface SaveApi {
+  /** Read + migrate + validate from Platform.data. Corrupt -> backup key + null. */
+  load(): GameState | null;
+  /** Write now (throttled internally to at most once per 500 ms unless immediate). */
+  save(reason: string, immediate?: boolean): void;
+  /** Bytes of the last written blob. */
+  readonly lastBytes: number;
+  update(dt: number): void;
+}
+
+// =====================================================================================
+// Lane E: platform, ads, gameplay gate, rivals, events (src/platform, src/rivals, src/events)
+// =====================================================================================
+
+export interface AdCallbacks {
+  adStarted?: () => void;
+  adFinished?: () => void;
+  adError?: (error: { code: string; message?: string }) => void;
+}
+
+export interface PlatformUser {
+  username: string;
+  avatarUrl: string | null;
+}
+
+/** Everything that touches window.CrazyGames goes through this (SPEC §16). */
+export interface Platform {
+  readonly kind: 'crazy' | 'mock';
+  /** 'local' | 'crazygames' | 'disabled' | 'mock' */
+  readonly environment: string;
+  init(): Promise<void>;
+  loadingStart(): void;
+  loadingStop(): void;
+  gameplayStart(): void;
+  gameplayStop(): void;
+  happytime(): void;
+  requestAd(type: 'midgame' | 'rewarded', cb: AdCallbacks): void;
+  hasAdblock(): Promise<boolean>;
+  readonly data: { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void };
+  getUser(): Promise<PlatformUser | null>;
+  /** user.systemInfo.locale or navigator.language, e.g. 'en-US'. */
+  locale(): string;
+  deviceType(): 'desktop' | 'tablet' | 'mobile';
+  /** CrazyGames settings.muteAudio (takes priority over the in-game toggle). */
+  platformMuted(): boolean;
+  onPlatformMuteChange(fn: (muted: boolean) => void): void;
+}
+
+export interface GameplayApi {
+  /** Add a reason gameplay is stopped (panel, ad, cinematic, hidden). Calls gameplayStop once. */
+  block(reason: string): void;
+  /** Remove a reason; when none remain, calls gameplayStart once. */
+  unblock(reason: string): void;
+  readonly active: boolean;
+  /** Mark that first gameplay has begun (after loadingStop). */
+  begin(): void;
+}
+
+export interface AdsApi {
+  /** True between request and finish/error: simulation paused, input blocked, spinner shown. */
+  readonly busy: boolean;
+  /** Should the UI show this rewarded button right now? (cooldowns, hidden after error/adblock) */
+  rewardedVisible(placement: RewardedPlacement): boolean;
+  /** Seconds until the placement is offered again (0 if ready). */
+  cooldownLeftS(placement: RewardedPlacement): number;
+  /** Ads are hidden (error/adblock) -> show the short inline notice next to coin alternatives. */
+  readonly adsHidden: boolean;
+  /** Request a rewarded ad. onReward runs ONLY inside adFinished. onNoReward on error. */
+  requestRewarded(placement: RewardedPlacement, onReward: () => void, onNoReward?: (code: string) => void): void;
+  /** Debug/e2e: make every ad call error (Basic Launch path). */
+  forceErrors(on: boolean): void;
+}
+
+export interface BoardRow {
+  /** -1 for the player, else rival index 0..6. */
+  id: number;
+  name: string;
+  avatarUrl: string | null;
+  depth: number;
+  isPlayer: boolean;
+  isNemesis: boolean;
+  /** Crew badge colour / lane. */
+  color: number;
+  lane: number;
+  rebirths: number;
+}
+
+/** A real backend can replace the AI later (SPEC §8). */
+export interface LeaderboardSource {
+  rows(): readonly BoardRow[];
+  update(dt: number): void;
+}
+
+export interface RivalsApi extends LeaderboardSource {
+  /** Depth (m) of rival i (0..6, RIVAL_LANES order). */
+  depthOf(i: number): number;
+  laneOf(i: number): number;
+  nameOf(i: number): string;
+  readonly nemesis: number;
+  /** Advance rivals for offline time; returns names of crews that passed the player. */
+  advanceOffline(awayS: number): string[];
+  /** New field after rebirth: new crews tuned to the new multiplier. */
+  newField(): void;
+  setPlayerIdentity(user: PlatformUser | null): void;
+}
+
+export interface EventsApi {
+  update(dt: number): void;
+  /** Live event, or null. */
+  active(): { kind: EventKind; endsAt: number } | null;
+  /** Next scheduled event and its wall-clock start. */
+  next(): { kind: EventKind; startsAt: number };
+  isActive(kind: EventKind): boolean;
+  /** Debug: start an event now (runs its normal duration). */
+  trigger(kind: EventKind): void;
+  /** Wendy's current pass for rendering: progress 0..1 across the field, or null. */
+  wendy(): { y: number; t: number; durationS: number } | null;
+}
+
+// =====================================================================================
+// Lane F: characters, inspector, museum (src/characters, src/museum, src/content)
+// =====================================================================================
+
+export interface InspectorApi {
+  update(dt: number): void;
+  /** Queue a trigger (e.g. 'firstDig', 'layer.stone'). Returns true if a line was spoken. */
+  trigger(trigger: string, opts?: { priority?: boolean; params?: Record<string, string | number> }): boolean;
+  /** Line currently shown, or null. */
+  current(): { key: string; params?: Record<string, string | number>; untilS: number } | null;
+  /** Grade a trip (SPEC §11.2). */
+  grade(trip: { depthGained: number; oreValue: number; finds: number }): { grade: Grade; verdictKey: string };
+}
+
+export interface CharactersApi {
+  init(): void;
+  /** Per render frame. */
+  update(dt: number, alpha: number): void;
+  /** Rebirth cinematic running (skippable). */
+  readonly cinematic: boolean;
+  skipCinematic(): void;
+}
+
+export interface MuseumApi {
+  init(): void;
+  /** 0..100 total collection % (finds, fossils, rooms, certificates). */
+  collectionPercent(): number;
+  update(dt: number): void;
+  /** Debug (__dh.spawnFind): award find `findId` as if dug at the player's cell. */
+  grantFind(findId: number): void;
+}
+
+// =====================================================================================
+// Lane D: ui, audio (src/ui, src/audio)
+// =====================================================================================
+
+export interface UiApi {
+  init(root: HTMLElement): void;
+  /** Called every render frame; implementation throttles DOM writes to <= 10 Hz. */
+  update(dt: number): void;
+  openPanel(panel: PanelId): void;
+  closePanel(panel: PanelId): void;
+  /** Any full panel open (gameplay stopped)? */
+  isFullPanelOpen(): boolean;
+  /** Spinner + input block while an ad is pending. */
+  setAdBusy(on: boolean): void;
+  setCaptureMode(on: boolean): void;
+}
+
+export interface AudioApi {
+  init(): void;
+  /** Resume the AudioContext from a user gesture. */
+  unlock(): void;
+  readonly muted: boolean;
+  setMuted(on: boolean): void;
+  /** Mute while an ad plays (only on adStarted). */
+  setAdMuted(on: boolean): void;
+  update(dt: number): void;
+}

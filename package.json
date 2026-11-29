@@ -1,0 +1,29 @@
+{
+  "name": "deepest-hole",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Deepest Hole: a cutaway dig simulator for CrazyGames.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "sim": "node tools/run-ts.mjs tools/sim.ts",
+    "build": "vite build",
+    "size": "node tools/size.mjs",
+    "e2e": "playwright test",
+    "package": "node tools/package.mjs",
+    "compliance": "node tools/compliance.mjs",
+    "verify": "node tools/verify.mjs"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.56.1",
+    "@types/three": "0.187.0",
+    "fflate": "0.8.3",
+    "typescript": "7.0.2",
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
+  }
+}

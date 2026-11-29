@@ -1,0 +1,197 @@
+# Deepest Hole: Architecture
+
+This is the contract between the lanes (SPEC §0.2). `SPEC.md` is the source of truth for *what*;
+this file says *who* and *how modules talk*. Code-level contracts live in:
+
+| File | What it fixes |
+|---|---|
+| `src/core/contracts.ts` | Every system interface (`WorldApi`, `RenderApi`, `PlayerApi`, …, `Platform`) |
+| `src/core/events.ts` | `GameEvents`: every event name and payload, plus the `EventBus` |
+| `src/core/state.ts` | `GameState` (everything saved), `COOLDOWN` keys, content counts |
+| `src/core/context.ts` | `Ctx`: what every system receives |
+| `src/core/ids.ts` | Shared ids: layers, rarities, specials, upgrade kinds, eggs, abilities, events, panels |
+| `src/core/field.ts` | Field geometry, coordinates, layer-of-row, surface prop anchors |
+| `src/config/balance.ts` | Every tunable |
+| `src/core/testing.ts` | Test fakes: `createTestCtx`, `FakeWorld`, `FakePlatform`, no-op systems |
+
+**Changing a contract:** a lane never edits files outside its directories. Write the request (file,
+exact change, why) to `CONTRACT_CHANGES.md`; the lead applies it. Until then, work around it inside
+your lane (e.g. a local helper) and keep the contract compiling.
+
+---
+
+## 1. Module list and ownership
+
+| Lane | Owns (exclusive write access) | Public entry points |
+|---|---|---|
+| **Lead** | `src/main.ts`, `src/core/{context,contracts,events,ids,field,state,dug,rng,time,loop,format,testing}.ts`, `src/config/balance.ts` (structure), `index.html`, configs, `tools/{run-ts,size,package,compliance,verify}.mjs`, `e2e/`, root docs | `boot()` |
+| **A** | `src/world/`, `src/render/` | `createWorld(ctx): WorldApi` (`world/world.ts`), `generateCell(seed,x,y,out)` (`world/generation.ts`), `createRender(ctx): RenderApi` (`render/renderer.ts`) |
+| **B** | `src/player/`, `src/input/`, `src/mechanics/` | `createPlayer` (`player/controller.ts`), `createHazard` (`player/hazard.ts`), `createInput` (`input/input.ts`), `createMechanics` (`mechanics/mechanics.ts`) |
+| **C** | `src/economy/`, `src/pets/`, `src/core/save.ts`, `tools/sim.ts`, numeric values in `src/config/balance.ts` | `createEconomy` (`economy/economy.ts`), `createPets` (`pets/pets.ts`), `createSave`, `serializeState`, `deserializeState` (`core/save.ts`), `main()` (`tools/sim.ts`) |
+| **D** | `src/ui/` (except `src/ui/i18n/en.content.ts`), `src/audio/` | `createUi` (`ui/ui.ts`), `createAudio` (`audio/audio.ts`), `t()`, `setLocale()` (`ui/i18n/index.ts`) |
+| **E** | `src/platform/`, `src/rivals/`, `src/events/` | `createPlatform()` (`platform/platform.ts`), `createAds`, `createGameplay`, `createRivals`, `createEvents` |
+| **F** | `src/content/`, `src/characters/`, `src/museum/`, `src/ui/i18n/en.content.ts`, `CONTENT.md` | `createInspector` (`characters/inspector.ts`), `createCharacters` (`characters/characters.ts`), `createMuseum` (`museum/museum.ts`) |
+
+Lanes may add any files inside their own directories. Tests go in `tests/<lane-letter>-*.test.ts`
+(e.g. `tests/a-mesher.test.ts`); each lane writes only its own test files.
+
+Data tables other lanes read (keep the exported names and shapes; values/strings are the owner's):
+`src/content/{finds,fossils,rooms,inspector}.ts` (F), `src/pets/species.ts` (C), `src/rivals/crews.ts` (E).
+
+---
+
+## 2. Coordinates and the field
+
+- Field = 58 columns: 2 edge + 8 lanes × 5 + 7 walls × 2 + 2 edge. Player lane = index 3 (“lane 4”), x 23..27.
+- **Diggable area** = x 21..29 (lane + both walls), y ≥ 0: 9 columns = the 9-bit row masks in `state.dug`/`state.oreTaken`.
+- Row `y` spans depth `[y, y+1)` m. Layer of a row = layer whose `startDepth <= y`. Displayed depth = `y + 1` (0 at surface). Surface walk row `y = -1`.
+- World space: cell (x, y) centre = `(x + 0.5, -(y + 0.5), 0)`. Cut plane (front faces) at `z = +0.5`, back wall at `z = -0.5`. Surface props sit at `z < 0` on the lawn (`SURFACE_LAYOUT`).
+- Spawn column `SPAWN_X = 25`. FTUE guarantees (common ore row 2, worm row 4, Rubber Duck row 6, extra ore rows) are in this column (`BALANCE.ftue`).
+- Rival lanes are never stored as cells. Rival shafts are rendered as simple boxes (Lane E).
+- Gerald's cavern: rows `[gerald.cavernTopRow, +cavernRows)` are air across the **whole** field width (generation), so the cavern reads as vast; Gerald sits behind the cut plane.
+
+## 3. Context, boot, step order
+
+`Ctx` (`src/core/context.ts`) holds `state, bus, clock, balance, rng, flags` and every system.
+**Factories** `createX(ctx)` may read `ctx.state`/`ctx.balance` and subscribe to the bus, but must
+not call other systems (they may not exist yet). Calls to other systems happen in handlers,
+`init()`, `update()`. **Always read `ctx.state`** (it is replaced wholesale on load), never cache it.
+
+**Boot** (`src/main.ts`): `createPlatform()` → `loadingStart()` → `setLocale(platform.locale())` →
+`save.load()` (or `createInitialState`) → create systems in this order: gameplay, ads, world, render,
+input, economy, pets, mechanics, hazard, player, rivals, events, inspector, characters, museum, audio,
+ui → `render.init(canvas)`, `input.init(canvas)`, `characters.init()`, `museum.init()`, `audio.init()`,
+`ui.init(#ui)` → offline earnings (`economy.offlineEarnings`, `rivals.advanceOffline` →
+`'offline:earnings'`) → loop start → after the first rendered frame: `loadingStop()`, `gameplay.begin()`.
+
+**Fixed step** (60 Hz, skipped while `ctx.flags.paused`): `clock.advance` → `input.update` →
+`events.update` → `player.update` → `mechanics.update` → `pets.update` → `hazard.update` →
+`rivals.update` → `inspector.update` → `museum.update` → `save.update`.
+
+**Render frame**: `ctx.flags.paused = !gameplay.active` → `player.interpolate(alpha)` →
+`characters.update(dt, alpha)` → `render.render(alpha, frameMs)` → `ui.update(dt)` (≤10 Hz DOM writes
+inside) → `audio.update(dt)`.
+
+**Pausing**: the simulation is paused whenever `GameplayApi` has any block reason: a full panel
+(UI calls `gameplay.block('panel:<id>')` / `unblock`), an ad (`ads` blocks `'ad'`), the rebirth
+cinematic (`characters` blocks `'cinematic'`). While paused, main disables input. Render keeps going
+(menus animate). Timers that must keep running in real time (UI animations, cinematic) use the
+render `dt`. Wall-clock things (events schedule, cooldowns, offline) use `clock.now()`.
+
+## 4. Events (who emits, who listens)
+
+Full payload types: `src/core/events.ts`. Emitters may reuse payload objects; listeners copy.
+
+| Event | Emitter | Main listeners |
+|---|---|---|
+| `block:hit` | B digging | A (crack stage), D (dig-hit sfx) |
+| `block:broken` | A `world.breakCell` (every clear) | C (ore → backpack unless cause wendy/debug; Crystal → `mechanics.onCrystalBroken`; FossilEgg → egg), B (worm, pot, fault chain, gas fuse, frost; hazard roll on cause `dig`), F (find, fossil piece, chest, firstDig line), A (particles, chunk dirty, shake), D (break sfx) |
+| `room:discovered` | A (inside `breakCell` when a RoomWall of a room with `!state.rooms[id]` breaks) | F (sets `state.rooms[id]`, inspector), A (light room, camera nudge), D (sting, note card) |
+| `world:reset` | A `world.reset` | A render (rebuild all), F, E |
+| `ore:pulled` | A `world.pullOre` | C (collects it like a break) |
+| `ore:collected` / `ore:lost` / `backpack:full` | C | D (+value pop, note, toast Epic+, full pulse), F (rareOre line, trip value), A (sparkle) |
+| `coins:changed`, `sell`, `purchase` | C | D (count-up, sfx), C save, F (firstSell) |
+| `depth:changed`, `depth:record`, `layer:entered`, `mechanic:first` | B | D (HUD, banner, hint), F (lines, certificates, Gerald), A (palette), E (rivals) |
+| `lift:*`, `surface:arrived`, `surface:left` | B | D (ride overlay, hub), F (grade), E (rivals' reactions) |
+| `grade:stamped` | F (on `surface:arrived`) | D (stamp animation, then emits `grade:done`) |
+| `grade:done` | D | E ads (midgame if eligible) → emits `surface:ready` |
+| `surface:ready` | E ads | D (opens hub; Pickaxe highlighted first time) |
+| `worm:boost`, `pot:burst`, `fault:*`, `gas:*`, `combo*`, `heat:*`, `void:float`, `phase:blocked` | B | A (fx), D (coins fly, combo counter, sfx), F (lines) |
+| `rumble:*`, `cavein`, `cavein:resolved` | B hazard | D (prompt, panel, sfx), A (shake/dust/vignette), F (lines), E ads (revive offered) |
+| `egg:*`, `hatch:start`, `pet:*`, `offline:*` | C (main emits `offline:earnings` at boot) | D (panels, hatch overlay, return card), F (pet models, lines) |
+| `find:found`, `fossil:*`, `room:chest`, `certificate` | F museum / inspector | D (cards), C save, A (plinth glow) |
+| `inspector:say` | F | D (bubble) |
+| `gerald:*`, `rebirth:*` | F (`rebirth:request` is emitted by D's Rebirth tab) | D, A, E, C |
+| `rival:overtake` | E | D (toast), F (line) |
+| `event:start/end`, `wendy:start/end` | E | A (tint, particles, camera pan), D (chip, sting), F (Wendy model, line) |
+| `ui:panel`, `hint:*`, `toast` | D (anyone may emit `toast`) | E gameplay |
+| `ad:*`, `ads:hiddenChanged`, `reward:granted`, `oreBoost:changed` | E | D, C |
+| `happytime` | C (first Mythic), F (first fossil set, first rebirth) | E (checks `state.happy`, calls `platform.happytime()` once) |
+| `save:request` | anyone | C save |
+
+**Break causes** (`BreakCause`): `dig` (player), `chain` (fault ripple), `blast` (gas), `pet` (Digger),
+`wendy`, `debug` (`__dh.setDepth`). `debug` breaks give nothing and trigger nothing except world/render.
+`wendy` breaks give no ore (her castings are pickups instead) and trigger no mechanics.
+Fault lines do not re-trigger from `chain` breaks.
+
+## 5. Key flows
+
+**Dig**: B finds the target (pointer cell if adjacent, else facing/down), checks `mechanics.isPhased`,
+accumulates damage `digPower × mechanics.digSpeedMult() × dt / hp` (break time floored at 0.08 s),
+emits `block:hit`, keeps partial damage 2 s after release, calls `world.breakCell(x,y,'dig')`.
+
+**Ore value** (C): `base[rarity] × layerMult × mutation × (goldRush ? 2 : 1) × comboMult × permanentMult × (oreBoost ? 2 : 1)`.
+Mutation roll: Rainbow 0.1% → Golden 1% → (Crystal Rain active) Crystal 20%. Luck shifts rarity weights.
+
+**Surface arrival**: B ride ends → `lift:arrived{surface}` → auto-walk to `SURFACE_LAYOUT.sellStandCol`
+→ `surface:arrived{trip summary}` → F `grade:stamped` → D stamp (~1.6 s) → `grade:done` → E midgame if
+eligible (session > 3 min, ≥ 1 full trip, no revive offered and no rewarded watched this trip) →
+`surface:ready` → D opens the hub (full panel). Leaving: hub "Ride down" → `player.rideDown()`, or
+digging down from the surface → B emits `surface:left` and resets `state.trip = newTrip(depth)`.
+
+**Trip stats** (`state.trip`): B resets on leaving the surface and tracks `maxDepth`; C adds
+`oreValue`; F adds `finds`; B hazard sets `reviveOffered`; E sets `rewardedWatched`.
+
+**Rewarded ad** (E): `ads.requestRewarded(p, onReward, onNoReward)` → `gameplay.block('ad')`,
+`ui.setAdBusy(true)` → `platform.requestAd('rewarded', …)` → `adStarted`: `audio.setAdMuted(true)` →
+`adFinished`: unmute, unblock, `onReward()` + `reward:granted` (UI plays a reward animation) →
+`adError`: unmute, unblock, no reward, toast `ads.noAd`, hide ad buttons 10 min (`ads:hiddenChanged`).
+UI only shows a rewarded button when `ads.rewardedVisible(p)`; the coin/decline option beside it has
+identical size and style and is always present.
+
+**Cave-in** (B hazard): rumble warning 3 s (`rumble:start`) → lift called in time → `rumble:escaped`;
+else Guard ready → `pets.consumeGuard()` → `cavein{guard:true}` + `cavein:resolved{guard}`; else
+`cavein{guard:false}`, `player.setFrozen(true)`, D opens the cave-in panel →
+`hazard.resolveCaveIn('ad'|'coins'|'none')`. Player always stays at depth.
+
+**Rebirth** (F): D Rebirth tab → `rebirth:request` → F cinematic (≤ 6 s, skippable, blocks
+`'cinematic'`) → `economy.applyRebirth()` (C resets coins/tools/upgrades/depth, `rebirths++`,
+`fieldNumber++`), `world.reset(fieldNumber)`, `rivals.newField()`, `player.teleport(SPAWN_X, SURFACE_Y)`
+→ `rebirth:done` → `happytime{rebirth}` the first time.
+
+**Offline** (main + C + E): at boot, `awayS = clamp(now − lastSeen, 0, economy.offlineCapS())`
+(clock rollback → 0) → `coins = economy.offlineEarnings(awayS)`, `passed = rivals.advanceOffline(awayS)`
+→ `offline:earnings` → D return card ([Collect] / [▶ ×2], auto-collect after 15 s or on digging).
+C updates `state.lastSeen` on every save.
+
+## 6. Platform (SPEC §16)
+
+`Platform` (contracts.ts) is the only gateway to `window.CrazyGames`. `CrazyPlatform` wraps SDK v3;
+`MockPlatform` is used when the script failed to load, `init()` threw, or `environment === 'disabled'`.
+Verified against docs.crazygames.com (see DECISIONS.md): `environment`, `user.systemInfo`,
+`user.isUserAccountAvailable` are properties; `data.*` is synchronous (localStorage-like);
+`adError` receives `{ code, message }` (`adsDisabled`, `unfilled`, `adblock`, `adCooldown`, `other`);
+`game.settings.muteAudio` must be respected and wins over the in-game toggle.
+`GameplayApi` is the idempotent gate around `gameplayStart`/`gameplayStop` (reason set; never two
+starts or two stops in a row).
+
+## 7. Rendering budget rules (SPEC §18)
+
+One terrain material; chunk meshes of 16 rows × 58 columns, face-culled, vertex colours, baked AO;
+≤ 1 chunk rebuild per frame; chunks only within ±2 screen heights. Characters/props use
+`render.createLitMaterial()` (vertex-colour Lambert with lamp darkness). No shadows, no
+post-processing, no textures beyond one ≤ 256 px canvas atlas. Pools for particles (≤ 200), popups,
+ripples. Zero allocations in per-frame code: reuse vectors, arrays and payload objects.
+
+## 8. Strings
+
+Every player-facing string is an i18n key: `t(key, params)` from `src/ui/i18n`. UI strings: D in
+`en.ts`. Written content (Inspector lines `insp.<trigger>.<n>`, finds `find.<key>.name/.desc`,
+fossils, rooms, certificates `cert.<depth>.title/.body`, grade verdicts `grade.<letter>.<n>`): F in
+`en.content.ts`, merged into `en.ts` by the lead. Inspector triggers and variant counts:
+`src/content/inspector.ts`. Never mention ads in Inspector lines.
+
+## 9. Testing rules
+
+- Unit tests: `npm test` (`vitest run`, never watch). Each lane's tests import its own code plus
+  `src/core/*` and the fakes in `src/core/testing.ts`; never another lane's implementation (it is
+  in flux). Integration tests are the lead's (Phase 2).
+- No browser in lanes: only the lead/QA run Playwright, one browser process at a time.
+- `npm run typecheck` must stay green; every command gets a timeout; `NODE_OPTIONS=--max-old-space-size=2048`.
+
+## 10. Debug hooks (SPEC §19)
+
+When `environment !== 'crazygames'`, main exposes `window.__dh`:
+`setDepth(m)` (B `player.teleport` + `debug` breaks), `grant(coins)` (C `addCoins('grant')`),
+`triggerEvent(name)` (E `events.trigger`), `spawnFind(id)` (F `museum.grantFind`),
+`fillBackpack()` (C `debugFillBackpack`), plus `ctx`, `loop`, `forceAdErrors(on)`, `advance(s)`.
