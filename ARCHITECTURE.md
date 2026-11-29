@@ -24,7 +24,7 @@ your lane (e.g. a local helper) and keep the contract compiling.
 
 | Lane | Owns (exclusive write access) | Public entry points |
 |---|---|---|
-| **Lead** | `src/main.ts`, `src/core/{context,contracts,events,ids,field,state,dug,rng,time,loop,format,testing}.ts`, `src/config/balance.ts` (structure), `index.html`, configs, `tools/{run-ts,size,package,compliance,verify}.mjs`, `e2e/`, root docs | `boot()` |
+| **Lead** | `src/main.ts`, `src/core/{context,contracts,events,ids,field,state,dug,rng,time,loop,format,phase,testing}.ts`, `src/config/balance.ts` (structure), `index.html`, configs, `tools/{run-ts,size,package,compliance,verify}.mjs`, `e2e/`, root docs | `boot()` |
 | **A** | `src/world/`, `src/render/` | `createWorld(ctx): WorldApi` (`world/world.ts`), `generateCell(seed,x,y,out)` (`world/generation.ts`), `createRender(ctx): RenderApi` (`render/renderer.ts`) |
 | **B** | `src/player/`, `src/input/`, `src/mechanics/` | `createPlayer` (`player/controller.ts`), `createHazard` (`player/hazard.ts`), `createInput` (`input/input.ts`), `createMechanics` (`mechanics/mechanics.ts`) |
 | **C** | `src/economy/`, `src/pets/`, `src/core/save.ts`, `tools/sim.ts`, numeric values in `src/config/balance.ts` | `createEconomy` (`economy/economy.ts`), `createPets` (`pets/pets.ts`), `createSave`, `serializeState`, `deserializeState` (`core/save.ts`), `main()` (`tools/sim.ts`) |
@@ -195,3 +195,40 @@ When `environment !== 'crazygames'`, main exposes `window.__dh`:
 `setDepth(m)` (B `player.teleport` + `debug` breaks), `grant(coins)` (C `addCoins('grant')`),
 `triggerEvent(name)` (E `events.trigger`), `spawnFind(id)` (F `museum.grantFind`),
 `fillBackpack()` (C `debugFillBackpack`), plus `ctx`, `loop`, `forceAdErrors(on)`, `advance(s)`.
+
+## 11. Shared pure helpers (lead-owned, use them; don't re-implement)
+
+- `src/core/format.ts`: `formatNumber` (999, 1.2K, 3.4M, 5.6B, 7.8T), `formatClock` (m:ss).
+- `src/core/phase.ts`: `isPhasedAt(seed, x, y, tS)`, `phaseOffset(seed, x, y)`: Void phase timing shared by
+  Lane B logic (`mechanics.isPhased` uses `ctx.clock.gameS`) and Lane A's shader (same offset as a vertex attribute,
+  `uTime = ctx.clock.gameS`).
+- `src/core/rng.ts`: `hash4`, `hash01`, `hash1`, `weightedPick`, `Rng`.
+- `src/core/field.ts`: geometry, `layerOfRow`, `depthOfRow`, `rowOfDepth`, `fieldSeed`, `SURFACE_LAYOUT`.
+
+## 12. Cross-lane responsibilities that are easy to miss
+
+| Feature | Logic | Visual / UI |
+|---|---|---|
+| Luck | Generation fixes each ore's rarity (world-stable). On collection, C rolls `luck` for a one-tier bump ("Lucky!"). | D pop text; F Lucky pet sparkle |
+| Lamp radius | C `economy.lampRadius()` = upgrade + Glow pets; B `mechanics.lampBonus()` = +2 near crystals | A lamp shader + dark glints of Rare+ ore and finds |
+| Heat | B (gain/drain/frost/halving) | D heat bar + warm edge glow (DOM); A shimmer (terrain vertex wobble) |
+| Rumble | B hazard | A shake + falling dust; D red vignette (DOM), "RIDE UP!" on the lift button, cave-in panel |
+| Events | E schedule; C reads `events.isActive('goldRush'/'crystalRain')` when valuing ore; E Wendy clears cells + castings | A tint + gold/crystal particles + camera pan; F Wendy model; D chip + sting; E rival-lane tunnel boxes |
+| Rooms | A embeds + emits `room:discovered`; F sets `state.rooms`, pays chests | A lights the room + nudges camera; F props; D note card + sting |
+| Finds/fossils | A places; F awards (`state.finds`, `state.fossils`, duplicates → coins) | A glowing object in the block; D find card + Journal; F plinths + lawn skeletons |
+| Fossil eggs | A places (≈1 per 60 m, amber glow); C adds to `state.eggs` on break | A glow; D toast |
+| Pets | C abilities, eggs, hatching, offline rate | F models (follow, bob, fire animations, Sniffer arrow); D Eggs/Pets tabs, hatch overlay, Guard shield icon |
+| Gerald | F (seen, snore + knock events, cinematic, rebirth orchestration) | A cavern air + lit region; F model; D audio for snore/knock; D Rebirth tab |
+| Lift | B state machine | A cage + cable in your shaft; E rival lifts; D lift button, ride overlay, Skip ride |
+| Overtakes | E (detect, coin bonus via `economy.addCoins('overtake')`) | D toast; F line |
+| happytime | emitters raise `happytime` | E calls `platform.happytime()` once per reason (`state.happy`) |
+| Save triggers | C listens to sell/purchase/hatch/find/room/rebirth + 15 s autosave; main saves on hide/pagehide | — |
+
+## 13. DOM hooks for e2e (Lane D must provide these `data-testid`s)
+
+`hud-depth`, `hud-coins`, `hud-backpack`, `inspector-bubble`, `grade-stamp`, `hub`, `hub-close`, `sell-all`,
+`shop-tab-<tools|upgrades|eggs|pets|museum|rebirth>`, `shop-buy-tool`, `shop-buy-<upgradeKind>`, `ride-down`,
+`lift-button`, `ride-overlay`, `return-card`, `return-collect`, `return-double`, `cavein-panel`,
+`cavein-ad`, `cavein-pay`, `cavein-letgo`, `event-chip`, `board`, `journal-entry-<findKey>` (with
+`data-found="true|false"`), `toast`, `touch-left`, `touch-right`, `touch-lift`, `touch-float`, `ad-busy`.
+Every rewarded button: `data-ad="<placement>"`; its coin/decline twin: `data-ad-alt="<placement>"`.
