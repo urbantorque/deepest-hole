@@ -788,6 +788,7 @@ export const en: Record<string, string> = {
   // --- Return card (SPEC §7) ---
   'return.mined': 'Your pets mined {coins} coins while you were away.',
   'return.passed': '{crews} passed you while you were away.',
+  'return.passedMore': '{crews} and {n} more crews passed you while you were away.',
   'return.collect': 'Collect',
   'return.ok': 'Back to it',
   'return.double': 'Watch ad: ×2',

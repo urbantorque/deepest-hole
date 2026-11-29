@@ -332,6 +332,91 @@ test.describe('Deepest Hole e2e', () => {
     }
   });
 
+  test('800x450 touch: return card, hub and Void certificate stay legible (no text under 11.5 px)', async ({ browser }) => {
+    test.setTimeout(240_000);
+    const context = await browser.newContext({ viewport: { width: 800, height: 450 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+    const page = await context.newPage();
+    const t0 = new Date('2026-06-01T10:00:00Z').getTime();
+    await page.clock.install({ time: t0 });
+    const errors = await boot(page);
+    /** Visible text in the UI layer rendered below minPx CSS pixels (SPEC §15: nothing below about 12 px at 800x450). */
+    const tinyText = (minPx: number) =>
+      page.evaluate((min) => {
+        const out: string[] = [];
+        const root = document.getElementById('ui');
+        if (!root) return out;
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const text = (n.textContent ?? '').trim();
+          const el = n.parentElement;
+          if (!text || !el || el.closest('svg')) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue;
+          let hidden = false;
+          for (let a: Element | null = el; a; a = a.parentElement) {
+            const s = getComputedStyle(a);
+            if (s.display === 'none' || s.visibility === 'hidden' || parseFloat(s.opacity) < 0.05) {
+              hidden = true;
+              break;
+            }
+          }
+          if (hidden) continue;
+          const px = parseFloat(getComputedStyle(el).fontSize);
+          if (px < min) out.push(`${px.toFixed(1)}px "${text.slice(0, 32)}" (${el.className || el.tagName})`);
+        }
+        return out;
+      }, minPx);
+    const tiny: string[] = [];
+    tiny.push(...(await tinyText(11.5)).map((s) => 'surface: ' + s));
+    // Return card after 3 h away (pet equipped so there is something to collect).
+    await page.evaluate(() => {
+      const c = window.__dh.ctx;
+      window.__dh.grant(c.pets.eggPrice('dirt') + 10);
+      c.pets.buyEgg('dirt');
+      const egg = c.state.eggs[c.state.eggs.length - 1];
+      const pet = c.pets.hatch(egg.id);
+      if (pet) c.pets.equip(pet.id, 0);
+      c.save.save('e2e', true);
+    });
+    await page.goto('about:blank');
+    await page.clock.setSystemTime(t0 + 3 * 3600 * 1000 + 60_000);
+    await page.goto('/');
+    await page.waitForFunction(() => !!window.__dh && !!window.__dh.ctx, null, { timeout: 30_000 });
+    await expect(page.getByTestId('return-card')).toBeVisible({ timeout: 15_000 });
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: `${SHOTS}/small-800x450-return-card.png` });
+    tiny.push(...(await tinyText(11.5)).map((s) => 'return card: ' + s));
+    // Hub with a full panel open.
+    await page.evaluate(() => {
+      window.__dh.setDepth(12);
+      window.__dh.fillBackpack();
+    });
+    await page.waitForTimeout(500);
+    await page.evaluate(() => window.__dh.ctx.player.callLift());
+    await waitSurfaceHub(page);
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: `${SHOTS}/small-800x450-hub.png` });
+    tiny.push(...(await tinyText(11.5)).map((s) => 'hub: ' + s));
+    const toolsTab = page.getByTestId('shop-tab-tools');
+    if (await toolsTab.isVisible().catch(() => false)) {
+      await toolsTab.click();
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: `${SHOTS}/small-800x450-shop.png` });
+      tiny.push(...(await tinyText(11.5)).map((s) => 'shop: ' + s));
+    }
+    await page.getByTestId('ride-down').click();
+    await page.waitForFunction(() => !window.__dh.ctx.player.atSurface && window.__dh.ctx.player.lift.state === 'none', null, { timeout: 40_000 });
+    // First Void entry: the layer certificate card.
+    await page.evaluate(() => window.__dh.setDepth(1120));
+    await page.waitForTimeout(1600);
+    await page.screenshot({ path: `${SHOTS}/small-800x450-void-certificate.png` });
+    tiny.push(...(await tinyText(11.5)).map((s) => 'void: ' + s));
+    console.log(`800x450 tiny text: ${tiny.length ? tiny.join(' | ') : 'none'}`);
+    expect(tiny, tiny.join('\n')).toEqual([]);
+    expect(errors, errors.join('\n')).toEqual([]);
+    await context.close();
+  });
+
   test('capture mode hero shot (?capture=1)', async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
     const page = await context.newPage();

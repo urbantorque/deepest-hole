@@ -568,13 +568,16 @@ describe('Lane D: return card crew list (QA R1-29)', () => {
     const el = [...s.root.walk()].find((e) => e.classList.contains('dh-return__passed'))!;
     return isShown(el) ? el.textContent : '';
   };
-  it('one name alone, two with "and", three with commas and "and", at most three', () => {
+  it('one name alone, two with "and", three with commas and "and"; past three, two names and a count', () => {
     expect(passedLine([])).toBe('');
     expect(passedLine(['Mole Patrol'])).toBe('Mole Patrol passed you while you were away.');
     expect(passedLine(['Mole Patrol', 'Rock Bottom'])).toBe('Mole Patrol and Rock Bottom passed you while you were away.');
     expect(passedLine(['Mole Patrol', 'Rock Bottom', 'Gem Grubbers'])).toBe('Mole Patrol, Rock Bottom and Gem Grubbers passed you while you were away.');
     expect(passedLine(['Mole Patrol', 'Rock Bottom', 'Gem Grubbers', 'Deep Divers'])).toBe(
-      'Mole Patrol, Rock Bottom and Gem Grubbers passed you while you were away.',
+      'Mole Patrol, Rock Bottom and 2 more crews passed you while you were away.',
+    );
+    expect(passedLine(['Mole Patrol', 'Rock Bottom', 'Gem Grubbers', 'Deep Divers', 'Pebble Pals', 'Dirt Devils'])).toBe(
+      'Mole Patrol, Rock Bottom and 4 more crews passed you while you were away.',
     );
   });
 });

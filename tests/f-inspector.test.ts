@@ -274,6 +274,21 @@ describe('Inspector timing (QA R1-05): the first-dig line opens the session; sta
     expect(said.map((s) => s.key)).toEqual(['insp.firstDig.0', 'insp.a.0']);
   });
 
+  it('a layer line queued in the gap survives a quick surface trip and plays once the miner is back', () => {
+    const { ctx, insp, said, step } = setup({ triggers: MORE, keys: MORE_KEYS }); // firstDig said at 0 s
+    step(20);
+    expect(insp.trigger('a')).toBe(true); // 20 s: the gap runs to 40 s
+    step(5);
+    ctx.player.teleport(25, 30); // Clay
+    ctx.bus.emit('layer:entered', { layer: 1, first: true }); // queued at 25 s
+    step(2);
+    ctx.player.teleport(25, -1); // full backpack: a short ride up, sell, ride down
+    step(4);
+    ctx.player.teleport(25, 31); // back in Clay before the gap ends
+    step(10);
+    expect(said.map((s) => s.key)).toEqual(['insp.firstDig.0', 'insp.a.0', 'insp.layer.clay.0']);
+  });
+
   it('a milestone waiting in the queue goes before older normal lines', () => {
     const { ctx, insp, said, step } = setup({ triggers: MORE, keys: MORE_KEYS }); // firstDig said at 0 s
     step(20);

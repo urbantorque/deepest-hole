@@ -118,3 +118,10 @@ Lanes append requests here; the lead applies them (SPEC §0.2 Phase 1). One entr
 - Why: the rebirth cinematic shows Gerald 1,000 m below the lawn where Wake Gerald is pressed; focus() blends, which would become a 1,000 m fly-through, so the cinematic teleports the miner to the cavern floor instead.
 - Workaround in the meantime: player.teleport to the cavern floor + focus(), then the orchestration's teleport back (DECISIONS: Lane F characters & museum).
 - Status: applied (lead, Phase 2)
+
+
+## Phase 4: ads hidden reason (applied)
+- File: src/core/contracts.ts (AdsApi, Platform), src/core/events.ts
+- Change: `AdsApi.hiddenReason: 'disabled' | 'adblock' | 'error' | null`; `Platform.adsUnavailable?(): boolean`; `'ads:hiddenChanged'` gains `reason`.
+- Why: CrazyGames requires telling the player why rewarded ads are missing when an ad blocker is on (QA R1-19); Basic Launch must show no rewarded button from boot on the mock (R1-06).
+- Status: applied (Phase 4 wiring, e30c6cb)

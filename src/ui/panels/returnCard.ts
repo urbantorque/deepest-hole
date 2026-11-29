@@ -81,10 +81,12 @@ export class ReturnCard {
     const c = this.logic.coins;
     this.title.set(t('return.mined', { coins: fmtCoins(c) }));
     this.titleVis.set(c > 0);
+    // Up to 3 crews by name; past that, 2 names and a count, so the sentence never claims to be the full list.
+    const more = passedBy.length > 3 ? passedBy.length - 2 : 0;
     const shown: string[] = [];
-    for (let i = 0; i < passedBy.length && i < 3; i++) shown.push(displayName(passedBy[i]));
-    const names = joinNames(shown, andPair);
-    this.passed.set(names ? t('return.passed', { crews: names }) : '');
+    for (let i = 0; i < passedBy.length && i < (more ? 2 : 3); i++) shown.push(displayName(passedBy[i]));
+    const names = more ? shown.join(', ') : joinNames(shown, andPair);
+    this.passed.set(!names ? '' : more ? t('return.passedMore', { crews: names, n: more }) : t('return.passed', { crews: names }));
     this.passedVis.set(names.length > 0);
     this.collectLabel.set(c > 0 ? t('return.collect') : t('return.ok'));
     this.parkIn = 0;

@@ -46,7 +46,7 @@ Data tables other lanes read (keep the exported names and shapes; values/strings
 - **Diggable area** = x 21..29 (lane + both walls), y ≥ 0: 9 columns = the 9-bit row masks in `state.dug`/`state.oreTaken`.
 - Row `y` spans depth `[y, y+1)` m. Layer of a row = layer whose `startDepth <= y`. Displayed depth = `y + 1` (0 at surface). Surface walk row `y = -1`.
 - World space: cell (x, y) centre = `(x + 0.5, -(y + 0.5), 0)`. Cut plane (front faces) at `z = +0.5`, back wall at `z = -0.5`. Surface props sit at `z < 0` on the lawn (`SURFACE_LAYOUT`).
-- Spawn column `SPAWN_X = 25`. FTUE guarantees (common ore row 2, worm row 4, Rubber Duck row 6, extra ore rows) are in this column (`BALANCE.ftue`).
+- Spawn column `SPAWN_X = 25`. FTUE guarantees (common ore row 2, worm row 4, Rubber Duck row 6, extra ore rows) are in this column (`BALANCE.ftue`). Below the FTUE rows the spawn column also gets one guaranteed ore per window of 2–4 rows (`BALANCE.world.spawnVein`), so a player who only holds dig down still fills the backpack. Every Buried Room puts its loot (chests, Dino Nest egg and fossil) at `x = SPAWN_X`, on the fall path.
 - Rival lanes are never stored as cells. Rival shafts are rendered as simple boxes (Lane E).
 - Gerald's cavern: rows `[gerald.cavernTopRow, +cavernRows)` are air across the **whole** field width (generation), so the cavern reads as vast; Gerald sits behind the cut plane.
 
@@ -135,7 +135,12 @@ digging down from the surface → B emits `surface:left` and resets `state.trip 
 **Rewarded ad** (E): `ads.requestRewarded(p, onReward, onNoReward)` → `gameplay.block('ad')`,
 `ui.setAdBusy(true)` → `platform.requestAd('rewarded', …)` → `adStarted`: `audio.setAdMuted(true)` →
 `adFinished`: unmute, unblock, `onReward()` + `reward:granted` (UI plays a reward animation) →
-`adError`: unmute, unblock, no reward, toast `ads.noAd`, hide ad buttons 10 min (`ads:hiddenChanged`).
+`adError`: unmute, unblock, no reward, toast `ads.noAd`, hide ad buttons (`ads:hiddenChanged {hidden, until, reason}`):
+10 min for most codes, for the whole session on `adsDisabled` (Basic Launch), and while `hasAdblock()` is true.
+There is no start watchdog: the game stays blocked until `adFinished`/`adError`, with one 120 s safety
+timeout (`BALANCE.ads.playWatchdogS`, re-armed on `adStarted`); late callbacks are still honoured (a late
+`adFinished` grants once). `ads.hiddenReason` (`adblock` | `disabled` | `error`) picks the inline notice text.
+MockPlatform without the SDK reports `adsUnavailable()`, so no rewarded button shows from boot.
 UI only shows a rewarded button when `ads.rewardedVisible(p)`; the coin/decline option beside it has
 identical size and style and is always present.
 
@@ -152,6 +157,9 @@ else Guard ready → `pets.consumeGuard()` → `cavein{guard:true}` + `cavein:re
 **Offline** (main + C + E): at boot, `awayS = clamp(now − lastSeen, 0, economy.offlineCapS())`
 (clock rollback → 0) → `coins = economy.offlineEarnings(awayS)`, `passed = rivals.advanceOffline(awayS)`
 → `offline:earnings` → D return card ([Collect] / [▶ ×2], auto-collect after 15 s or on digging).
+The ×2 is only offered while the player is still idle on the lawn (`ads.rewardedVisible('offlineDouble')`),
+and `src/platform/session.ts` holds the first `gameplay.begin()` (SDK `gameplayStart`) while it is on offer
+(capped at 20 s), so a rewarded button never sits on an active gameplay screen.
 C updates `state.lastSeen` on every save. **Payout:** D emits `offline:collected {coins (already doubled), doubled}` and C adds the coins on that event; the UI never calls `addCoins` for the return card.
 
 ## 6. Platform (SPEC §16)
@@ -163,7 +171,9 @@ Verified against docs.crazygames.com (see DECISIONS.md): `environment`, `user.sy
 `adError` receives `{ code, message }` (`adsDisabled`, `unfilled`, `adblock`, `adCooldown`, `other`);
 `game.settings.muteAudio` must be respected and wins over the in-game toggle.
 `GameplayApi` is the idempotent gate around `gameplayStart`/`gameplayStop` (reason set; never two
-starts or two stops in a row).
+starts or two stops in a row). `src/platform/session.ts` (driven by main.ts) decides when gameplay first
+starts and handles page visibility: a plain tab hide calls nothing (per the SDK docs); a hide during the
+rebirth cinematic blocks a `hidden` reason and skips the cinematic so the rebirth is applied before the save.
 
 ## 7. Rendering budget rules (SPEC §18)
 
@@ -172,6 +182,10 @@ One terrain material; chunk meshes of 16 rows × 58 columns, face-culled, vertex
 `render.createLitMaterial()` (vertex-colour Lambert with lamp darkness). No shadows, no
 post-processing, no textures beyond one ≤ 256 px canvas atlas. Pools for particles (≤ 200), popups,
 ripples. Zero allocations in per-frame code: reuse vectors, arrays and payload objects.
+Nothing is built inside a discovery event: every GPU program is compiled on the first frame, Gerald's
+cavern and model and Wendy are built in idle time ahead of need, Museum plinths are built one per idle
+period, and ~100 fixed sound recipes are pre-rendered with OfflineAudioContext (≤ 6 MB, current layer
+first) and replayed as single buffer sources. Focus pans keep the miner inside the HUD-safe band.
 
 ## 8. Strings
 

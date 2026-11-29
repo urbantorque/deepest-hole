@@ -301,7 +301,7 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
   }
 
   function enqueue(trigger: string, milestone: boolean, front: boolean, params: Record<string, string | number> | undefined, row: number): void {
-    expire();
+    expire(false);
     if (isStale(trigger, row)) return;
     const rank = front ? 2 : milestone ? 1 : 0;
     let slot: Pending | null = null;
@@ -340,14 +340,19 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     return false;
   }
 
-  /** Drop expired and stale queued lines (lines with no variants left are skipped when spoken). */
-  function expire(): void {
+  /**
+   * Drop expired queued lines, and with withStale also the ones that no longer fit the moment.
+   * Staleness is judged only right before the queue speaks (and while the opener waits): a layer or
+   * room line that is stale for a moment (a quick surface trip inside the gap) still plays once the
+   * player is back (review of the 4 Hz sweep). Lines with no variants left are skipped when spoken.
+   */
+  function expire(withStale: boolean): void {
     const t = now();
     for (let i = 0; i < queue.length; i++) {
       const q = queue[i];
       if (!q.used) continue;
       const ttl = q.front ? T.findTtlS : q.milestone ? T.milestoneTtlS : T.normalTtlS;
-      if (t - q.atS > ttl || isStale(q.trigger, q.row)) q.used = false;
+      if (t - q.atS > ttl || (withStale && isStale(q.trigger, q.row))) q.used = false;
     }
   }
 
@@ -603,11 +608,11 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
       if (expireAcc >= T.expireEveryS) {
         expireAcc -= T.expireEveryS;
         if (expireAcc >= T.expireEveryS) expireAcc = 0; // a long step: no backlog of sweeps
-        if (anyQueued()) expire();
+        if (anyQueued()) expire(openerPending);
       }
       if (!canSpeak() || openerPending || !anyQueued()) return;
       // About to speak from the queue: drop what no longer fits first.
-      expire();
+      expire(true);
       // Find lines first, then milestones, then the oldest; a line with no variants left is skipped.
       for (let guard = 0; guard < queue.length; guard++) {
         const q = nextQueued();
