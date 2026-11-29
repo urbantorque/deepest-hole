@@ -17,7 +17,7 @@ export const BALANCE = {
     oreChance: 0.08,
     /** Wall columns: 2x hardness and more ore (SPEC §2). */
     wallHpMult: 2,
-    wallOreMult: 1.75,
+    wallOreMult: 2.25,
     /** Outer edge columns of the whole field are unbreakable bedrock-like rock (visual only). */
   },
 
@@ -45,13 +45,17 @@ export const BALANCE = {
       [80, 17, 3, 0, 0, 0, 0],
       [70, 22, 7, 1, 0, 0, 0],
       [60, 25, 11, 3.5, 0.5, 0, 0],
-      [50, 27, 15, 6, 1.6, 0.4, 0],
-      [42, 27, 18, 8.5, 3, 1.2, 0.3],
-      [36, 26, 20, 11, 4.5, 2, 0.5],
-      [30, 25, 21, 13, 6.5, 3.5, 1],
+      [55, 27, 13, 4, 0.7, 0.05, 0],
+      [46, 28, 17, 7, 1.7, 0.28, 0.02],
+      [40, 27, 20, 9.5, 3, 0.45, 0.05],
+      [34, 26, 21, 12.5, 5, 1.3, 0.2],
     ],
     secretMinDepth: 375,
-    /** Luck: each 1.0 of luck multiplies non-Common weights by (1 + luck). */
+    /**
+     * Luck (economy.luck(), 0..economy.luckCap) is the chance that a collected ore is bumped one
+     * tier on collection; generation stays world-stable (ARCHITECTURE §12). Deep tails are thin so
+     * one jackpot cannot skip a whole tool tier (tools/sim.ts pacing).
+     */
   },
 
   /** SPEC §4 mutations: max one per ore. Gold Rush x2 stacks with one mutation. */
@@ -79,28 +83,33 @@ export const BALANCE = {
   tools: {
     tiers: [
       { id: 'shovel', power: 1, cost: 0 },
-      { id: 'pickaxe', power: 3, cost: 15 },
-      { id: 'ironDrill', power: 8, cost: 450 },
-      { id: 'steelDrill', power: 20, cost: 9_000 },
-      { id: 'diamondDrill', power: 50, cost: 160_000 },
-      { id: 'plasmaDrill', power: 130, cost: 2_800_000 },
-      { id: 'laser', power: 350, cost: 45_000_000 },
-      { id: 'voidLaser', power: 900, cost: 700_000_000 },
+      { id: 'pickaxe', power: 3, cost: 6 },
+      { id: 'ironDrill', power: 8, cost: 3_200 },
+      { id: 'steelDrill', power: 20, cost: 38_000 },
+      { id: 'diamondDrill', power: 50, cost: 500_000 },
+      { id: 'plasmaDrill', power: 130, cost: 6_000_000 },
+      { id: 'laser', power: 350, cost: 80_000_000 },
+      { id: 'voidLaser', power: 900, cost: 800_000_000 },
     ],
     levelsPerTier: 5,
+    /** Additive: level L gives power x (1 + levelPowerBonus x L). */
     levelPowerBonus: 0.15,
-    /** Level-up cost within a tier = levelBaseFrac * nextTierCost(or tier cost*6) * growth^level. */
-    levelBaseFrac: 0.12,
+    /** The starter Shovel has no levels: the first tool purchase is always the Pickaxe (SPEC §13). */
+    starterLevels: 0,
+    /** Level-up cost within a tier = levelBaseFrac * nextTierCost(or tier cost * lastTierNextCostMult) * growth^level. */
+    levelBaseFrac: 0.055,
+    lastTierNextCostMult: 6,
     costGrowth: 1.55,
   },
 
   /** SPEC §4 upgrades. cost(level) = base * growth^level. value(level) per kind below. */
   upgrades: {
-    backpack: { base: 12, growth: 1.55, max: 40, start: 10, earlyStep: 5, earlyLevels: 8, lateStepFrac: 0.18 },
-    liftSpeed: { base: 25, growth: 1.55, max: 25, start: 5, step: 1.5 },
+    backpack: { base: 150, growth: 3.2, max: 30, start: 10, earlyStep: 5, earlyLevels: 1, lateStepFrac: 0.05 },
+    liftSpeed: { base: 60, growth: 2.3, max: 25, start: 5, step: 1 },
     lamp: { base: 40, growth: 1.75, max: 7, start: 3, step: 1, cap: 10 },
-    luck: { base: 150, growth: 1.6, max: 30, step: 0.06 },
-    supports: { base: 120, growth: 1.6, max: 15, step: 0.06, cap: 0.9 },
+    /** Luck = chance (0..1) that a collected ore is bumped one rarity tier (DECISIONS: Lane C). */
+    luck: { base: 150, growth: 1.35, max: 40, step: 0.0075 },
+    supports: { base: 100, growth: 1.35, max: 40, step: 0.015, cap: 0.6 },
     cooling: { base: 2_000_000, growth: 1.6, max: 15, step: 0.06, cap: 0.85, unlockDepth: 600 },
     nightShift: { base: 5_000, growth: 12, max: 2, capsHours: [2, 4, 8] },
     petSlots: { base: 2_500, growth: 8, max: 2, start: 3, cap: 5 },
@@ -116,7 +125,7 @@ export const BALANCE = {
     fault: { linesPer100Cells: 0.9, minLen: 4, maxLen: 8, rippleMs: 50 },
     gas: { chance: 0.02, fuseS: 1, radius: 1 },
     crystal: { chance: 0.06, colours: 4, comboWindowS: 4, maxMult: 5, lampBonus: 2, nearRadius: 1 },
-    heat: { gainPerDigS: 0.07, drainPerS: 0.25, surfaceDrainPerS: 1, slowMult: 0.5, coolBelow: 0.35 },
+    heat: { gainPerDigS: 0.035, drainPerS: 0.25, surfaceDrainPerS: 1, slowMult: 0.5, coolBelow: 0.35 },
     frost: { everyM: 15 },
     void: {
       fallMult: 0.3,
@@ -133,7 +142,7 @@ export const BALANCE = {
   rumble: {
     minDepth: 30,
     minFill: 0.5,
-    baseChancePerBreak: 0.0035,
+    baseChancePerBreak: 0.015,
     layerChanceMult: [0, 1, 1.2, 1.4, 1.6, 1.8, 2],
     firstSessionGraceS: 300,
     minIntervalS: 240,
@@ -144,7 +153,7 @@ export const BALANCE = {
   /** SPEC §7. */
   pets: {
     eggs: {
-      dirt: { price: 90, unlockDepth: 0 },
+      dirt: { price: 300, unlockDepth: 0 },
       stone: { price: 6_000, unlockDepth: 75 },
       crystal: { price: 2_500_000, unlockDepth: 375 },
       void: { price: 900_000_000, unlockDepth: 1000 },
@@ -155,23 +164,40 @@ export const BALANCE = {
     fossilRarityWeights: [0, 62, 25, 10, 3],
     /** Rarity scales ability strength (index = pet rarity 0..4). */
     rarityStrength: [1, 1.5, 2.2, 3.2, 5],
+    /** P2 merge stars: each star adds this fraction of ability strength. */
+    starBonus: 0.5,
+    /** Egg price = price x eggPriceGrowth^(pets + unhatched eggs you own from that egg). */
+    eggPriceGrowth: 1.3,
     fossilEggEveryM: 60,
     slots: { start: 3, max: 5 },
     hatchSkipAfterS: 1,
     abilities: {
-      digger: { intervalS: 6 },
-      sniffer: { radius: 15 },
+      /**
+       * Per Digger pet: one adjacent block every max(intervalS / (0.5 + 0.5 x strength),
+       * blockHp / (digPower x powerFrac x strength)) seconds.
+       */
+      digger: { intervalS: 8, powerFrac: 0.04 },
+      /** Radius grows radiusPerStrength per strength above 1; target refreshed every refreshS. */
+      sniffer: { radius: 15, radiusPerStrength: 2, refreshS: 0.5 },
+      /** + lampBonus x strength blocks of lamp radius. */
       glow: { lampBonus: 0.6 },
-      magnet: { radius: 2, maxPullPerBreak: 1, cooldownS: 2 },
+      /** Per Magnet pet: pulls one ore within `radius` of a break, then waits cooldownS / (0.5 + 0.5 x strength). */
+      magnet: { radius: 2, maxPullPerBreak: 1, cooldownS: 90 },
       guard: { cooldownS: 600 },
-      hauler: { capacityBonusFrac: 0.12 },
-      lucky: { luckBonus: 0.08 },
-      cooler: { heatReduction: 0.12 },
+      /** + capacityBonusFrac x strength of base backpack capacity; sack wiggle at most every sackEveryS. */
+      hauler: { capacityBonusFrac: 0.12, sackEveryS: 1.5 },
+      /** + luckBonus x strength to the rarity-bump chance. */
+      lucky: { luckBonus: 0.03 },
+      /** Heat gain x (1 - min(maxReduction, heatReduction x strength)); frosty breath every breathEveryS while hot. */
+      cooler: { heatReduction: 0.12, maxReduction: 0.8, breathEveryS: 4 },
     },
   },
 
-  /** SPEC §7 offline. coins per second per equipped pet = rateBase * rarityStrength * layerValueMult. */
-  offline: { rateBase: 0.05, minAwayS: 60, returnCardAutoCollectS: 15 },
+  /**
+   * SPEC §7 offline. Coins per second per equipped pet =
+   * rateBase x rarityStrength x (expected value of one ore in the layer of your deepest point) x permanentMult.
+   */
+  offline: { rateBase: 0.02, minAwayS: 60, returnCardAutoCollectS: 15 },
 
   /** SPEC §8. */
   rivals: {
@@ -218,17 +244,20 @@ export const BALANCE = {
     commonOreRow: 2,
     wormRow: 4,
     duckRow: 6,
-    spawnColumnOreRows: [2, 5, 7, 8, 9, 11, 13, 16, 19, 22],
+    spawnColumnOreRows: [2, 5, 8, 10, 12, 14, 16, 18, 21, 24],
     denseRows: 10,
-    denseOreChance: 0.3,
-    topsoilOreChance: 0.12,
+    denseOreChance: 0.08,
+    topsoilOreChance: 0.08,
   },
 
   /** SPEC §16 rewarded/midgame rules. */
   ads: {
     oreBoostS: 300,
+    oreBoostMult: 2,
     oreBoostCooldownS: 600,
     oreBoostCoinMinutes: 5,
+    /** Floor for the coin alternative so it is never trivially cheap. */
+    oreBoostCoinMin: 25,
     skipRideCooldownS: 180,
     keepBackpackCooldownS: 300,
     hideAfterErrorS: 600,
@@ -236,7 +265,7 @@ export const BALANCE = {
   },
 
   /** SPEC §17. */
-  save: { key: 'dh_save_v1', backupKey: 'dh_save_v1_backup', autosaveS: 15, targetBytes: 50_000, maxBytes: 200_000 },
+  save: { key: 'dh_save_v1', backupKey: 'dh_save_v1_backup', autosaveS: 15, throttleMs: 500, targetBytes: 50_000, maxBytes: 200_000 },
 
   /** SPEC §2 / §18 camera and performance. */
   camera: { fov: 35, tiltDeg: 8, visibleCols: 22, lookAheadRows: 1.5, smoothing: 6, surfaceZoomOut: 1.15 },
@@ -253,7 +282,15 @@ export const BALANCE = {
   },
 
   /** SPEC §8 small coin bonus when you overtake a crew. */
-  economy: { numberFormatUnits: ['', 'K', 'M', 'B', 'T'] },
+  economy: {
+    numberFormatUnits: ['', 'K', 'M', 'B', 'T'],
+    /** Total rarity-bump chance (Luck upgrade + Lucky pets) is capped here. */
+    luckCap: 0.4,
+    /** Lamp radius cap including Glow pets (the upgrade alone caps at upgrades.lamp.cap). */
+    lampCapWithPets: 14,
+    /** Rough earning-rate model (earningRatePerS): seconds per trip spent walking/selling at the surface. */
+    surfaceOverheadS: 16,
+  },
 };
 
 export type Balance = typeof BALANCE;

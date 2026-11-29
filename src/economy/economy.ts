@@ -1,12 +1,311 @@
 /**
- * Lane C. EconomyApi: ores, mutations, backpack, selling, upgrades, shop, offline, rebirth maths.
- * STUB (Phase 0): replace with the real implementation. Contract: src/core/contracts.ts EconomyApi.
+ * Lane C. EconomyApi: ores, mutations, backpack, selling, upgrades, shop, offline, rebirth maths
+ * (SPEC §4, §7 offline, §12 effect, §16 2x Ore). Contract: src/core/contracts.ts EconomyApi.
+ *
+ * Listens:
+ *  - 'block:broken' (causes dig/chain/blast/pet; never wendy/debug): ore -> collectOre; Crystal
+ *    specials call mechanics.onCrystalBroken(color) exactly once and pass its multiplier; FossilEgg
+ *    -> state.eggs + 'egg:found'.
+ *  - 'ore:pulled' (Void drift, Magnet pets) -> collectOre.
+ *  - 'offline:collected' -> adds the (already doubled) coins once, source 'offline'.
+ *  - 'reward:granted' {oreBoost} -> startOreBoost() (idempotent, so UI may also call it).
+ * Emits: ore:collected, ore:lost, backpack:full, coins:changed, sell, purchase, oreBoost:changed,
+ *  egg:found, happytime{mythic}.
+ * Hot path (collectOre) is allocation-free: payload objects are reused (listeners copy).
  */
 import type { Ctx } from '../core/context';
-import type { EconomyApi } from '../core/contracts';
-import { noopEconomy } from '../core/testing';
+import type { EconomyApi, ShopItemView } from '../core/contracts';
+import type { CoinSource, GameEvents } from '../core/events';
+import { layerOfRow, rowOfDepth } from '../core/field';
+import { RARITY, SPECIAL, type LayerId, type MutationId, type RarityId, type UpgradeKind } from '../core/ids';
+import { COOLDOWN } from '../core/state';
+import { offlineCapSeconds, offlineCoins } from './offline';
+import { luckBump, oreValue } from './ores';
+import { MAX_REACH, newRateResult, tripRate, type RateInputs } from './rate';
+import { applyRebirthToState, permanentMultOf } from './rebirth';
+import { rollMutation } from './mutations';
+import { SHOP_KINDS, applyPurchase, fillShopItem, newShopItemView, nextCost, type ShopKind } from './shop';
+import { toolPower, upgradeValue } from './upgrades';
+import { haulerCapacity } from '../pets/abilities';
 
 export function createEconomy(ctx: Ctx): EconomyApi {
-  void ctx;
-  return noopEconomy(); // STUB
+  const b = ctx.balance;
+
+  // ---- reused payloads (zero-alloc hot path) ---------------------------------------------
+  const collected: GameEvents['ore:collected'] = { x: 0, y: 0, rarity: 0, mutation: 0, goldRush: false, value: 0, layer: 0 };
+  const lost: GameEvents['ore:lost'] = { x: 0, y: 0, rarity: 0 };
+  const full: GameEvents['backpack:full'] = { capacity: 0 };
+  const coinsEv: GameEvents['coins:changed'] = { coins: 0, delta: 0, source: 'sell' };
+  const views: ShopItemView[] = SHOP_KINDS.map((k) => newShopItemView(k));
+  const rateIn: RateInputs = { power: 1, speedMult: 1, capacity: 10, liftSpeed: 5, row: 0, reach: 3, luck: 0, valueMult: 1, overheadS: 8 };
+  const rateOut = newRateResult();
+  /** Last boost state we announced (detects expiry lazily; EconomyApi has no update()). */
+  let boostAnnounced = false;
+
+  const effect = (kind: UpgradeKind, level: number): number => {
+    if (kind === 'backpack') return capacityFor(level);
+    if (kind === 'lamp') return lampFor(level);
+    return upgradeValue(b, kind, level);
+  };
+
+  function petStrength(ability: 'hauler' | 'glow' | 'lucky' | 'cooler'): number {
+    const pets = ctx.pets;
+    return pets ? pets.strength(ability) : 0;
+  }
+
+  function capacityFor(level: number): number {
+    return haulerCapacity(b, upgradeValue(b, 'backpack', level), petStrength('hauler'));
+  }
+
+  function lampFor(level: number): number {
+    const r = upgradeValue(b, 'lamp', level) + b.pets.abilities.glow.lampBonus * petStrength('glow');
+    return Math.min(b.economy.lampCapWithPets, r);
+  }
+
+  function emitCoins(delta: number, source: CoinSource | 'spend', x?: number, y?: number): void {
+    coinsEv.coins = ctx.state.coins;
+    coinsEv.delta = delta;
+    coinsEv.source = source;
+    coinsEv.x = x;
+    coinsEv.y = y;
+    ctx.bus.emit('coins:changed', coinsEv);
+  }
+
+  function boostUntil(): number {
+    return ctx.state.cooldowns[COOLDOWN.oreBoostUntil] ?? 0;
+  }
+
+  function checkBoost(): boolean {
+    const until = boostUntil();
+    const active = ctx.clock.now() < until;
+    if (boostAnnounced && !active) {
+      boostAnnounced = false;
+      ctx.bus.emit('oreBoost:changed', { active: false, until });
+    } else if (active) boostAnnounced = true;
+    return active;
+  }
+
+  function goldRushLive(): boolean {
+    const ev = ctx.events;
+    return ev ? ev.isActive('goldRush') : false;
+  }
+
+  function crystalRainLive(): boolean {
+    const ev = ctx.events;
+    return ev ? ev.isActive('crystalRain') : false;
+  }
+
+  const api: EconomyApi = {
+    // ---- derived stats ------------------------------------------------------------------
+    digPower: () => toolPower(b, ctx.state.tool.tier, ctx.state.tool.level),
+    backpackCapacity: () => capacityFor(ctx.state.upgrades.backpack),
+    liftSpeed: () => upgradeValue(b, 'liftSpeed', ctx.state.upgrades.liftSpeed),
+    rideSeconds(depthM: number): number {
+      const d = Math.max(0, depthM);
+      return Math.min(b.lift.maxRideS, d / Math.max(0.1, api.liftSpeed()));
+    },
+    lampRadius: () => lampFor(ctx.state.upgrades.lamp),
+    luck(): number {
+      const l = upgradeValue(b, 'luck', ctx.state.upgrades.luck) + b.pets.abilities.lucky.luckBonus * petStrength('lucky');
+      return Math.min(b.economy.luckCap, l);
+    },
+    rumbleReduction: () => upgradeValue(b, 'supports', ctx.state.upgrades.supports),
+    heatGainMult(): number {
+      const suit = upgradeValue(b, 'cooling', ctx.state.upgrades.cooling);
+      const c = b.pets.abilities.cooler;
+      const pets = Math.min(c.maxReduction, c.heatReduction * petStrength('cooler'));
+      return Math.max(0.05, (1 - suit) * (1 - pets));
+    },
+    offlineCapS: () => offlineCapSeconds(b, ctx.state.upgrades.nightShift),
+    permanentMult: () => permanentMultOf(ctx.state, b),
+    oreBoostActive: () => checkBoost(),
+
+    oreValue(rarity: RarityId, layer: LayerId, mutation: MutationId, goldRush: boolean, extraMult = 1): number {
+      return oreValue(b, rarity, layer, mutation, goldRush, extraMult, permanentMultOf(ctx.state, b), checkBoost());
+    },
+
+    earningRatePerS(): number {
+      const s = ctx.state;
+      rateIn.power = api.digPower();
+      rateIn.speedMult = 1;
+      rateIn.capacity = api.backpackCapacity();
+      rateIn.liftSpeed = api.liftSpeed();
+      rateIn.row = rowOfDepth(Math.max(1, s.fieldMaxDepth));
+      rateIn.reach = Math.min(MAX_REACH, api.lampRadius());
+      rateIn.luck = api.luck();
+      rateIn.valueMult = permanentMultOf(s, b);
+      rateIn.overheadS = b.economy.surfaceOverheadS;
+      return tripRate(b, rateIn, rateOut).coinsPerS;
+    },
+
+    // ---- actions --------------------------------------------------------------------------
+    collectOre(x: number, y: number, rarity: RarityId, layer: LayerId, extraMult = 1): boolean {
+      const s = ctx.state;
+      const bp = s.backpack;
+      const cap = api.backpackCapacity();
+      if (bp.count >= cap) {
+        lost.x = x;
+        lost.y = y;
+        lost.rarity = rarity;
+        ctx.bus.emit('ore:lost', lost);
+        full.capacity = cap;
+        ctx.bus.emit('backpack:full', full);
+        return false;
+      }
+      const r = luckBump(b, ctx.rng, rarity, api.luck(), y);
+      const mutation = rollMutation(b, ctx.rng, crystalRainLive());
+      const goldRush = goldRushLive();
+      const value = oreValue(b, r, layer, mutation, goldRush, extraMult, permanentMultOf(s, b), checkBoost());
+      bp.count += 1;
+      bp.value += value;
+      bp.byRarity[r] = (bp.byRarity[r] ?? 0) + 1;
+      s.trip.oreValue += value;
+      s.stats.oreMined += 1;
+      collected.x = x;
+      collected.y = y;
+      collected.rarity = r;
+      collected.mutation = mutation;
+      collected.goldRush = goldRush;
+      collected.value = value;
+      collected.layer = layer;
+      ctx.bus.emit('ore:collected', collected);
+      if (r === RARITY.Mythic && !s.happy.mythic) ctx.bus.emit('happytime', { reason: 'mythic' });
+      if (bp.count >= cap) {
+        full.capacity = cap;
+        ctx.bus.emit('backpack:full', full);
+      }
+      return true;
+    },
+
+    addCoins(amount: number, source: CoinSource, x?: number, y?: number): void {
+      if (!Number.isFinite(amount) || amount === 0) return;
+      const s = ctx.state;
+      const a = Math.round(amount);
+      s.coins = Math.max(0, s.coins + a);
+      if (a > 0) s.totalEarned += a;
+      emitCoins(a, source, x, y);
+    },
+
+    spend(amount: number): boolean {
+      const s = ctx.state;
+      const a = Math.max(0, Math.round(amount));
+      if (!Number.isFinite(a) || s.coins < a) return false;
+      if (a === 0) return true;
+      s.coins -= a;
+      emitCoins(-a, 'spend');
+      return true;
+    },
+
+    sellAll(): number {
+      const s = ctx.state;
+      const bp = s.backpack;
+      if (bp.count <= 0) return 0;
+      const amount = Math.floor(bp.value);
+      const count = bp.count;
+      api.clearBackpack();
+      s.coins += amount;
+      s.totalEarned += amount;
+      emitCoins(amount, 'sell');
+      ctx.bus.emit('sell', { amount, count });
+      return amount;
+    },
+
+    clearBackpack(): void {
+      const bp = ctx.state.backpack;
+      bp.count = 0;
+      bp.value = 0;
+      for (let i = 0; i < bp.byRarity.length; i++) bp.byRarity[i] = 0;
+    },
+
+    shopItems(): ShopItemView[] {
+      const s = ctx.state;
+      for (let i = 0; i < SHOP_KINDS.length; i++) fillShopItem(b, s, SHOP_KINDS[i], effect, views[i]);
+      return views;
+    },
+
+    buy(kind: ShopKind): boolean {
+      const s = ctx.state;
+      const cost = nextCost(b, s, kind);
+      if (cost < 0) return false;
+      if (!api.spend(cost)) return false;
+      const level = applyPurchase(b, s, kind);
+      ctx.bus.emit('purchase', { item: kind, level, cost });
+      return true;
+    },
+
+    startOreBoost(): void {
+      if (checkBoost()) return;
+      const now = ctx.clock.now();
+      const until = now + b.ads.oreBoostS * 1000;
+      const cd = ctx.state.cooldowns;
+      cd[COOLDOWN.oreBoostUntil] = until;
+      cd[COOLDOWN.oreBoostReadyAt] = until + b.ads.oreBoostCooldownS * 1000;
+      boostAnnounced = true;
+      ctx.bus.emit('oreBoost:changed', { active: true, until });
+    },
+
+    oreBoostCoinCost(): number {
+      const perS = api.earningRatePerS();
+      return Math.max(b.ads.oreBoostCoinMin, Math.round(perS * b.ads.oreBoostCoinMinutes * 60));
+    },
+
+    applyRebirth(): void {
+      const before = ctx.state.coins;
+      applyRebirthToState(ctx.state, b);
+      emitCoins(-before, 'spend');
+    },
+
+    offlineEarnings(awayS: number): number {
+      const pets = ctx.pets;
+      const rate = pets ? pets.offlineRatePerS() : 0;
+      return offlineCoins(rate, awayS, api.offlineCapS());
+    },
+
+    debugFillBackpack(): void {
+      const s = ctx.state;
+      const bp = s.backpack;
+      const cap = api.backpackCapacity();
+      const row = Math.max(0, s.player.y);
+      const layer = layerOfRow(row);
+      const v = api.oreValue(RARITY.Common, layer, 0, false);
+      const add = Math.max(0, cap - bp.count);
+      bp.count += add;
+      bp.value += add * v;
+      bp.byRarity[RARITY.Common] += add;
+      s.trip.oreValue += add * v;
+      full.capacity = cap;
+      ctx.bus.emit('backpack:full', full);
+    },
+  };
+
+  // ---- listeners ------------------------------------------------------------------------
+  ctx.bus.on('block:broken', (c) => {
+    if (c.cause === 'wendy' || c.cause === 'debug') return;
+    const s = ctx.state;
+    s.stats.blocksBroken += 1;
+    if (c.special === SPECIAL.FossilEgg) {
+      s.eggs.push({ id: s.nextId++, kind: 'fossil' });
+      ctx.bus.emit('egg:found', { x: c.x, y: c.y, kind: 'fossil' });
+    }
+    let mult = 1;
+    if (c.special === SPECIAL.Crystal && c.crystalColor >= 0) {
+      const m = ctx.mechanics ? ctx.mechanics.onCrystalBroken(c.crystalColor) : 1;
+      mult = Number.isFinite(m) && m > 0 ? m : 1;
+    }
+    if (c.ore >= 0 && c.ore <= RARITY.Secret) api.collectOre(c.x, c.y, c.ore as RarityId, c.layer, mult);
+  });
+
+  ctx.bus.on('ore:pulled', (p) => {
+    api.collectOre(p.x, p.y, p.rarity, layerOfRow(p.y), 1);
+  });
+
+  ctx.bus.on('offline:collected', (p) => {
+    if (p.coins > 0) api.addCoins(p.coins, 'offline');
+  });
+
+  ctx.bus.on('reward:granted', (p) => {
+    if (p.placement === 'oreBoost') api.startOreBoost();
+  });
+
+  return api;
 }
