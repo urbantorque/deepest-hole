@@ -1,7 +1,8 @@
 /**
  * Lane C. Pacing sim (SPEC §4 "Pacing targets", §20.3). Run: `npm run sim`
  * (= node tools/run-ts.mjs tools/sim.ts). Options: `--set path=value` (BALANCE override, repeatable),
- * `--seed N`, `--hours H`, `--profile greedy|holdSpace|column` (one profile only), `--verbose`
+ * `--seed N`, `--hours H`, `--profile greedy|holdSpace|sidestep1|sidestep2|sidestepLeft1|column|columnSidestep`
+ * (one profile only), `--verbose`
  * (trip log), `--tune N` (deterministic hill-climb over BALANCE knobs for both checked profiles;
  * prints the best `--set` list, which is then copied into src/config/balance.ts).
  *
@@ -14,16 +15,26 @@
  *  passed (QA R1-03) and every buyable egg past the Dirt Egg earned within 10 min of its unlock
  *  depth (QA R1-30). Void-era prices are printed against the run's Void earnings per minute.
  *
- *  Profiles (`main()` is ok only if both checked profiles pass every check):
+ *  Profiles (`main()` is ok only if every checked profile passes every check):
  *   - greedy:    the SPEC §4 greedy player (pattern below).
  *   - holdSpace: holds Space down the spawn column and digs sideways only to ADJACENT visible gems
  *                (ore, finds, eggs, fossils, chests, castings, a frost geode when hot), the play
  *                style the game teaches (QA R1-01). Same shop policy, with the rate model told it
- *                only reaches 1 cell sideways. Its depth rows are deadlines only (it skips the
- *                walls, so it is always deeper sooner than the greedy curve SPEC §4 describes).
- *   - column:    pure hold Space, never sideways, with the e2e hold-Space test's shop (tools, then
- *                one backpack / lift / lamp level per visit) and its short surface visits
- *                (e2e/game.spec.ts). Printed for information; tests/c-sim.test.ts checks its sells.
+ *                only reaches 1 cell sideways. Its depth and first-egg rows are deadlines only (it
+ *                skips the walls, so it is always deeper sooner than the greedy curve SPEC §4
+ *                describes, and reaches the Miner's Camp chest at ~2 min).
+ *   - sidestep1 / sidestep2 (checked, QA R2-01): the hold-Space player, but on the first trip after
+ *                the first sell (when the "dig sideways" hint shows) it steps 1 / 2 columns over
+ *                and digs that column for the rest of the run. Same checks as holdSpace.
+ *   - sidestepLeft1 (checked): the same, stepping 1 column the other way (A instead of D), so both
+ *                directions of the hint are gated (the band's columns each have their own rows).
+ *   - column:    pure hold Space, never sideways, with the same shop as everyone (QA R2-17) and
+ *                the e2e test's short surface visits (e2e/game.spec.ts). Printed for information;
+ *                tests/c-sim.test.ts checks its sells.
+ *   - columnSidestep: the column player, stepping 1 column over after the first sell (one press
+ *                of D, then only Space, like QA's browser player). Printed for information.
+ *  Every profile takes Buried Room loot by the game's own rule (src/world/roomLoot.ts: entering any
+ *  open cell of a room takes all of its loot, QA R2-02), and chests pay like src/museum/museum.ts.
  *
  *  Player pattern (documented greedy pattern):
  *   1. Dig a 1-wide shaft down the lane centre (x = 25). In every row the player lands in, look left
@@ -82,6 +93,7 @@ import { haulerCapacity, petStrengthOf } from '../src/pets/abilities';
 import { BUYABLE_EGGS } from '../src/pets/eggs';
 import { createPets } from '../src/pets/pets';
 import { SPECIES } from '../src/pets/species';
+import { collectRoomLoot } from '../src/world/roomLoot';
 import { createWorld } from '../src/world/world';
 
 // =====================================================================================
@@ -108,15 +120,20 @@ const DEPTH_KEYS = ['d75', 'd175', 'd375', 'd1000'];
 /** Depths whose first-reach time (and earnings so far) the sim records: milestones + egg unlocks. */
 const WATCH_DEPTHS: readonly number[] = [...new Set([75, 175, 375, 1000, ...BUYABLE_EGGS.map((k) => BALANCE.pets.eggs[k].unlockDepth)])].filter((m) => m > 0).sort((a, b) => a - b);
 
+/** Rows that are deadlines only for the non-greedy profiles (see targetsFor). */
+const DIVER_DEADLINE_KEYS = [...DEPTH_KEYS, 'firstEgg'];
+
 /**
- * Checks per profile. The greedy player gets every SPEC §4 window. The hold-Space player gets the
- * same loop targets (first sell, first upgrade, first egg, purchase gaps) and the depth targets as
- * DEADLINES only: it skips the walls, so it always reaches each depth sooner than the greedy
- * player (SPEC §4 defines the depth windows for the greedy pattern; DECISIONS.md, Phase 4).
+ * Checks per profile. The greedy player gets every SPEC §4 window. The hold-Space and sidestep
+ * players get the same loop targets (first sell, first upgrade, purchase gaps) and the depth and
+ * first-egg targets as DEADLINES only: they skip the walls, so they reach each depth sooner than
+ * the greedy player (SPEC §4 defines those windows for the greedy pattern; DECISIONS.md, Phase 4),
+ * and they reach the Miner's Camp at ~2 min, whose chest (paid like the game, QA R2-02) buys the
+ * Dirt Egg right away.
  */
 function targetsFor(profile: SimProfile): Target[] {
   if (profile === 'greedy') return TARGETS.slice();
-  return TARGETS.map((t) => (DEPTH_KEYS.includes(t.key) ? { ...t, label: `${t.label}, by`, min: 0 } : t));
+  return TARGETS.map((t) => (DIVER_DEADLINE_KEYS.includes(t.key) ? { ...t, label: `${t.label}, by`, min: 0 } : t));
 }
 
 /** Every room's loot must be dug out by every profile that passes the room (QA R1-03). */
@@ -160,6 +177,12 @@ export interface SimResult {
   sellTimes: number[];
   /** Coins earned in total. */
   totalEarned: number;
+  /** Column the player dug at the end (SPAWN_X unless a sidestep profile stepped over). */
+  shaftX: number;
+  /** Sidestep profiles: when the player stepped over (s), else null. */
+  sidestepAt: number | null;
+  /** First sell (s), null if none. */
+  firstSellAt: number | null;
 }
 
 export interface SimOptions {
@@ -181,9 +204,18 @@ export interface SimOptions {
 const WORLD_ROWS = 1400;
 
 /** Simulated player profiles (see the header). */
-export type SimProfile = 'greedy' | 'holdSpace' | 'column';
-/** Profiles whose checks gate `npm run sim` (column is printed for information). */
-export const CHECKED_PROFILES: readonly SimProfile[] = ['greedy', 'holdSpace'];
+export type SimProfile = 'greedy' | 'holdSpace' | 'sidestep1' | 'sidestep2' | 'sidestepLeft1' | 'column' | 'columnSidestep';
+/** Profiles whose checks gate `npm run sim` (column and columnSidestep are printed for information). */
+export const CHECKED_PROFILES: readonly SimProfile[] = ['greedy', 'holdSpace', 'sidestep1', 'sidestep2', 'sidestepLeft1'];
+/** Every profile `npm run sim` prints, in order. */
+export const ALL_PROFILES: readonly SimProfile[] = ['greedy', 'holdSpace', 'sidestep1', 'sidestep2', 'sidestepLeft1', 'column', 'columnSidestep'];
+/**
+ * Sidestep profiles (QA R2-01): players who, when the sideways hint would show (the first trip
+ * after the first sell), step this many columns sideways and dig that column from then on
+ * (+1 = x 26, +2 = x 27, -1 = x 24). sidestep1/2/Left1 dig like hold-Space (adjacent gems); columnSidestep never
+ * digs sideways again (one press of D, then only Space, like QA's browser player).
+ */
+export const SIDESTEP_COLS: Partial<Record<SimProfile, number>> = { sidestep1: 1, sidestep2: 2, sidestepLeft1: -1, columnSidestep: 1 };
 
 /** Player-behaviour assumptions of the greedy sim (not game tunables). */
 const POLICY = {
@@ -272,6 +304,13 @@ class Sim {
   verbose: boolean;
   lastTripCoins = 0;
 
+  /** Column the player digs down (the spawn column; a sidestep profile moves it once). */
+  shaftX = SPAWN_X;
+  /** Sidestep profiles: when (s) and at which row the player stepped over (null = not yet). */
+  sidestepAt: number | null = null;
+  sidestepRow = -1;
+  private readonly lootCell = emptyCell();
+
   constructor(seed: number, verbose: boolean, profile: SimProfile) {
     this.verbose = verbose;
     this.profile = profile;
@@ -352,6 +391,22 @@ class Sim {
     return false;
   }
 
+  /**
+   * The player is now in cell (x, y), as the controller's arrive(): pick up a casting there, and
+   * inside a Buried Room take all of its loot (src/world/roomLoot.ts, the game's own rule, QA R2-02).
+   */
+  enter(x: number, y: number): void {
+    if (y < 0) return;
+    if (this.hasPickup(x, y) && !this.full()) {
+      const r = this.world.takePickup(x, y);
+      if (r >= 0) {
+        this.reseed(x, y, 0x56);
+        this.eco.collectOre(x, y, r as RarityId, layerOfRow(y), 1);
+      }
+    }
+    collectRoomLoot(this.world, x, y, this.lootCell);
+  }
+
   // ---- events (global clock, SPEC §9: 5-min slots, first 90 s live, rotating) -------------
   slotOf(t: number): number {
     return Math.floor((t + this.eventOffsetS) / (this.b.events.slotMs / 1000));
@@ -363,6 +418,19 @@ class Sim {
     const slotS = this.b.events.slotMs / 1000;
     const tt = this.t + this.eventOffsetS;
     return this.eventKind(this.slotOf(this.t)) === k && tt % slotS < this.b.events.activeMs / 1000;
+  }
+
+  /** Coins one ore of `layer` is worth right now: src/museum/museum.ts oreEquivalent (chest pricing). */
+  oreEquivalent(layer: LayerId): number {
+    const w = this.b.rarity.weightsByLayer[layer] ?? this.b.rarity.weightsByLayer[0];
+    let tot = 0;
+    let sum = 0;
+    for (let r = 0; r < w.length; r++) {
+      if (w[r] <= 0) continue;
+      tot += w[r];
+      sum += w[r] * this.eco.oreValue(r as RarityId, layer, 0, false);
+    }
+    return tot > 0 ? sum / tot : 1;
   }
 
   speedMult(): number {
@@ -465,14 +533,18 @@ class Sim {
         this.elapse(POLICY.cardS, 'surface');
         break;
       case SPECIAL.Chest: {
+        // Paid exactly like src/museum/museum.ts openChest: coinsOre x one ore of the layer (its
+        // expected value at economy.oreValue), Epic ore into the backpack or its value in coins.
         const def = ROOM_DEFS[c.roomId];
         if (def) {
           if (!this.roomLoot.has(c.roomId + ':chest')) this.roomLoot.set(c.roomId + ':chest', this.t);
-          if (def.loot.coinsOre > 0) this.eco.addCoins(def.loot.coinsOre * this.eco.oreValue(RARITY.Common, c.layer as LayerId, 0, false), 'chest', c.x, c.y);
+          const layer = c.layer as LayerId;
+          let coins = def.loot.coinsOre > 0 ? Math.max(1, Math.round(def.loot.coinsOre * this.oreEquivalent(layer))) : 0;
           for (let i = 0; i < def.loot.epicOre; i++) {
             this.reseed(c.x + i, c.y, 0x55);
-            this.eco.collectOre(c.x, c.y, RARITY.Epic, c.layer as LayerId, 1);
+            if (this.full() || !this.eco.collectOre(c.x, c.y, RARITY.Epic, layer, 1)) coins += Math.max(1, Math.round(this.eco.oreValue(RARITY.Epic, layer, 0, false)));
           }
+          if (coins > 0) this.eco.addCoins(coins, 'chest', c.x, c.y);
         }
         break;
       }
@@ -560,9 +632,9 @@ class Sim {
     return d <= reach || c.ore >= RARITY.Rare || (sniff && c.ore >= RARITY.Uncommon);
   }
 
-  /** Farthest sideways cell this profile ever digs to (greedy: the lane + walls; holdSpace: 1). */
+  /** Farthest sideways cell this profile ever digs to (greedy: the lane + walls; column: 0; the hold-Space and sidestep players: 1). */
   sideReach(): number {
-    return this.profile === 'greedy' ? MAX_REACH : this.profile === 'holdSpace' ? 1 : 0;
+    return this.profile === 'greedy' ? MAX_REACH : this.profile === 'column' || this.profile === 'columnSidestep' ? 0 : 1;
   }
 
   /** Sideways pass over the row the player stands in. */
@@ -572,10 +644,11 @@ class Sim {
     const sniff = this.pets.strength('sniffer') > 0;
     const inVoid = layerOfRow(y) === LAYER.Void;
     const c = emptyCell();
+    const sx = this.shaftX;
     for (const side of [-1, 1] as const) {
       // Void drift: shaft-wall ore loosens on its own (no digging).
       if (inVoid) {
-        const x1 = SPAWN_X + side;
+        const x1 = sx + side;
         this.world.getCell(x1, y, c);
         if (c.solid && c.ore >= 0) {
           if (this.driftTokens < 1) this.elapse((1 - this.driftTokens) * this.b.mechanics.void.driftIntervalS, 'move');
@@ -586,26 +659,21 @@ class Sim {
       }
       let far = 0;
       const maxD = this.sideReach();
-      for (let d = 1; d <= maxD; d++) if (this.isTarget(SPAWN_X + side * d, y, d, reach, sniff, c)) far = d;
+      for (let d = 1; d <= maxD; d++) if (this.isTarget(sx + side * d, y, d, reach, sniff, c)) far = d;
       if (far === 0) continue;
       let walked = 0;
       for (let d = 1; d <= far; d++) {
-        const x = SPAWN_X + side * d;
+        const x = sx + side * d;
         this.dig(x, y);
-        if (this.hasPickup(x, y)) {
-          const r = this.world.takePickup(x, y);
-          if (r >= 0) {
-            this.reseed(x, y, 0x56);
-            this.eco.collectOre(x, y, r as RarityId, layerOfRow(y), 1);
-          }
-        }
+        if (this.world.isSolid(x, y)) break; // outside the diggable area
         this.player.x = x;
+        this.enter(x, y);
         walked = d;
         this.elapse(1 / this.b.movement.walkCellsPerS, 'move');
         if (this.mustLeave()) break;
       }
       this.elapse(walked / this.b.movement.walkCellsPerS, 'move');
-      this.player.x = SPAWN_X;
+      this.player.x = sx;
       if (this.mustLeave()) return;
     }
     this.rowDone[y] = 1;
@@ -649,29 +717,48 @@ class Sim {
         this.worldEnd = true;
         return;
       }
-      this.dig(SPAWN_X, below);
-      if (this.world.isSolid(SPAWN_X, below)) {
+      const sx = this.shaftX;
+      this.dig(sx, below);
+      if (this.world.isSolid(sx, below)) {
         if (this.mustLeave()) break;
         return; // unbreakable / end of the simulated world: nothing more to do this trip
       }
       // Fall through every open cell below (rooms, blast holes, tunnels).
       const fall = this.b.movement.fallCellsPerS * (layerOfRow(Math.max(0, p.y)) === LAYER.Void ? this.b.mechanics.void.fallMult : 1);
       let rows = 0;
-      while (!this.world.isSolid(SPAWN_X, p.y + 1) && p.y + 1 < WORLD_ROWS - 1) {
+      while (!this.world.isSolid(sx, p.y + 1) && p.y + 1 < WORLD_ROWS - 1) {
         p.y += 1;
         rows++;
-        if (this.hasPickup(SPAWN_X, p.y)) {
-          const r = this.world.takePickup(SPAWN_X, p.y);
-          if (r >= 0) {
-            this.reseed(SPAWN_X, p.y, 0x56);
-            this.eco.collectOre(SPAWN_X, p.y, r as RarityId, layerOfRow(p.y), 1);
-          }
-        }
+        this.enter(sx, p.y);
       }
       this.rowsFallen += Math.max(0, rows - 1);
       this.elapse(rows / fall, 'move');
       this.noteDepth();
     }
+  }
+
+  /**
+   * Sidestep profiles (QA R2-01): the first trip after the first sell is when the "dig sideways"
+   * hint shows (Lane U gates it on a real sale). The player steps SIDESTEP_COLS columns over at the
+   * return point (digging the cells on the way) and keeps that column as their shaft for good.
+   */
+  maybeSidestep(): void {
+    const off = SIDESTEP_COLS[this.profile];
+    if (!off || this.sidestepAt !== null || this.firstSell === null) return;
+    const p = this.player;
+    if (p.y < 0) return;
+    const dir = off > 0 ? 1 : -1;
+    for (let d = 1; d <= Math.abs(off); d++) {
+      const x = SPAWN_X + dir * d;
+      this.dig(x, p.y);
+      if (this.world.isSolid(x, p.y)) break;
+      p.x = x;
+      this.elapse(1 / this.b.movement.walkCellsPerS, 'move');
+      this.enter(x, p.y);
+    }
+    this.shaftX = p.x;
+    this.sidestepAt = this.t;
+    this.sidestepRow = p.y;
   }
 
   // ---- shop (greedy best value) -------------------------------------------------------------
@@ -853,26 +940,8 @@ class Sim {
   }
 
   boughtNames: string[] = [];
-  /**
-   * The e2e hold-Space test's shop (e2e/game.spec.ts): every visit, buy tools while possible, then
-   * one backpack, lift speed and lamp level each if affordable. No eggs.
-   */
-  shopLikeE2e(): number {
-    let n = 0;
-    this.boughtNames.length = 0;
-    const buy = (k: 'tool' | UpgradeKind): boolean => {
-      if (!this.eco.buy(k)) return false;
-      n++;
-      this.boughtNames.push(k);
-      if (this.firstUpgrade === null) this.firstUpgrade = this.t;
-      this.purchaseTimes.push(this.t);
-      return true;
-    };
-    for (let guard = 0; guard < 50 && buy('tool'); guard++);
-    for (const k of ['backpack', 'liftSpeed', 'lamp'] as const) buy(k);
-    return n;
-  }
 
+  /** Every profile shops the same way (eggs, supports and luck included; QA R2-17). */
   shop(): number {
     let bought = 0;
     this.boughtNames.length = 0;
@@ -973,8 +1042,10 @@ class Sim {
         this.elapse(this.eco.rideSeconds(depthOfRow(s.player.returnY)), 'ride');
         p.y = s.player.returnY;
       } else p.y = SURFACE_Y;
-      p.x = SPAWN_X;
+      p.x = this.shaftX;
       s.trip = newTrip(this.depth());
+      this.enter(p.x, p.y);
+      this.maybeSidestep();
       const stopDepth = this.depthAt.has(1000) ? Infinity : 1000;
       try {
         this.digTrip(stopDepth);
@@ -992,7 +1063,7 @@ class Sim {
       p.y = SURFACE_Y;
       this.trips++;
       // Surface: walk to the stand + grade stamp + hub.
-      const surfaceS = this.profile === 'column' ? POLICY.e2eSurfaceS : this.b.economy.surfaceOverheadS;
+      const surfaceS = this.profile === 'column' || this.profile === 'columnSidestep' ? POLICY.e2eSurfaceS : this.b.economy.surfaceOverheadS;
       this.elapse(surfaceS * 0.6, 'surface');
       const got = this.eco.sellAll();
       this.lastTripCoins = got;
@@ -1001,7 +1072,7 @@ class Sim {
         this.sellEarned.push(s.totalEarned);
       }
       if (got > 0 && this.firstSell === null) this.firstSell = this.t;
-      const n = this.profile === 'column' ? this.shopLikeE2e() : this.shop();
+      const n = this.shop();
       this.elapse(surfaceS * 0.4, 'surface');
       if (this.verbose)
         this.log.push(`${fmt(this.t)} trip ${this.trips} depth ${depthOfRow(s.player.returnY)} m sold ${got} bought ${n} coins ${Math.floor(s.coins)} tool ${s.tool.tier}+${s.tool.level} bp ${this.eco.backpackCapacity()} pets ${s.pets.length} lamp ${s.upgrades.lamp} [${this.boughtNames.join(' ')}]`);
@@ -1017,7 +1088,11 @@ class Sim {
 const PROFILE_TITLE: Record<SimProfile, string> = {
   greedy: 'greedy player',
   holdSpace: 'hold-Space player (digs down; sideways only to adjacent visible gems)',
-  column: 'pure hold-Space player (never sideways; information only)',
+  sidestep1: 'sidestep +1 player (hold-Space; after the first sell steps 1 column over and stays there)',
+  sidestep2: 'sidestep +2 player (hold-Space; after the first sell steps 2 columns over and stays there)',
+  sidestepLeft1: 'sidestep -1 player (hold-Space; after the first sell steps 1 column the other way and stays there)',
+  column: 'pure hold-Space player (never sideways, full shop; information only)',
+  columnSidestep: 'pure hold-Space player who steps 1 column over after the first sell (information only)',
 };
 
 export function runSim(opts: SimOptions = {}): SimResult {
@@ -1099,6 +1174,7 @@ export function runSim(opts: SimOptions = {}): SimResult {
 
   const lines: string[] = [];
   lines.push(`Deepest Hole pacing sim: ${PROFILE_TITLE[profile]} (no ads)`);
+  if (SIDESTEP_COLS[profile]) lines.push(`Stepped over to x = ${sim.shaftX} at ${fmt(sim.sidestepAt)}, ${depthOfRow(sim.sidestepRow)} m.`);
   lines.push('');
   lines.push('| Milestone | Time | Target | Result |');
   lines.push('|---|---|---|---|');
@@ -1155,6 +1231,9 @@ export function runSim(opts: SimOptions = {}): SimResult {
     profile,
     sellTimes: sim.sellTimes.slice(),
     totalEarned: s.totalEarned,
+    shaftX: sim.shaftX,
+    sidestepAt: sim.sidestepAt,
+    firstSellAt: sim.firstSell,
   };
 }
 
@@ -1336,7 +1415,7 @@ export async function main(argv: readonly string[] = []): Promise<{ ok: boolean 
   const si = argv.indexOf('--seed');
   const pi = argv.indexOf('--profile');
   const base: SimOptions = { verbose: argv.includes('--verbose'), maxHours: hi >= 0 ? Number(argv[hi + 1]) : undefined, seed: si >= 0 ? Number(argv[si + 1]) : undefined };
-  const profiles: SimProfile[] = pi >= 0 ? [argv[pi + 1] as SimProfile] : ['greedy', 'holdSpace', 'column'];
+  const profiles: SimProfile[] = pi >= 0 ? [argv[pi + 1] as SimProfile] : ALL_PROFILES.slice();
   let ok = true;
   for (const profile of profiles) {
     const res = runSim({ ...base, profile });

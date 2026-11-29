@@ -179,3 +179,52 @@ describe('Lane D: FTUE hints show once ever (SPEC §13)', () => {
     expect(ftue.isActive('float')).toBe(true);
   });
 });
+
+describe('Lane D: hints end with their moment (QA R2-15, R2-32)', () => {
+  it('the rebirth cinematic never starts the Void float hint, and the fresh lawn never shows it', () => {
+    const { ftue, flags } = setup({ dig: true });
+    // Wake Gerald: the cinematic teleports the miner to 1,014 m (in the Void) for a few seconds.
+    step(ftue, input({ atSurface: false, inVoid: true, cinematic: true }), 3);
+    expect(ftue.isActive('float')).toBe(false);
+    expect(flags.float).toBeUndefined(); // still unseen: it shows the first time they dig into the Void
+    // Field #2's lawn after the cinematic.
+    step(ftue, input({ atSurface: true }), 5);
+    expect(ftue.isActive('float')).toBe(false);
+    step(ftue, input({ atSurface: false, inVoid: true }), 0.2);
+    expect(ftue.isActive('float')).toBe(true);
+  });
+
+  it('a float hint already up stops once the miner leaves the Void or the cinematic starts', () => {
+    const a = setup({ dig: true });
+    step(a.ftue, input({ atSurface: false, inVoid: true }), 0.2);
+    expect(a.ftue.isActive('float')).toBe(true);
+    step(a.ftue, input({ atSurface: true }), 0.1); // rode up without floating
+    expect(a.ftue.isActive('float')).toBe(false);
+    const b = setup({ dig: true });
+    step(b.ftue, input({ atSurface: false, inVoid: true }), 0.2);
+    step(b.ftue, input({ atSurface: false, inVoid: true, cinematic: true }), 0.1);
+    expect(b.ftue.isActive('float')).toBe(false);
+  });
+
+  it('no underground hint starts while riding or during the cinematic', () => {
+    const { ftue } = setup({ dig: true });
+    step(ftue, input({ atSurface: false, riding: true, oreBeside: true, backpackFull: false, inVoid: true }), 2);
+    step(ftue, input({ atSurface: false, cinematic: true, oreBeside: true, inVoid: true }), 2);
+    step(ftue, input({ atSurface: false, cinematic: true, backpackFull: true }), 2);
+    for (const id of ['sideways', 'backpackFull', 'float'] as const) expect(ftue.isActive(id), id).toBe(false);
+  });
+
+  it('"Backpack full: ride up!" stops as soon as the backpack is no longer full ("Let it go")', () => {
+    const { ftue, flags } = setup({ dig: true });
+    step(ftue, input({ atSurface: false, backpackFull: true }), 0.2);
+    expect(ftue.isActive('backpackFull')).toBe(true);
+    // The cave-in panel is open (timers paused), then "Let it go" empties the backpack.
+    step(ftue, input({ atSurface: false, backpackFull: true, panelOpen: true }), 3);
+    expect(ftue.isActive('backpackFull')).toBe(true);
+    step(ftue, input({ atSurface: false, backpackFull: false, panelOpen: true }), 0.1);
+    expect(ftue.isActive('backpackFull')).toBe(false);
+    step(ftue, input({ atSurface: false, backpackFull: true }), 1);
+    expect(ftue.isActive('backpackFull')).toBe(false); // once ever
+    expect(flags.backpackFull).toBe(true);
+  });
+});

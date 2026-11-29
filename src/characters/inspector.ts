@@ -3,15 +3,22 @@
  * Hole Grade on surface return, Hole Certificates at 100/250/500/1000 m.
  *
  * Rules (SPEC §11.2, §20.2):
- *  - At most one line per BALANCE.inspector.minGapS (20 s) of game time, for every line.
+ *  - At most one line per BALANCE.inspector.minGapS (20 s) of game time, for every bubble line.
  *    Lines that arrive inside the gap wait in a small queue; milestone triggers (content table
- *    `milestone: true`) jump ahead of normal ones, and one-off find lines (insp.find.<key>) go
- *    to the very front, so a find line plays at the next free slot (QA R1-12; the gap stays
- *    strict). Stale queued lines expire (a "nice Legendary" 40 s later would be odd) or are
- *    dropped once they no longer fit (QA R1-05): an event line after its event ended, "ten
- *    metres" once the field is past 15 m, a layer line once the miner left that layer, a room
- *    line once the miner is away from it. The queue is checked for stale lines at 4 Hz, when a
- *    line is queued and right before a queued line is spoken, never on every step (QA R1-11).
+ *    `milestone: true`) jump ahead of normal ones (the gap stays strict). Stale queued lines
+ *    expire (a "nice Legendary" 40 s later would be odd) or are dropped once they no longer fit
+ *    (QA R1-05): an event line after its event ended, "ten metres" once the field is past 15 m,
+ *    a layer line once the miner left that layer. One-off moment lines (content table
+ *    `moment: true`: first sell, a payoff, Gerald...) are dropped once they would play more than
+ *    INSPECTOR_TUNING.momentTtlS (8 s) late, and surface lines (`surfaceOnly`: first sell, first
+ *    purchase) as soon as the miner has left the lawn (QA R2-07). The first-dig opener is exempt.
+ *    The queue is checked for stale lines at 4 Hz, when a line is queued and right before a
+ *    queued line is spoken, never on every step (QA R1-11).
+ *  - Discovery cards carry the Inspector's reaction (QA R2-07, R2-08; DECISIONS "Inspector lines
+ *    on discovery cards"): a Weird Find's one-off line (insp.find.<key>, or the duplicates' pool)
+ *    and a Buried Room's line (insp.room.<key>.<n>) are claimed by the card through cardLine()
+ *    and shown inside it, at the same moment. They never enter the speech-bubble queue, so they
+ *    neither wait for nor use up the 20 s gap; they still count as spoken (no repeats).
  *  - Pet-only variants (content table `petVariants`) are skipped while no pet is equipped, and
  *    `noPetVariant` is said first instead (QA R1-14: idle 0 mentions pets).
  *  - Session opener (QA R1-05, SPEC §13 "first-dig line fires on the first break"): in a fresh
@@ -52,13 +59,14 @@ export const INSPECTOR_TUNING = {
   recordLineMinPrevM: BALANCE.inspector.recordLineMinPrevM,
   /** A queued "10 m" line is dropped once the field is this many metres past 10 m (QA R1-05). */
   depthLineSlackM: 5,
-  /** A queued room line is dropped once the miner is more than this many rows from the room. */
+  /** A queued line about a world row (trigger() with a row) is dropped once the miner is this far from it. */
   roomLineMaxRows: 10,
   /**
-   * Queued one-off find lines live this long (QA R1-12): they go to the front of the queue, so
-   * they play at the next free slot, even with another find line ahead of them.
+   * A queued one-off moment line (content table `moment: true`) is dropped once it would play
+   * more than this many game seconds after its moment (QA R2-07: the first-sell line used to
+   * play 15-40 s late, underground). Lane U tunable; candidate for BALANCE.inspector.
    */
-  findTtlS: Math.max(BALANCE.inspector.milestoneTtlS, 2 * BALANCE.inspector.minGapS),
+  momentTtlS: 8,
   /** The queue's stale/expiry sweep runs at this period (s), not every step (QA R1-11). */
   expireEveryS: 0.25,
   /** Hole Grade score -> letter boundaries (score < t[0] = D, ... >= t[3] = S). */
@@ -129,8 +137,10 @@ interface Pending {
   used: boolean;
   trigger: string;
   milestone: boolean;
-  /** One-off find line: front of the queue, ahead of milestones (QA R1-12). */
+  /** One-off find line queued through trigger(): front of the queue, ahead of milestones. */
   front: boolean;
+  /** One-off moment line: expires after INSPECTOR_TUNING.momentTtlS (QA R2-07). */
+  moment: boolean;
   params: Record<string, string | number> | undefined;
   atS: number;
   /** World row the line is about (room lines), or -1. */
@@ -138,8 +148,9 @@ interface Pending {
 }
 
 export type InspectorImpl = InspectorApi & {
-  /** Keys spoken this session (tests / QA). */
+  /** Keys spoken this session, bubble and card lines alike (tests / QA). */
   readonly spoken: ReadonlySet<string>;
+  cardLine(kind: 'find' | 'room', id: number, duplicate?: boolean): string | null;
   /** Grade with the trip's deepest metre (surface:arrived carries it), which picks the layer. */
   grade(trip: GradeTrip): { grade: Grade; verdictKey: string };
 };
@@ -156,7 +167,7 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
 
   const spoken = new Set<string>();
   const queue: Pending[] = [];
-  for (let i = 0; i < T.queueCap; i++) queue.push({ used: false, trigger: '', milestone: false, front: false, params: undefined, atS: 0, row: -1 });
+  for (let i = 0; i < T.queueCap; i++) queue.push({ used: false, trigger: '', milestone: false, front: false, moment: false, params: undefined, atS: 0, row: -1 });
   // Trigger ids whose queued lines can go stale (looked up without building strings per step).
   const eventOf = new Map<string, EventKind>();
   // (Wendy's line is past tense, spoken on 'wendy:end': it never depends on the event still running.)
@@ -281,6 +292,10 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
   function isStale(trigger: string, row: number): boolean {
     const p = ctx.player;
     if (trigger === 'depth10') return ctx.state.fieldMaxDepth > 10 + T.depthLineSlackM;
+    // A surface line (first sell, first purchase) never plays once the miner has left the lawn
+    // (QA R2-07: "Money for dirt" used to land underground, on the ride down).
+    const def = table.get(trigger);
+    if (def && def.surfaceOnly) return !!p && (!p.atSurface || p.lift.state !== 'none');
     const ev = eventOf.get(trigger);
     if (ev !== undefined) return !!ctx.events && !ctx.events.isActive(ev);
     const layer = layerOf.get(trigger);
@@ -329,6 +344,7 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     slot.trigger = trigger;
     slot.milestone = milestone;
     slot.front = front;
+    slot.moment = table.get(trigger)?.moment === true;
     slot.params = params;
     slot.atS = now();
     slot.row = row;
@@ -351,7 +367,7 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     for (let i = 0; i < queue.length; i++) {
       const q = queue[i];
       if (!q.used) continue;
-      const ttl = q.front ? T.findTtlS : q.milestone ? T.milestoneTtlS : T.normalTtlS;
+      const ttl = q.moment ? T.momentTtlS : q.milestone ? T.milestoneTtlS : T.normalTtlS;
       if (t - q.atS > ttl || (withStale && isStale(q.trigger, q.row))) q.used = false;
     }
   }
@@ -378,7 +394,10 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     const milestone = priority ?? isMilestone(trigger);
     if (candidates(trigger) === 0) return false;
     // Before the session's first dig in a fresh hole, only the first-dig line may open.
-    if (canSpeak() && (!openerPending || trigger === 'firstDig')) return speak(trigger, milestone, params);
+    // The Gerald reveal (SPEC §12, said once per save) never waits behind the line gap: queued, the
+    // 8 s moment TTL could drop it for good after a knock line (lead review of QA R2-07).
+    const urgent = trigger === 'gerald.reveal';
+    if ((canSpeak() || urgent) && (!openerPending || trigger === 'firstDig')) return speak(trigger, milestone, params);
     enqueue(trigger, milestone, isOneOffFind(trigger), params, row);
     return false;
   }
@@ -541,11 +560,8 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
   bus.on('ore:collected', (p) => {
     if (p.rarity >= 4) fire('rareOre');
   });
-  bus.on('find:found', (p) => {
-    const def = FINDS[p.id];
-    if (!p.duplicate && def && hasKey('insp.find.' + def.key) && !spoken.has('insp.find.' + def.key)) fire('find.' + def.key, true);
-    else fire('find');
-  });
+  // 'find:found' and 'room:discovered' have no bubble line: the discovery card claims the
+  // Inspector's reaction through cardLine() and shows it inside the card (QA R2-07, R2-08).
   bus.on('fossil:found', (p) => {
     if (p.duplicate) return;
     // The piece that completes a set gets the fossilSet line instead (fossil:setComplete follows).
@@ -555,10 +571,6 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     if (!complete) fire('fossil');
   });
   bus.on('fossil:setComplete', () => fire('fossilSet'));
-  bus.on('room:discovered', (p) => {
-    const key = ROOM_DEFS[p.roomId]?.key ?? ROOM_IDS[p.roomId];
-    if (key) fire('room.' + key, undefined, undefined, Number.isFinite(p.y) ? p.y : -1);
-  });
   bus.on('event:start', (p) => {
     // Wendy's line is about her passing ("That was Wendy"): it plays when her pass ends.
     if (p.kind !== 'wormMigration') fire('event.' + p.kind);
@@ -584,8 +596,39 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     ctx.bus.emit('grade:stamped', { grade: g.grade, verdictKey: g.verdictKey });
   });
 
+  // ---- discovery cards (QA R2-07, R2-08) ------------------------------------------------------
+  const cardEv: GameEvents['inspector:card'] = { key: '', kind: 'find', id: 0 };
+  /**
+   * The Inspector's line for a discovery card, claimed now: a new find's one-off line (or, for a
+   * duplicate or a find without one, the duplicates' pool), a room's line (variant 0 first). The
+   * key counts as spoken (no repeats within a session) but never touches the bubble's gap or queue.
+   * null when nothing is left to say (or during the rebirth cinematic).
+   */
+  function cardLine(kind: 'find' | 'room', id: number, duplicate = false): string | null {
+    if (muted) return null;
+    let trigger = '';
+    if (kind === 'find') {
+      const def = FINDS[id];
+      const own = def ? 'find.' + def.key : '';
+      trigger = !duplicate && own && hasKey('insp.' + own) && !spoken.has('insp.' + own) ? own : 'find';
+    } else {
+      const key = ROOM_DEFS[id]?.key ?? ROOM_IDS[id];
+      if (!key) return null;
+      trigger = 'room.' + key;
+    }
+    if (candidates(trigger) === 0) return null;
+    const key = pick(trigger, preferredVariant(trigger));
+    spoken.add(key);
+    cardEv.key = key;
+    cardEv.kind = kind;
+    cardEv.id = id;
+    ctx.bus.emit('inspector:card', cardEv);
+    return key;
+  }
+
   const api: InspectorImpl = {
     spoken,
+    cardLine,
     update(dt: number): void {
       const t = now();
       if (showing && t >= cur.untilS) showing = false;

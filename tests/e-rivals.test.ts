@@ -2,7 +2,9 @@
  * Lane E: rival crews and the World Depth Board (SPEC §8, §20.2): 7 crews with badges and skills,
  * the nemesis in an adjacent lane stays 5–15% ahead over a simulated session, crews follow the
  * expected curve, overtakes (+ bonus), offline advance, the board model, new fields after rebirth,
- * and the rival shaft renderer stays within its instance budget.
+ * and the rival shaft renderer stays within its instance budget. QA R2-13: the offline catch-up
+ * spreads the crews by skill (1-3 pass a leading player, the nemesis stays first ahead). QA R2-14:
+ * the pace anchor keeps a fast digger's board a race; a greedy-pace player sees the old crews.
  */
 import type { InstancedMesh } from 'three';
 import { describe, expect, it } from 'vitest';
@@ -395,6 +397,304 @@ describe('offline and board', () => {
     rivals.update(1 / 60);
     expect(ctx.state.rivals.depths.length).toBe(7);
     expect(ADJACENT_RIVALS).toContain(ctx.state.rivals.nemesis);
+  });
+});
+
+/** Board depth (whole metres) of every crew, and the nemesis band for your hole depth p. */
+function boardOf(rivals: ReturnType<typeof createRivals>) {
+  return Array.from({ length: 7 }, (_, i) => Math.floor(rivals.depthOf(i)));
+}
+const NEM_TUNING = {
+  leadMin: BALANCE.rivals.nemesisLeadMin,
+  leadMax: BALANCE.rivals.nemesisLeadMax,
+  lagS: BALANCE.rivals.nemesisLagS,
+  minLeadM: T.nemesisMinLeadM,
+  maxLeadM: T.nemesisMaxLeadM,
+  leadPeriodS: T.nemesisLeadPeriodS,
+};
+
+/**
+ * A leading player at depth p: every crew but the nemesis behind you. `near` puts the crews where a
+ * close race leaves them (0.92 x skill x your depth, re-synced like a loaded save); otherwise they
+ * stay at their start depths (the QA R2-13 case: You 60 m, crews 2-16 m).
+ */
+function leadingRig(p: number, opts: { near: boolean; field?: number; capS?: number }) {
+  const ctx = createTestCtx();
+  ctx.economy = { ...noopEconomy(), earningRatePerS: () => 10, offlineCapS: () => opts.capS ?? 7200 };
+  ctx.state.fieldNumber = opts.field ?? 1;
+  ctx.state.rivals.seed = fieldSeed(ctx.state.fieldNumber);
+  const rivals = createRivals(ctx, { render: false });
+  ctx.state.fieldMaxDepth = p;
+  rivals.update(0);
+  if (opts.near) {
+    const r = ctx.state.rivals;
+    ctx.state.rivals = { ...r, depths: r.depths.map((d, i) => (i === r.nemesis ? d : Math.min(p - 1, p * 0.92 * r.skills[i]))) };
+    rivals.update(0);
+  }
+  return { ctx, rivals };
+}
+
+describe('offline catch-up spread (QA R2-13)', () => {
+  const cases: { p: number; near: boolean }[] = [
+    { p: 60, near: false },
+    { p: 60, near: true },
+    { p: 400, near: true },
+  ];
+  for (const { p, near } of cases) {
+    for (const awayH of [3, 8]) {
+      for (const capS of [7200, 8 * 3600]) {
+        it(`a leading player at ${p} m (${near ? 'close race' : 'crews far behind'}), ${awayH} h away, ${capS / 3600} h cap: 1-3 crews pass, spread, nemesis first ahead`, () => {
+          const { ctx, rivals } = leadingRig(p, { near, capS });
+          const nem = rivals.nemesis;
+          const before = boardOf(rivals);
+          for (let i = 0; i < 7; i++) if (i !== nem) expect(before[i], `crew ${i} starts behind you`).toBeLessThan(p);
+          const passed = rivals.advanceOffline(awayH * 3600);
+          const after = boardOf(rivals);
+          const ahead = [0, 1, 2, 3, 4, 5, 6].filter((i) => i !== nem && after[i] > p);
+          expect(passed.length).toBe(ahead.length);
+          expect(ahead.length, `passers ${after.join(' ')}`).toBeGreaterThanOrEqual(1);
+          expect(ahead.length).toBeLessThanOrEqual(BALANCE.rivals.offlineMaxPassers);
+          // The nemesis is the first crew just ahead of you, inside its 5-15% band.
+          const band = nemesisBand(p, NEM_TUNING, { lo: 0, hi: 0 });
+          expect(rivals.depthOf(nem)).toBeGreaterThanOrEqual(band.lo - 1e-9);
+          expect(rivals.depthOf(nem)).toBeLessThanOrEqual(band.hi + 1e-9);
+          for (const i of ahead) expect(after[i], `crew ${i} past the nemesis`).toBeGreaterThan(after[nem]);
+          const rows = rivals.rows();
+          const me = rows.findIndex((r) => r.isPlayer);
+          expect(me).toBe(ahead.length + 1);
+          expect(rows[me - 1].isNemesis).toBe(true);
+          // Not a tie at a shared cap: every crew that moved landed on its own depth.
+          const moved = [0, 1, 2, 3, 4, 5, 6].filter((i) => i !== nem && after[i] > before[i]);
+          expect(moved.length).toBeGreaterThanOrEqual(3);
+          expect(new Set(moved.map((i) => after[i])).size, after.join(' ')).toBe(moved.length);
+          // Stronger crews end deeper (skill scales each crew's target; noise is a few metres).
+          const bySkill = moved.slice().sort((a, b) => rivals.skillOf(b) - rivals.skillOf(a));
+          expect(after[bySkill[0]]).toBe(Math.max(...moved.map((i) => after[i])));
+          for (let i = 0; i < 7; i++) expect(rivals.depthOf(i)).toBeLessThanOrEqual(Math.max(before[i] + 1, p * (1 + BALANCE.rivals.offlineMaxLeadFrac) + BALANCE.rivals.offlineMaxLeadM) + 1e-9);
+          // Online play picks up from there without a jump.
+          const settled = Array.from({ length: 7 }, (_, i) => rivals.depthOf(i));
+          for (let k = 0; k < 60; k++) {
+            ctx.clock.advance(1 / 60);
+            rivals.update(1 / 60);
+          }
+          for (let i = 0; i < 7; i++) expect(rivals.depthOf(i) - settled[i], `crew ${i}`).toBeLessThan(2);
+        });
+      }
+    }
+  }
+
+  it('at 0 m crews stay shallow and the board keeps its order', () => {
+    for (const awayH of [3, 8]) {
+      const { rivals } = leadingRig(0, { near: false, capS: 8 * 3600 });
+      const before = boardOf(rivals);
+      const passed = rivals.advanceOffline(awayH * 3600);
+      expect(passed).toEqual([]); // every crew was already ahead of a 0 m hole
+      for (let i = 0; i < 7; i++) {
+        expect(rivals.depthOf(i)).toBeGreaterThanOrEqual(before[i]);
+        expect(rivals.depthOf(i)).toBeLessThan(40);
+      }
+    }
+  });
+
+  it('every field seed: at most 3 crews pass and none lands between you and the nemesis', () => {
+    for (let field = 1; field <= 12; field++) {
+      for (const p of [25, 60, 150, 400, 900]) {
+        const { rivals } = leadingRig(p, { near: true, field });
+        const nem = rivals.nemesis;
+        rivals.advanceOffline(3 * 3600);
+        const after = boardOf(rivals);
+        const ahead = [0, 1, 2, 3, 4, 5, 6].filter((i) => i !== nem && after[i] > p);
+        expect(ahead.length, `field ${field} p ${p}`).toBeLessThanOrEqual(BALANCE.rivals.offlineMaxPassers);
+        for (const i of ahead) expect(after[i], `field ${field} p ${p} crew ${i}`).toBeGreaterThan(after[nem]);
+      }
+    }
+  });
+});
+
+/**
+ * Player profiles for the pace anchor (QA R2-14). Both dig in 45 s bursts with 25 s trips up to
+ * sell. "fast" is the QA hold-Space player (44 m at 1:24, about 165 m at 10:00, CUT_CORNERS #0);
+ * "greedy" follows the expected curve.
+ */
+function profileDepth(kind: 'fast' | 'greedy', digS: number): number {
+  return kind === 'fast' ? 165 * Math.pow(digS / 600, 0.62) : expectedDepth(digS);
+}
+
+function racePlay(kind: 'fast' | 'greedy', minutes: number, opts: { trips?: boolean } = {}) {
+  const { ctx, rivals, overtakes, coins } = rig();
+  const dt = 1 / 30;
+  let p = 0;
+  let dig = 0;
+  let now = 0;
+  const timed: (GameEvents['rival:overtake'] & { t: number })[] = [];
+  ctx.bus.on('rival:overtake', (o) => timed.push({ ...o, t: now }));
+  const samples: { t: number; p: number; depths: number[]; order: string }[] = [];
+  let maxStepGain = 0;
+  const prev = new Array<number>(7).fill(0);
+  for (let s = 0; s < minutes * 60 * 30; s++) {
+    const t = s * dt;
+    now = t;
+    if (opts.trips === false || t % 70 < 45) dig += opts.trips === false ? dt : dt * (70 / 45);
+    p = Math.max(p, profileDepth(kind, dig));
+    ctx.state.fieldMaxDepth = Math.floor(p);
+    ctx.clock.advance(dt);
+    rivals.update(dt);
+    for (let i = 0; i < 7; i++) {
+      const d = rivals.depthOf(i);
+      if (s > 0 && i !== rivals.nemesis) maxStepGain = Math.max(maxStepGain, d - prev[i]);
+      prev[i] = d;
+    }
+    if (s % (5 * 30) === 0) {
+      samples.push({
+        t,
+        p: ctx.state.fieldMaxDepth,
+        depths: prev.slice(),
+        order: rivals
+          .rows()
+          .map((r) => r.id)
+          .join(','),
+      });
+    }
+  }
+  return { ctx, rivals, overtakes, timed, coins, samples, maxStepGain };
+}
+
+describe('pace anchor (QA R2-14)', () => {
+  it('a fast digger: 2-3 crews stay within ±20% and rows keep swapping over 10 minutes', () => {
+    const { rivals, timed, coins, samples, maxStepGain } = racePlay('fast', 10);
+    const nem = rivals.nemesis;
+    const late = samples.filter((s) => s.t >= 120);
+    expect(late[late.length - 1].p).toBeGreaterThan(150);
+    let tooFew = 0;
+    for (const s of late) {
+      const near = s.depths.filter((d, i) => i !== nem && Math.abs(d - s.p) <= 0.2 * s.p).length;
+      if (near < 2) tooFew++;
+      expect(near, `t ${s.t.toFixed(0)} s`).toBeLessThanOrEqual(4);
+    }
+    expect(tooFew).toBe(0);
+    // Rows keep swapping after the opening (minutes 3-10): the board order changes again and
+    // again, and you trade places with crews both ways.
+    let swaps = 0;
+    for (let k = 1; k < samples.length; k++) if (samples[k].t >= 180 && samples[k].order !== samples[k - 1].order) swaps++;
+    expect(swaps).toBeGreaterThanOrEqual(10);
+    const race = timed.filter((o) => o.t >= 180);
+    expect(race.filter((o) => o.byPlayer).length).toBeGreaterThanOrEqual(3);
+    expect(race.filter((o) => !o.byPlayer).length).toBeGreaterThanOrEqual(3);
+    expect(race.some((o) => o.t >= 480)).toBe(true); // still racing in the last two minutes
+    // The nemesis rule is unchanged: always 5-15% (or a few metres) ahead.
+    for (const s of late) {
+      const band = nemesisBand(s.p, NEM_TUNING, { lo: 0, hi: 0 });
+      expect(s.depths[nem]).toBeGreaterThanOrEqual(band.lo - 1e-6);
+      expect(s.depths[nem]).toBeLessThanOrEqual(band.hi + 1e-6);
+    }
+    // Smooth: the anchor eases in, crews never teleport (a 30 Hz step moves a crew well under 1 m).
+    expect(maxStepGain).toBeLessThan(0.5);
+    // The race bonus stays small next to ore income (10 coins/s here) once the opening is over.
+    const raceBonus = race.reduce((a, o) => a + o.bonus, 0);
+    expect(raceBonus / (10 * 420)).toBeLessThan(0.05);
+    expect(coins.reduce((a, c) => a + c.amount, 0)).toBe(timed.reduce((a, o) => a + o.bonus, 0));
+  });
+
+  it('a fast digger for an hour: still a race at the end, bonus a few percent of ore income', () => {
+    const { timed, coins, samples, rivals } = racePlay('fast', 60);
+    const nem = rivals.nemesis;
+    const last = samples[samples.length - 1];
+    expect(last.p).toBeGreaterThan(400);
+    expect(last.depths.filter((d, i) => i !== nem && Math.abs(d - last.p) <= 0.2 * last.p).length).toBeGreaterThanOrEqual(2);
+    expect(timed.filter((o) => o.t >= 50 * 60).length).toBeGreaterThanOrEqual(2);
+    const total = coins.reduce((a, c) => a + c.amount, 0);
+    expect(total / (10 * 3600)).toBeLessThan(0.05);
+  });
+
+  it('repeat passes of the same crew within the bonus cooldown pay only the minimum bonus', () => {
+    const { ctx, rivals, overtakes } = rig();
+    rivals.update(0);
+    const target = [0, 1, 2, 3, 4, 5, 6].filter((i) => i !== rivals.nemesis).sort((a, b) => rivals.depthOf(a) - rivals.depthOf(b))[0];
+    for (let i = 0; i < 7; i++) if (i !== target && i !== rivals.nemesis) ctx.state.rivals.depths[i] = 5000;
+    const full = Math.max(BALANCE.rivals.overtakeBonusMin, Math.round(10 * 60 * BALANCE.rivals.overtakeBonusCoinsFrac));
+    const run = (s: number) => {
+      for (let k = 0; k < s * 60; k++) {
+        ctx.clock.advance(1 / 60);
+        rivals.update(1 / 60);
+      }
+    };
+    const swap = (youAhead: boolean) => {
+      const d = rivals.depthOf(target);
+      if (youAhead) ctx.state.fieldMaxDepth = Math.floor(d) + 3;
+      else ctx.state.rivals.depths[target] = ctx.state.fieldMaxDepth + 3;
+    };
+    swap(true);
+    run(1);
+    swap(false);
+    run(T.overtakeCrewCooldownS + 1);
+    swap(true);
+    run(T.overtakeCrewCooldownS + 1);
+    const passes = overtakes.filter((o) => o.crewId === target && o.byPlayer);
+    expect(passes.length).toBe(2);
+    expect(passes[0].bonus).toBe(full);
+    expect(passes[1].bonus).toBe(BALANCE.rivals.overtakeBonusMin);
+    // After the bonus cooldown the full bonus is back.
+    swap(false);
+    run(BALANCE.rivals.overtakeBonusCrewCooldownS);
+    swap(true);
+    run(T.overtakeCrewCooldownS + 1);
+    const again = overtakes.filter((o) => o.crewId === target && o.byPlayer);
+    expect(again.length).toBe(3);
+    expect(again[2].bonus).toBe(full);
+  });
+
+  it('a greedy-pace player sees exactly the old behaviour (crews on the expected curve x skill)', () => {
+    for (const trips of [true, false]) {
+      const greedy = racePlay('greedy', 20, { trips });
+      // Reference: the same field with your hole never moving (the anchor can never lead).
+      const ref = rig();
+      ref.rivals.update(0);
+      for (let s = 0; s < 20 * 60 * 30; s++) {
+        ref.ctx.clock.advance(1 / 30);
+        ref.rivals.update(1 / 30);
+      }
+      for (let i = 0; i < 7; i++) {
+        if (i === greedy.rivals.nemesis) continue;
+        expect(greedy.rivals.depthOf(i), `crew ${i} trips ${trips}`).toBeCloseTo(ref.rivals.depthOf(i), 6);
+      }
+    }
+  });
+
+  it('teleporting deep (debug) pulls the crews after you smoothly, never in one jump', () => {
+    const { ctx, rivals } = rig();
+    rivals.update(0);
+    ctx.state.fieldMaxDepth = 500;
+    let maxGain = 0;
+    const last = Array.from({ length: 7 }, (_, i) => rivals.depthOf(i));
+    for (let s = 0; s < 60 * 300; s++) {
+      ctx.clock.advance(1 / 60);
+      rivals.update(1 / 60);
+      for (let i = 0; i < 7; i++) {
+        if (i !== rivals.nemesis) maxGain = Math.max(maxGain, rivals.depthOf(i) - last[i]);
+        last[i] = rivals.depthOf(i);
+      }
+    }
+    expect(maxGain).toBeLessThan(1);
+    // Five minutes later the race is back on: crews sit near skill x your depth.
+    for (let i = 0; i < 7; i++) {
+      if (i === rivals.nemesis) continue;
+      const ratio = rivals.depthOf(i) / 500;
+      expect(ratio, `crew ${i}`).toBeGreaterThan(rivals.skillOf(i) * 0.85);
+      expect(ratio, `crew ${i}`).toBeLessThan(rivals.skillOf(i) * 1.25);
+    }
+  });
+
+  it('reloading mid-race (state replaced) continues without a jump', () => {
+    const a = racePlay('fast', 5);
+    const { ctx, rivals } = a;
+    const saved = JSON.parse(JSON.stringify(ctx.state.rivals));
+    const fresh = createInitialState(ctx.clock.now());
+    fresh.rivals = saved;
+    fresh.fieldMaxDepth = ctx.state.fieldMaxDepth;
+    ctx.state = fresh;
+    const before = Array.from({ length: 7 }, (_, i) => rivals.depthOf(i));
+    for (let k = 0; k < 60; k++) rivals.update(1 / 60);
+    for (let i = 0; i < 7; i++) expect(rivals.depthOf(i) - before[i], `crew ${i}`).toBeLessThan(1);
   });
 });
 

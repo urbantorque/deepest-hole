@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { emptyCell } from '../src/core/contracts';
-import { DIG_MAX_X, DIG_MIN_X, FIELD_COLS, SPAWN_X, fieldSeed, isDiggable, isEdgeX, isWallX, layerOfRow, layerStartRow } from '../src/core/field';
-import { LAYER, RARITY, SPECIAL } from '../src/core/ids';
+import { DIG_MAX_X, DIG_MIN_X, FIELD_COLS, PLAYER_X0, PLAYER_X1, SPAWN_X, fieldSeed, isDiggable, isEdgeX, isWallX, layerOfRow, layerStartRow } from '../src/core/field';
+import { LAYER, RARITY, SPECIAL, type LayerId } from '../src/core/ids';
 import { BALANCE } from '../src/config/balance';
-import { CLUSTER_TILE, NO_SPECIAL_ROWS, SEAM, blockHp, generateCell, isSeamRow, isSpawnVeinRow } from '../src/world/generation';
+import { CLUSTER_TILE, NO_SPECIAL_ROWS, SEAM, blockHp, generateCell, isSeamRow, isSpawnVeinRow, isVeinCell, veinEveryAt } from '../src/world/generation';
 import { computePlacement } from '../src/world/placement';
 
 const c = emptyCell();
@@ -157,7 +157,8 @@ describe('A world generation: spawn-column vein (QA R1-01)', () => {
     }
     // Stone's fault lines cross the shaft now and then; a vein cell on one stays a fault (with ore).
     expect(faultVein).toBeGreaterThan(0);
-    // Neighbouring columns ignore the vein: their ore rate on vein rows is the plain lane rate.
+    // The side band has its own rows: on the spawn column's vein rows, the neighbouring columns
+    // hold ore only at their own (sparser) rate, not on every one of those rows.
     let n = 0;
     let ore = 0;
     for (let f = 1; f <= 4; f++)
@@ -170,23 +171,151 @@ describe('A world generation: spawn-column vein (QA R1-01)', () => {
           if (c.ore >= 0) ore++;
         }
       }
-    expect(ore / n).toBeLessThan(BALANCE.world.oreChance * 1.6);
+    const side = 1 / BALANCE.world.spawnVein.sideEveryByLayer[LAYER.Stone];
+    expect(ore / n).toBeLessThan(BALANCE.world.oreChance + side * 1.5);
+    expect(ore / n).toBeLessThan(0.75);
   });
 
-  it('outside the spawn column the lane keeps ~8% ore and the field stays close to SPEC §4', () => {
+  it('outside the player lane the field keeps ~8% ore (SPEC §4); the rival lanes never get the vein', () => {
     let n = 0;
     let ore = 0;
     for (let y = layerStartRow(LAYER.Clay); y < layerStartRow(LAYER.Crystal); y++)
       for (const x of cols()) {
-        if (isWallX(x)) continue;
+        if (isWallX(x) || (x >= PLAYER_X0 && x <= PLAYER_X1)) continue;
+        expect(isVeinCell(S1, x, y)).toBe(false);
         generateCell(S1, x, y, c);
         if (c.special !== SPECIAL.None && c.special !== SPECIAL.Fault) continue;
         n++;
         if (c.ore >= 0) ore++;
       }
-    // Lane cells (spawn column included, 1 of 40 lane columns): still about 8%.
-    expect(ore / n).toBeGreaterThan(BALANCE.world.oreChance * 0.9);
-    expect(ore / n).toBeLessThan(BALANCE.world.oreChance * 1.3);
+    expect(ore / n).toBeGreaterThan(BALANCE.world.oreChance * 0.85);
+    expect(ore / n).toBeLessThan(BALANCE.world.oreChance * 1.15);
+  });
+});
+
+describe('A world generation: spawn vein side band (QA R2-01)', () => {
+  const band: number[] = [];
+  for (let x = PLAYER_X0; x <= PLAYER_X1; x++) if (x !== SPAWN_X && Math.abs(x - SPAWN_X) <= BALANCE.world.spawnVein.bandCols) band.push(x);
+  const blockedAt = (seed: number, x: number, y: number): boolean => {
+    generateCell(seed, x, y, c);
+    return c.roomId >= 0 || c.findId >= 0 || c.fossilSet >= 0 || c.special === SPECIAL.FossilEgg || c.special === SPECIAL.Frost || !c.solid;
+  };
+
+  it('covers the other player-lane columns within bandCols of the spawn column, never a wall or a rival lane', () => {
+    expect(BALANCE.world.spawnVein.bandCols).toBeGreaterThanOrEqual(2);
+    expect(band).toEqual([SPAWN_X - 2, SPAWN_X - 1, SPAWN_X + 1, SPAWN_X + 2]);
+    for (let layer = LAYER.Topsoil; layer <= LAYER.Void; layer++) {
+      for (const x of [DIG_MIN_X, DIG_MIN_X + 1, DIG_MAX_X - 1, DIG_MAX_X, DIG_MIN_X - 1, DIG_MAX_X + 1, 5, 50]) expect(veinEveryAt(x, layer as LayerId), `x ${x}`).toBe(0);
+      for (const x of band) expect(veinEveryAt(x, layer as LayerId)).toBe(BALANCE.world.spawnVein.sideEveryByLayer[layer] | 0);
+    }
+    // Below Topsoil every band column has a vein (Topsoil is the FTUE stretch: the first sell
+    // comes from the spawn column there, and side ore would make it too quick). It starts a few
+    // rows into Clay, above the Miner's Camp, so a player who steps over after the first sell
+    // fills up again soon.
+    for (let layer = LAYER.Clay; layer <= LAYER.Void; layer++) expect(BALANCE.world.spawnVein.sideEveryByLayer[layer]).toBeGreaterThan(0);
+    const from = BALANCE.world.spawnVein.sideFromRow;
+    expect(from).toBeGreaterThanOrEqual(layerStartRow(LAYER.Clay));
+    expect(from).toBeLessThan(computePlacement(S1).rooms[0].y0);
+    for (const x of band) for (let y = 0; y < from; y++) expect(isVeinCell(S1, x, y), `${x},${y}`).toBe(false);
+  });
+
+  for (const field of [1, 2]) {
+    it(`field ${field}: every side-band window from sideFromRow down holds a guaranteed ore, in every band column`, () => {
+      const seed = fieldSeed(field);
+      const from = BALANCE.world.spawnVein.sideFromRow;
+      let windows = 0;
+      for (const x of band)
+        for (let layer = LAYER.Clay; layer <= LAYER.Void; layer++) {
+          const w = BALANCE.world.spawnVein.sideEveryByLayer[layer];
+          const y0 = layerStartRow(layer);
+          const y1 = layer + 1 < BALANCE.layers.length ? layerStartRow(layer + 1) : y0 + 300;
+          for (let a = y0; a + w <= y1; a += w) {
+            if (a < from) continue;
+            let blocked = false;
+            let ore = 0;
+            let vein = 0;
+            for (let y = a; y < a + w; y++) {
+              if (blockedAt(seed, x, y)) blocked = true;
+              if (generateCell(seed, x, y, c).ore >= 0) ore++;
+              if (isVeinCell(seed, x, y)) vein++;
+            }
+            expect(vein, `one vein row per window at ${x},${a}`).toBe(1);
+            if (blocked) continue; // a room / find / egg / cavern took that cell
+            windows++;
+            expect(ore, `ore in window ${x},${a}..${a + w - 1}`).toBeGreaterThanOrEqual(1);
+          }
+        }
+      expect(windows).toBeGreaterThan(800);
+    });
+  }
+
+  it('each band column has its own rows: a sideways tunnel through the band is never a solid line of ore', () => {
+    let rows = 0;
+    let allFive = 0;
+    let same = 0;
+    let either = 0;
+    for (let y = layerStartRow(LAYER.Clay); y < BALANCE.gerald.cavernTopRow; y++) {
+      rows++;
+      let k = isVeinCell(S1, SPAWN_X, y) ? 1 : 0;
+      for (const x of band) if (isVeinCell(S1, x, y)) k++;
+      if (k === band.length + 1) allFive++;
+      const a = isVeinCell(S1, SPAWN_X - 1, y);
+      const b = isVeinCell(S1, SPAWN_X + 1, y);
+      if (a || b) either++;
+      if (a && b) same++;
+    }
+    expect(allFive / rows).toBeLessThan(0.03);
+    // Columns 24 and 26 share far fewer vein rows than if they were copies of each other.
+    expect(same / either).toBeLessThan(0.4);
+  });
+
+  it('a player who steps one or two columns over still refills a 10-slot backpack in a short stretch (QA R2-01)', () => {
+    // QA R2-01: off x = 25 the ore came once per ~10 rows, so the first sell slipped to ~4:00.
+    for (const x of band) {
+      let worst = 0;
+      for (let start = layerStartRow(LAYER.Stone); start < layerStartRow(LAYER.Magma); start += 5) {
+        let ore = 0;
+        let y = start;
+        while (ore < 10 && y < start + 300) {
+          if (generateCell(S1, x, y, c).ore >= 0) ore++;
+          y++;
+        }
+        worst = Math.max(worst, y - start);
+      }
+      expect(worst, `column ${x}`).toBeLessThanOrEqual(60);
+    }
+    // Clay (from sideFromRow) is sparser than the spawn column but still well above 8%.
+    for (const x of band) {
+      let ore = 0;
+      let n = 0;
+      for (let y = BALANCE.world.spawnVein.sideFromRow; y < layerStartRow(LAYER.Stone); y++) {
+        if (blockedAt(S1, x, y)) continue;
+        n++;
+        if (generateCell(S1, x, y, c).ore >= 0) ore++;
+      }
+      expect(ore / n, `column ${x}`).toBeGreaterThan(BALANCE.world.oreChance * 1.5);
+    }
+  });
+
+  it('never puts ore in a Buried Room: room cells come before the vein', () => {
+    const p = computePlacement(S1);
+    for (const r of p.rooms)
+      for (let y = r.y0; y < r.y0 + r.h; y++)
+        for (let x = r.x0; x < r.x0 + r.w; x++) {
+          generateCell(S1, x, y, c);
+          expect(c.roomId, `${x},${y}`).toBe(r.roomId);
+          expect(c.ore, `${x},${y}`).toBe(-1);
+        }
+  });
+
+  it('is deterministic per seed and differs across fields', () => {
+    let diff = 0;
+    for (const x of band)
+      for (let y = 25; y < 700; y++) {
+        expect(isVeinCell(S1, x, y)).toBe(isVeinCell(S1, x, y));
+        if (isVeinCell(S1, x, y) !== isVeinCell(fieldSeed(2), x, y)) diff++;
+      }
+    expect(diff).toBeGreaterThan(100);
   });
 });
 
@@ -262,7 +391,7 @@ describe('A world generation: densities roughly match balance', () => {
           generateCell(seed, x, y, c);
           if (c.special !== SPECIAL.None && c.special !== SPECIAL.Fault) continue;
           if (isSeamRow(seed, y)) continue; // P2 seams are guaranteed ore, tested separately
-          if (x === SPAWN_X) continue; // the spawn-column vein is richer on purpose, tested separately
+          if (veinEveryAt(x, layerOfRow(y)) > 0) continue; // the spawn vein and its band are richer on purpose, tested separately
           if (isWallX(x)) {
             wn++;
             if (c.ore >= 0) wore++;

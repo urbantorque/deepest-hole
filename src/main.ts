@@ -6,7 +6,8 @@
  *  3. create all systems (factories subscribe to the bus only), then init() the ones that have it
  *  4. offline earnings / rival catch-up -> 'offline:earnings'
  *  5. start the fixed loop; after the first rendered frame: loadingStop, then gameplay.begin() via the
- *     session shell (held while the return card's rewarded x2 is on offer; platform/session.ts)
+ *     session shell (after the return card's event, so the blocking card holds the first
+ *     gameplayStart until it closes; platform/session.ts)
  */
 import { BALANCE } from './config/balance';
 import type { Ctx } from './core/context';
@@ -19,26 +20,158 @@ import { createPlatform } from './platform/platform';
 import { createSessionShell } from './platform/session';
 import { setLocale, t } from './ui/i18n';
 
-/** Per-frame JS timings for the e2e perf probe (ring buffer, no allocation per frame). */
+const PROBE_FRAMES = 4096;
+/** Distinct bus events remembered per probed frame (worst-frame list, QA R2-16). */
+const PROBE_EVENTS = 8;
+
+/** One frame's timings (ms), filled by the render hook and copied by PerfProbe.push. */
+interface ProbeFrame {
+  /** Fixed simulation steps (the original "JS update"). */
+  update: number;
+  /** The whole render hook (the original "render call"): game JS in the hook + three.js. */
+  render: number;
+  /** The three.js WebGLRenderer.render call. */
+  draw: number;
+  /** Game JS in the render hook (render minus the three.js call and debug canvas sampling). */
+  hookJs: number;
+  /** Parts of hookJs: player interpolation + characters, rival shafts, scene update JS in
+   * render() (chunk jobs, contents, particles, camera), ui.update, audio.update + session shell. */
+  chars: number;
+  rivals: number;
+  renderJs: number;
+  ui: number;
+  audio: number;
+}
+
+/**
+ * Per-frame JS timings for the e2e perf probe (ring buffers, no allocation per frame). QA R2-16:
+ * the render hook is split into game JS (hookJs and its parts) and the three.js call (draw), and
+ * the bus events of each frame are kept so the worst frames can be named.
+ */
 class PerfProbe {
-  readonly update = new Float32Array(4096);
-  readonly render = new Float32Array(4096);
+  readonly update = new Float32Array(PROBE_FRAMES);
+  readonly render = new Float32Array(PROBE_FRAMES);
+  readonly draw = new Float32Array(PROBE_FRAMES);
+  readonly hookJs = new Float32Array(PROBE_FRAMES);
+  readonly chars = new Float32Array(PROBE_FRAMES);
+  readonly rivals = new Float32Array(PROBE_FRAMES);
+  readonly renderJs = new Float32Array(PROBE_FRAMES);
+  readonly ui = new Float32Array(PROBE_FRAMES);
+  readonly audio = new Float32Array(PROBE_FRAMES);
+  /** Seconds since perfStart() at the end of each frame. */
+  readonly at = new Float32Array(PROBE_FRAMES);
+  readonly ev: string[] = new Array<string>(PROBE_FRAMES * PROBE_EVENTS).fill('');
+  readonly evN = new Uint8Array(PROBE_FRAMES);
+  readonly frame: ProbeFrame = { update: 0, render: 0, draw: 0, hookJs: 0, chars: 0, rivals: 0, renderJs: 0, ui: 0, audio: 0 };
   n = 0;
   on = false;
-  push(u: number, r: number): void {
-    if (!this.on) return;
-    const i = this.n++ & 4095;
-    this.update[i] = u;
-    this.render[i] = r;
+  t0 = 0;
+  start(): void {
+    this.n = 0;
+    this.evN.fill(0);
+    this.t0 = performance.now();
+    this.on = true;
   }
-  report(): { frames: number; avgUpdate: number; p95Update: number; avgRender: number; p95Render: number; avgTotal: number; p95Total: number } {
-    const n = Math.min(this.n, 4096);
-    const u = Array.from(this.update.subarray(0, n));
-    const r = Array.from(this.render.subarray(0, n));
+  /** A bus event in the current frame (debug tap; distinct names, first PROBE_EVENTS kept). */
+  event(name: string): void {
+    if (!this.on) return;
+    const i = this.n & (PROBE_FRAMES - 1);
+    const k = this.evN[i];
+    const o = i * PROBE_EVENTS;
+    for (let j = 0; j < k; j++) if (this.ev[o + j] === name) return;
+    if (k >= PROBE_EVENTS) return;
+    this.ev[o + k] = name;
+    this.evN[i] = k + 1;
+  }
+  push(f: ProbeFrame): void {
+    if (!this.on) return;
+    const i = this.n++ & (PROBE_FRAMES - 1);
+    this.update[i] = f.update;
+    this.render[i] = f.render;
+    this.draw[i] = f.draw;
+    this.hookJs[i] = f.hookJs;
+    this.chars[i] = f.chars;
+    this.rivals[i] = f.rivals;
+    this.renderJs[i] = f.renderJs;
+    this.ui[i] = f.ui;
+    this.audio[i] = f.audio;
+    this.at[i] = (performance.now() - this.t0) / 1000;
+    this.evN[this.n & (PROBE_FRAMES - 1)] = 0;
+  }
+  /**
+   * Existing fields keep their meaning (avgUpdate/p95Update = simulation steps, avgRender/p95Render
+   * = the whole render hook, total = both). QA R2-16 adds max*, the three.js call (Draw), game JS in
+   * the render hook (HookJs), all game JS of a frame (GameJs = update + hookJs), the hook's parts,
+   * and counts of frames over 16.7 ms total and over 4 ms of game JS.
+   */
+  report(): Record<string, number> {
+    const n = Math.min(this.n, PROBE_FRAMES);
+    const arr = (a: Float32Array) => Array.from(a.subarray(0, n));
+    const u = arr(this.update);
+    const r = arr(this.render);
+    const hk = arr(this.hookJs);
     const t = u.map((v, i) => v + r[i]);
+    const g = u.map((v, i) => v + hk[i]);
     const avg = (a: number[]) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0);
     const p95 = (a: number[]) => (a.length ? [...a].sort((x, y) => x - y)[Math.floor(a.length * 0.95)] : 0);
-    return { frames: n, avgUpdate: avg(u), p95Update: p95(u), avgRender: avg(r), p95Render: p95(r), avgTotal: avg(t), p95Total: p95(t) };
+    const max = (a: number[]) => (a.length ? Math.max(...a) : 0);
+    const out: Record<string, number> = {
+      frames: n,
+      avgUpdate: avg(u),
+      p95Update: p95(u),
+      avgRender: avg(r),
+      p95Render: p95(r),
+      avgTotal: avg(t),
+      p95Total: p95(t),
+      maxUpdate: max(u),
+      maxRender: max(r),
+      maxTotal: max(t),
+      avgHookJs: avg(hk),
+      p95HookJs: p95(hk),
+      maxHookJs: max(hk),
+      avgGameJs: avg(g),
+      p95GameJs: p95(g),
+      maxGameJs: max(g),
+      over16Total: t.filter((v) => v > 16.7).length,
+      over4GameJs: g.filter((v) => v > 4).length,
+    };
+    const parts: [string, Float32Array][] = [
+      ['Draw', this.draw],
+      ['Chars', this.chars],
+      ['Rivals', this.rivals],
+      ['RenderJs', this.renderJs],
+      ['Ui', this.ui],
+      ['Audio', this.audio],
+    ];
+    for (const [name, a] of parts) {
+      const v = arr(a);
+      out['avg' + name] = avg(v);
+      out['p95' + name] = p95(v);
+      out['max' + name] = max(v);
+    }
+    return out;
+  }
+  /** The `k` frames with the most game JS (update + hookJs), with their parts and bus events. */
+  worst(k = 10): { t: number; gameJs: number; update: number; hookJs: number; draw: number; chars: number; rivals: number; renderJs: number; ui: number; audio: number; events: string[] }[] {
+    const n = Math.min(this.n, PROBE_FRAMES);
+    const idx: number[] = [];
+    for (let i = 0; i < n; i++) idx.push(i);
+    const gj = (i: number) => this.update[i] + this.hookJs[i];
+    idx.sort((a, b) => gj(b) - gj(a));
+    const r2 = (v: number) => Math.round(v * 100) / 100;
+    return idx.slice(0, k).map((i) => ({
+      t: r2(this.at[i]),
+      gameJs: r2(gj(i)),
+      update: r2(this.update[i]),
+      hookJs: r2(this.hookJs[i]),
+      draw: r2(this.draw[i]),
+      chars: r2(this.chars[i]),
+      rivals: r2(this.rivals[i]),
+      renderJs: r2(this.renderJs[i]),
+      ui: r2(this.ui[i]),
+      audio: r2(this.audio[i]),
+      events: this.ev.slice(i * PROBE_EVENTS, i * PROBE_EVENTS + this.evN[i]),
+    }));
   }
 }
 
@@ -85,8 +218,9 @@ async function boot(): Promise<void> {
   // Offline earnings + rivals catching up; emitted after the UI has built its DOM.
   const offline = game.computeOffline();
   if (offline) setTimeout(() => bus.emit('offline:earnings', offline), 0);
-  // First gameplayStart + tab-hide handling (QA R1-07, R1-38).
-  const shell = createSessionShell(ctx, game.ads, { offlineExpected: !!offline && offline.coins > 0 });
+  // First gameplayStart + tab-hide handling (QA R1-38). Any return card blocks gameplay while it is
+  // open (QA R2-11), so begin() waits for its event and the first gameplayStart follows the card.
+  const shell = createSessionShell(ctx, game.ads, { offlineExpected: !!offline });
 
   const probe = new PerfProbe();
   let sampleCb: ((v: number) => void) | null = null;
@@ -96,6 +230,7 @@ async function boot(): Promise<void> {
       game.step(dt);
     },
     render(alpha, frameMs) {
+      const h0 = performance.now();
       const paused = !ctx.gameplay.active;
       if (paused !== ctx.flags.paused) {
         ctx.flags.paused = paused;
@@ -106,17 +241,41 @@ async function boot(): Promise<void> {
       const dt = Math.min(0.1, frameMs / 1000);
       ctx.player.interpolate(alpha);
       ctx.characters.update(dt, alpha);
+      const h1 = performance.now();
       ctx.rivals.frame(dt);
+      const h2 = performance.now();
       ctx.render.render(alpha, frameMs);
+      const h3 = performance.now();
+      let sampleMs = 0;
       if (sampleCb) {
         const cb = sampleCb;
         sampleCb = null;
         cb(canvasVariance(canvas));
+        sampleMs = performance.now() - h3;
       }
+      const h4 = performance.now();
       ctx.ui.update(dt);
+      const h5 = performance.now();
       ctx.audio.update(dt);
       shell.frame(dt);
-      probe.push(loop.stats.lastUpdateMs, loop.stats.lastRenderMs);
+      const h6 = performance.now();
+      // Perf split (QA R2-16): the three.js call vs game JS in this hook (loop.stats + probe).
+      const rt = ctx.render.frameTimings;
+      const draw = rt ? rt.drawMs : 0;
+      loop.frameDrawMs = draw;
+      if (probe.on) {
+        const f = probe.frame;
+        f.update = loop.stats.lastUpdateMs;
+        f.render = h6 - h0;
+        f.draw = draw;
+        f.hookJs = h6 - h0 - draw - sampleMs;
+        f.chars = h1 - h0;
+        f.rivals = h2 - h1;
+        f.renderJs = rt ? rt.jsMs : h3 - h2;
+        f.ui = h5 - h4;
+        f.audio = h6 - h5;
+        probe.push(f);
+      }
     },
   });
   loop.start();
@@ -237,6 +396,14 @@ function canvasVariance(src: HTMLCanvasElement): number {
 
 /** SPEC §19 debug hooks (only when environment !== 'crazygames'). */
 function installDebugHooks(ctx: Ctx, loop: FixedLoop, probe: PerfProbe, requestSample: (cb: (v: number) => void) => void): void {
+  // QA R2-16: name the bus events of each probed frame (perfWorst). Debug builds only; a no-op
+  // check while the probe is off.
+  const tap = ctx.bus as unknown as { emit: (name: string, payload: unknown) => void };
+  const rawEmit = tap.emit.bind(ctx.bus);
+  tap.emit = (name, payload) => {
+    if (probe.on) probe.event(name);
+    rawEmit(name, payload);
+  };
   const dh = {
     ctx,
     loop,
@@ -266,12 +433,15 @@ function installDebugHooks(ctx: Ctx, loop: FixedLoop, probe: PerfProbe, requestS
       loop.advance(seconds);
     },
     perfStart() {
-      probe.n = 0;
-      probe.on = true;
+      probe.start();
     },
     perfStop() {
       probe.on = false;
       return probe.report();
+    },
+    /** The probed frames with the most game JS, their split and bus events (QA R2-16; after perfStop). */
+    perfWorst(k = 10) {
+      return probe.worst(k);
     },
     /** Resolves with the canvas luminance variance sampled right after the next render. */
     canvasVariance(): Promise<number> {

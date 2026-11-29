@@ -181,6 +181,39 @@ export class ChunkGrid {
     return true;
   }
 
+  /**
+   * Re-sample one cell that MAY have changed (no event says so: rival seams). Returns true only if
+   * the cell is inside this grid and anything the mesher reads from it changed (QA R2-16: a crew
+   * crossing a row with no seam on it no longer costs a chunk rebuild).
+   */
+  resampleCellIfChanged(sampler: CellSampler, x: number, y: number, seed: number): boolean {
+    if (!this.covers(x, y)) return false;
+    const i = this.index(x, y);
+    const vis = this.vis[i];
+    const sp = this.special[i];
+    const ore = this.ore[i];
+    const fl = this.flags[i];
+    const fault = this.fault[i];
+    const room = this.room[i];
+    const aux = this.aux[i];
+    const r = this.col[i * 3];
+    const g = this.col[i * 3 + 1];
+    const b = this.col[i * 3 + 2];
+    this.sampleOne(sampler, x, y, seed);
+    return (
+      vis !== this.vis[i] ||
+      sp !== this.special[i] ||
+      ore !== this.ore[i] ||
+      fl !== this.flags[i] ||
+      fault !== this.fault[i] ||
+      room !== this.room[i] ||
+      aux !== this.aux[i] ||
+      r !== this.col[i * 3] ||
+      g !== this.col[i * 3 + 1] ||
+      b !== this.col[i * 3 + 2]
+    );
+  }
+
   private sampleOne(sampler: CellSampler, x: number, y: number, seed: number): void {
     const i = this.index(x, y);
     const ly = y < 0 ? 0 : y;

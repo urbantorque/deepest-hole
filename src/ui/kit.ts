@@ -20,6 +20,8 @@ export interface Kit {
   toast(key: string, params?: Params, tone?: Tone): void;
   /** Visible reward animation after a rewarded ad paid out (SPEC §16). */
   reward(placement: RewardedPlacement): void;
+  /** An ad is pending or playing: UI presses must do nothing (QA R2-06, CrazyGames input rule). Optional for test kits. */
+  busy?(): boolean;
 }
 
 /** t(key) when the key exists, else t(fallback). Content keys (Lane F) may still be missing. */

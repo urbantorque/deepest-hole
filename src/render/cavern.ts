@@ -12,8 +12,37 @@ import { GeoBuilder, xform } from './geo';
 export const CAVERN_BACK_Z = -16;
 const X0 = -12;
 const X1 = 70;
+/** A stalactite shortened to under this length (rows) is left out instead. */
+const MIN_STALACTITE = 0.6;
 
-export function buildCavernGeometry(top: number, rows: number): BufferGeometry {
+/**
+ * A body the stalactites and stalagmites keep clear of (Gerald, QA R2-30): a world-space ellipsoid
+ * plus a clearance (rows) for his breathing, yawn and the camera's view of his head.
+ */
+export interface CavernKeepOut {
+  cx: number;
+  cy: number;
+  cz: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  clearance: number;
+}
+
+/**
+ * Highest world y of the keep-out ellipsoid over the square of half-size r around (x, z) (covers a
+ * cone base of radius r), or -Infinity when the square misses its footprint. With `anyZ` the depth
+ * is ignored: the highest point over that x at any z (a stalactite behind his head still looks,
+ * in perspective, as if it touched it).
+ */
+export function keepOutTop(k: CavernKeepOut, x: number, z: number, r: number, anyZ = false): number {
+  const dx = Math.max(0, Math.abs(x - k.cx) - r);
+  const dz = anyZ ? 0 : Math.max(0, Math.abs(z - k.cz) - r);
+  const q = 1 - (dx / k.rx) ** 2 - (dz / k.rz) ** 2;
+  return q > 0 ? k.cy + k.ry * Math.sqrt(q) : -Infinity;
+}
+
+export function buildCavernGeometry(top: number, rows: number, keepOut?: CavernKeepOut | null): BufferGeometry {
   const b = new GeoBuilder();
   const yTop = -top;
   const yBot = -(top + rows);
@@ -58,14 +87,25 @@ export function buildCavernGeometry(top: number, rows: number): BufferGeometry {
     b.quad(x, y - s, z, x + s, y, z, x, y + s, z, x - s, y, z, 0xffffff, 0xdfe6ff, 0xffffff, 0xdfe6ff, 1);
   }
   // Stalactites and stalagmites (kept away from the cut plane so they never poke through cells).
+  // QA R2-30: none spears Gerald. Over his body (at any depth) a stalactite ends `clearance` above
+  // his highest point there, or is left out when that leaves a stub; no stalagmite grows where he sits.
   for (let i = 0; i < 34; i++) {
     const x = X0 + hash01(19, i, 0, 1) * (X1 - X0);
     const z = -3 - hash01(19, i, 0, 2) * 11;
-    const h = 1.2 + hash01(19, i, 0, 3) * 2.8;
+    let h = 1.2 + hash01(19, i, 0, 3) * 2.8;
     const r = 0.35 + hash01(19, i, 0, 4) * 0.6;
     const down = i % 3 !== 0;
-    if (down) b.add(new ConeGeometry(r, h, 5), xform(x, yTop - h / 2, z, Math.PI, 0, 0), 0x3a2622);
-    else b.add(new ConeGeometry(r, h * 0.7, 5), xform(x, yBot + (h * 0.7) / 2, z), 0x2c2436);
+    const below = keepOut ? keepOutTop(keepOut, x, z, r, down) : -Infinity;
+    if (down) {
+      if (keepOut && below > -Infinity) {
+        h = Math.min(h, yTop - (below + keepOut.clearance));
+        if (h < MIN_STALACTITE) continue;
+      }
+      b.add(new ConeGeometry(r, h, 5), xform(x, yTop - h / 2, z, Math.PI, 0, 0), 0x3a2622);
+    } else {
+      if (below > -Infinity) continue;
+      b.add(new ConeGeometry(r, h * 0.7, 5), xform(x, yBot + (h * 0.7) / 2, z), 0x2c2436);
+    }
   }
   // Glowing crystal clusters on the floor.
   const glowCols = [0x4ff0ff, 0xff5fd2, 0xb45cff, 0x7dff5a];

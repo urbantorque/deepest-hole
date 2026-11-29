@@ -4,15 +4,18 @@
  *  - data: localStorage (try/catch, memory fallback), as SPEC §17 asks.
  *  - ads: by default every request errors with code 'adsDisabled' (like Basic Launch), and
  *    adsUnavailable() says so up front, so no rewarded button is shown in that session at all.
- *    URL flags: ?mockAds=ok simulates a 1.5 s ad that finishes; ?mockAds=error forces 'unfilled'.
+ *    URL flags: ?mockAds=ok simulates a 1.5 s ad that finishes; ?mockAds=error forces 'unfilled';
+ *    ?mockAds=basic is real CrazyGames Basic Launch (QA R2-04): rewarded buttons show (no up-front
+ *    signal), and every request errors with 'adsDisabled'.
  *    ?mockAdblock=1 makes hasAdblock() resolve true. ?mockUser=<name> fakes a signed-in user.
  *    ?mockMuted=1 starts with the platform mute on.
- *  - locale from navigator.language; deviceType from a coarse-pointer media query.
+ *  - locale from navigator.language; deviceType from a coarse-pointer media query, or
+ *    ?mockDevice=desktop|tablet|mobile, which also acts as the SDK-reported type (sdkDeviceType).
  */
 import type { AdCallbacks, Platform, PlatformUser } from '../core/contracts';
 import { SafeStore, browserEnv, detectDevice, queryParam, type BrowserEnv } from './env';
 
-export type MockAdMode = 'disabled' | 'ok' | 'error';
+export type MockAdMode = 'disabled' | 'ok' | 'error' | 'basic';
 
 export interface MockOptions {
   /** Why the mock is in use ('missing' | 'initError' | 'timeout' | 'disabled' | 'forced'). */
@@ -45,7 +48,7 @@ export class MockPlatform implements Platform {
     this.env = opts.env ?? browserEnv();
     this.reason = opts.reason ?? 'forced';
     const q = queryParam(this.env, 'mockAds');
-    this.adMode = opts.adMode ?? (q === 'ok' ? 'ok' : q === 'error' ? 'error' : 'disabled');
+    this.adMode = opts.adMode ?? (q === 'ok' ? 'ok' : q === 'error' ? 'error' : q === 'basic' ? 'basic' : 'disabled');
     this.adblock = queryParam(this.env, 'mockAdblock') === '1';
     this.muted = queryParam(this.env, 'mockMuted') === '1';
     const name = queryParam(this.env, 'mockUser');
@@ -87,6 +90,17 @@ export class MockPlatform implements Platform {
    */
   adsUnavailable(): boolean {
     return this.adMode === 'disabled';
+  }
+
+  /** The mock is never the CrazyGames app's offline copy. */
+  isOfflineMode(): boolean {
+    return false;
+  }
+
+  /** ?mockDevice=... stands in for the SDK's device type (QA R2-23); otherwise none is reported. */
+  sdkDeviceType(): 'desktop' | 'tablet' | 'mobile' | null {
+    const forced = queryParam(this.env, 'mockDevice');
+    return forced === 'desktop' || forced === 'tablet' || forced === 'mobile' ? forced : null;
   }
 
   async hasAdblock(): Promise<boolean> {

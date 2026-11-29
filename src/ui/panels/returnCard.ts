@@ -1,17 +1,30 @@
 /**
- * Lane D. Return card (SPEC §7, §16 placement 4): non-blocking slide-in on 'offline:earnings'.
+ * Lane D / Lane A (Phase 4 round 2). Return card (SPEC §7, §16 placement 4) on 'offline:earnings':
  * "Your pets mined 12.4K coins while you were away." (+ "Mole Patrol and Rock Bottom passed you
  * while you were away." when crews passed you: up to 3 names, 'return.and' joins the last two).
- * [Collect] (data-ad-alt) and [▶ Watch ad: x2] (data-ad) of identical size and style;
- * auto-collects after 15 s or on the first dig.
+ * [Collect] (data-ad-alt) and [▶ Watch ad: x2] (data-ad) of identical size and style (.dh-pair);
+ * either one closes it.
+ *
+ * A short BLOCKING welcome panel while it is open (QA R2-11, SPEC §7 deviation: SPEC says
+ * "non-blocking"): it holds gameplay.block('panel:return') from open to collect, so the sim is
+ * paused, world input is off, and the SDK is not told gameplay runs while the rewarded ×2 is on
+ * screen (CrazyGames: "The request button should not appear on an active gameplay screen"). The
+ * first gameplayStart of a returning session therefore goes out when the card closes (session.ts).
+ * It still closes by itself: auto-collect after 15 s (paused while an ad is pending), and a dig
+ * press (Space / S / ↓, a press on the playfield) or Esc collects, so "auto-collects as soon as
+ * the player starts digging" still holds. A dig press never picks the ad.
  * Payout: emits 'offline:collected' (the economy adds the coins); if the coin total did not move,
  * we add them ourselves so the payout can never be lost or doubled.
  */
+import { MASK_DIG, keyBit } from '../../input/keyboard';
 import { Flag, TextSlot, VarSlot, Vis, add, button, h, icon, testid } from '../dom';
 import { ICON_COIN, ICON_PAW, ICON_VIDEO } from '../icons';
 import { t } from '../i18n';
 import { ReturnCardLogic, joinNames, newPair, pairState } from '../logic/core';
 import { displayName, fmtCoins, type Kit } from '../kit';
+
+/** Gameplay block reason held while the card is open. */
+export const RETURN_BLOCK = 'panel:return';
 
 export class ReturnCard {
   readonly el: HTMLElement;
@@ -31,6 +44,8 @@ export class ReturnCard {
   private readonly single: Flag;
   /** Seconds until the collected card (sliding out) is parked out of the cards column layout. */
   private parkIn = 0;
+  /** gameplay.block(RETURN_BLOCK) is held. */
+  private held = false;
 
   constructor(
     private readonly kit: Kit,
@@ -39,9 +54,9 @@ export class ReturnCard {
     const doc = kit.doc;
     this.logic = new ReturnCardLogic(kit.ctx.balance.offline.returnCardAutoCollectS);
     this.el = testid(h(doc, 'div', 'dh-return dh-off'), 'return-card');
-    // Non-blocking card: a polite status region, not a dialog.
-    this.el.setAttribute('role', 'status');
-    this.el.setAttribute('aria-live', 'polite');
+    // A short modal welcome panel (it blocks gameplay while open).
+    this.el.setAttribute('role', 'dialog');
+    this.el.setAttribute('aria-modal', 'true');
     const title = h(doc, 'div', 'dh-return__title');
     const titleTxt = h(doc, 'span');
     add(title, icon(doc, ICON_PAW), titleTxt);
@@ -74,24 +89,35 @@ export class ReturnCard {
     this.single = new Flag(this.pairEl, 'is-single');
     this.adVis = new Vis(dbl);
     this.collectLabel = new TextSlot(collectTxt);
+
+    // A dig press while the card is up collects (the press itself never reaches the world: the
+    // card's block has input off). Esc dismisses = Collect.
+    const win = doc.defaultView;
+    if (win) win.addEventListener('keydown', (e: Event) => this.onKey(e as KeyboardEvent));
+    const canvas = typeof doc.getElementById === 'function' ? doc.getElementById('game') : null;
+    if (canvas) canvas.addEventListener('pointerdown', () => this.onPlayfieldPress());
   }
 
   open(coins: number, passedBy: readonly string[]): void {
     this.logic.open(coins, passedBy);
     const c = this.logic.coins;
-    this.title.set(t('return.mined', { coins: fmtCoins(c) }));
+    const titleText = t('return.mined', { coins: fmtCoins(c) });
+    this.title.set(titleText);
     this.titleVis.set(c > 0);
     // Up to 3 crews by name; past that, 2 names and a count, so the sentence never claims to be the full list.
     const more = passedBy.length > 3 ? passedBy.length - 2 : 0;
     const shown: string[] = [];
     for (let i = 0; i < passedBy.length && i < (more ? 2 : 3); i++) shown.push(displayName(passedBy[i]));
     const names = more ? shown.join(', ') : joinNames(shown, andPair);
-    this.passed.set(!names ? '' : more ? t('return.passedMore', { crews: names, n: more }) : t('return.passed', { crews: names }));
+    const passedText = !names ? '' : more ? t('return.passedMore', { crews: names, n: more }) : t('return.passed', { crews: names });
+    this.passed.set(passedText);
     this.passedVis.set(names.length > 0);
+    this.el.setAttribute('aria-label', c > 0 ? titleText : passedText);
     this.collectLabel.set(c > 0 ? t('return.collect') : t('return.ok'));
     this.parkIn = 0;
     this.el.classList.remove('dh-park');
     this.vis.set(true);
+    this.hold(true); // ui.ts gives it focus at the next update, like the other dialogs
     this.update10();
   }
 
@@ -99,16 +125,35 @@ export class ReturnCard {
     return this.logic.active;
   }
 
+  /** The card holds gameplay.block('panel:return') right now (ui.ts: hints, touch controls step aside). */
+  get blocking(): boolean {
+    return this.held;
+  }
+
+  private hold(on: boolean): void {
+    if (on === this.held) return;
+    this.held = on;
+    const gp = this.kit.ctx.gameplay;
+    if (on) gp.block(RETURN_BLOCK);
+    else gp.unblock(RETURN_BLOCK);
+  }
+
   private watch(): void {
     if (!this.logic.active) return;
     this.kit.ctx.ads.requestRewarded('offlineDouble', () => {
-      if (this.collect(true)) this.kit.reward('offlineDouble');
+      // A late adFinished after the card already auto-collected grants nothing (QA R2-26).
+      if (!this.collect(true)) return false;
+      this.kit.reward('offlineDouble');
+      return true;
     });
   }
 
   collect(doubled: boolean): boolean {
     const r = this.logic.collect(doubled);
-    if (!r) return false;
+    if (!r) {
+      this.hold(false);
+      return false;
+    }
     const ctx = this.kit.ctx;
     const before = ctx.state.coins;
     ctx.bus.emit('offline:collected', { coins: r.coins, doubled: r.doubled });
@@ -116,12 +161,54 @@ export class ReturnCard {
     if (r.coins > 0) this.onCollected(r.coins, this.el);
     this.vis.set(false);
     this.parkIn = 0.3; // after the slide-out
+    this.returnFocus();
+    this.hold(false);
     return true;
   }
 
-  /** The player started digging: auto-collect. */
+  /** The player started digging (a block was hit): auto-collect. */
   onDig(): void {
     if (this.logic.onDig()) this.collect(false);
+  }
+
+  private canDismiss(): boolean {
+    return this.held && this.logic.active && !this.kit.ctx.ads.busy;
+  }
+
+  private onKey(e: KeyboardEvent): void {
+    if (!this.canDismiss() || e.ctrlKey || e.metaKey || e.altKey) return;
+    const esc = e.key === 'Escape' || e.code === 'Escape';
+    if (!esc && (keyBit(e.code, e.key) & MASK_DIG) === 0) return;
+    // Space on a focused card button is that button's own press: a keyboard player who tabbed to
+    // "Watch ad: x2" gets the ad, not a plain Collect (the button's click comes on keyup).
+    if (!esc && (e.code === 'Space' || e.key === ' ') && this.insideCard(e.target)) return;
+    this.collect(false);
+  }
+
+  /** `t` is an element inside the card (a button), not the card itself or the page. */
+  private insideCard(t: EventTarget | null): boolean {
+    if (!t || t === this.el) return false;
+    for (let n = (t as { parentNode?: unknown }).parentNode; n; n = (n as { parentNode?: unknown }).parentNode) {
+      if (n === this.el) return true;
+    }
+    return false;
+  }
+
+  private onPlayfieldPress(): void {
+    if (this.canDismiss()) this.collect(false);
+  }
+
+  /** Keyboard focus was on the card: hand it back to the playfield. */
+  private returnFocus(): void {
+    try {
+      const doc = this.el.ownerDocument as Document | null;
+      const active = doc ? doc.activeElement : null;
+      if (!doc || !active || !this.el.contains(active)) return;
+      const c = doc.getElementById('game') as HTMLElement | null;
+      if (c) c.focus({ preventScroll: true });
+    } catch {
+      /* focus is best-effort */
+    }
   }
 
   update(dt: number): void {

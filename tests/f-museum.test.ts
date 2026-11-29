@@ -12,7 +12,12 @@ import { layerOfRow } from '../src/core/field';
 import { SPECIAL, type BreakCause, type LayerId, type RarityId } from '../src/core/ids';
 import { createTestCtx, defaultFakeGen, FakeWorld, noopEconomy } from '../src/core/testing';
 import { createMuseum } from '../src/museum/museum';
-import { createMuseumRender } from '../src/museum/render';
+import { PROP_MODEL_BACK_Z, PROP_MODEL_FRONT_Z, ROOM_PROP_BACK_Z, ROOM_PROP_FRONT_Z, createMuseumRender, roomPropZ } from '../src/museum/render';
+import { buildRoomProp } from '../src/museum/models';
+import { GeoBuilder } from '../src/characters/geo';
+import { buildMinerBody } from '../src/characters/miner';
+import { BACK_Z } from '../src/render/mesher';
+import type { Mesh } from 'three';
 
 type Spec = Partial<CellInfo>;
 
@@ -291,5 +296,78 @@ describe('Phase 4 perf: museum builds never run inside a discovery event (QA R1-
     idle.shift()?.({ didTimeout: false, timeRemaining: () => 10 });
     expect(r.pendingWork()).toBe(0);
     expect(r.triangles()).toBeGreaterThan(base);
+  });
+});
+
+describe('Buried Room props sit behind the miner (QA R2-30)', () => {
+  it('every room prop (and glow) is pressed into the back of its room, behind the miner and pets', () => {
+    const { ctx, museum } = setup({});
+    const world = ctx.world as FakeWorld;
+    const placements = ROOM_DEFS.map((d, i) => ({ roomId: i, x0: 22, y0: 40 + i * 30, w: d.w, h: d.h }));
+    (world as unknown as { rooms: () => typeof placements }).rooms = () => placements;
+    museum.init();
+    const r = museum.render!;
+    ctx.state.rooms.fill(true);
+    ctx.bus.emit('room:discovered', { roomId: 0, x: 25, y: 40 });
+    r.refreshRooms();
+    r.flush();
+    const meshes: Mesh[] = [];
+    r.group.traverse((o) => {
+      if (/^room-(props|glow)-/.test(o.name)) meshes.push(o as Mesh);
+    });
+    expect(meshes.length).toBeGreaterThanOrEqual(ROOM_DEFS.length);
+    let verts = 0;
+    for (const m of meshes) {
+      const a = m.geometry.getAttribute('position').array as Float32Array;
+      for (let i = 2; i < a.length; i += 3) {
+        expect(a[i], m.name).toBeGreaterThan(BACK_Z); // in front of the room's back wall
+        expect(a[i], m.name).toBeLessThanOrEqual(ROOM_PROP_FRONT_Z + 1e-6);
+        verts++;
+      }
+    }
+    expect(verts).toBeGreaterThan(100);
+    // The miner is in front of every prop: his body turned the most it turns (facing x 0.6 rad,
+    // miner.ts) and squashed on a strike (x 1.06) stays in front; his pets walk at z 0.16.
+    const a = buildMinerBody().getAttribute('position').array as Float32Array;
+    let minZ = Infinity;
+    for (const th of [-0.6, 0.6]) for (let i = 0; i < a.length; i += 3) minZ = Math.min(minZ, (-a[i] * Math.sin(th) + a[i + 2] * Math.cos(th)) * 1.06);
+    expect(minZ).toBeLessThan(-0.15);
+    expect(minZ).toBeGreaterThan(ROOM_PROP_FRONT_Z + 0.03);
+  });
+
+  it('pressing keeps the depth order of a prop (monotonic) and its size on screen', () => {
+    let last = -Infinity;
+    for (let z = -0.6; z <= 0.3; z += 0.01) {
+      const v = roomPropZ(z);
+      expect(v).toBeGreaterThanOrEqual(last);
+      expect(v).toBeGreaterThanOrEqual(ROOM_PROP_BACK_Z);
+      expect(v).toBeLessThanOrEqual(ROOM_PROP_FRONT_Z);
+      last = v;
+    }
+    expect(roomPropZ(-0.47)).toBeLessThan(roomPropZ(-0.455)); // a note and its pin stay in order
+  });
+
+  it('(review) no prop part is clamped flat: every prop as built fits the pressed depth range', () => {
+    // A clamped vertex lands on the front (or back) plane with every other clamped one, so the
+    // nest's front twigs, the rowboat's oar and the coin pile used to z-fight there.
+    const kinds = new Set<string>();
+    for (const d of ROOM_DEFS) for (const p of d.props) kinds.add(p.kind);
+    expect(kinds.size).toBeGreaterThanOrEqual(6);
+    for (const kind of kinds) {
+      const b = new GeoBuilder();
+      const g = new GeoBuilder();
+      buildRoomProp(b, g, kind, { x: 10.5, y: -10.5, floorY: -13, ceilY: -9 });
+      for (const gb of [b, g]) {
+        if (gb.vertexCount === 0) continue;
+        const a = gb.build().getAttribute('position').array as Float32Array;
+        for (let i = 2; i < a.length; i += 3) {
+          expect(a[i], kind).toBeGreaterThanOrEqual(PROP_MODEL_BACK_Z);
+          expect(a[i], kind).toBeLessThanOrEqual(PROP_MODEL_FRONT_Z);
+        }
+      }
+    }
+    // The press is affine inside that range: distinct depths stay distinct.
+    expect(roomPropZ(0.3)).toBeLessThan(roomPropZ(0.31));
+    expect(roomPropZ(-0.54)).toBeGreaterThan(roomPropZ(-0.55));
   });
 });

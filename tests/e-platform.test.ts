@@ -210,6 +210,35 @@ describe('CrazyPlatform', () => {
     const guest = fakeSdk({ user: { isUserAccountAvailable: true, getUser: async () => null } });
     expect(await new CrazyPlatform(guest.sdk, env(), 'crazygames').getUser()).toBeNull();
   });
+
+  it('sdkDeviceType is the SDK systemInfo device type only, never a guess (R2-23)', () => {
+    const touch = (q: string) => ({ matches: q === '(pointer: coarse)' });
+    expect(new CrazyPlatform(fakeSdk().sdk, env(), 'crazygames').sdkDeviceType()).toBe('tablet');
+    const desk = fakeSdk({ user: { systemInfo: { device: { type: 'desktop' } } } });
+    // A coarse pointer (touchscreen laptop) does not change what the SDK said.
+    expect(new CrazyPlatform(desk.sdk, env({ matchMedia: touch, screenMin: 390 }), 'crazygames').sdkDeviceType()).toBe('desktop');
+    const none = fakeSdk({ user: { systemInfo: { locale: 'en-US' } } });
+    const p = new CrazyPlatform(none.sdk, env({ matchMedia: touch, screenMin: 390 }), 'crazygames');
+    expect(p.sdkDeviceType()).toBeNull();
+    expect(p.deviceType()).toBe('mobile'); // the detection fallback stays for deviceType()
+    const odd = fakeSdk({ user: { systemInfo: { device: { type: 'console' } } } });
+    expect(new CrazyPlatform(odd.sdk, env(), 'crazygames').sdkDeviceType()).toBeNull();
+  });
+
+  it('isOfflineMode reads game.isOfflineMode and never throws (R2-04)', () => {
+    const base = fakeSdk();
+    expect(new CrazyPlatform(base.sdk, env(), 'crazygames').isOfflineMode()).toBe(false);
+    const app = fakeSdk();
+    (app.sdk.game as { isOfflineMode?: boolean }).isOfflineMode = true;
+    expect(new CrazyPlatform(app.sdk, env(), 'crazygames').isOfflineMode()).toBe(true);
+    const hostile = fakeSdk();
+    Object.defineProperty(hostile.sdk, 'game', {
+      get() {
+        throw new Error('sdk');
+      },
+    });
+    expect(new CrazyPlatform(hostile.sdk, env(), 'crazygames').isOfflineMode()).toBe(false);
+  });
 });
 
 describe('MockPlatform', () => {
@@ -249,6 +278,26 @@ describe('MockPlatform', () => {
     bad.requestAd('midgame', { adError: (e) => seen.push(e.code) });
     t.flush();
     expect(seen).toEqual(['unfilled']);
+  });
+
+  it('?mockAds=basic: no up-front signal, every request errors adsDisabled (real Basic Launch, R2-04)', () => {
+    const t = manualTimers();
+    const m = new MockPlatform({ env: env({ search: '?mockAds=basic' }), setTimer: t.setTimer });
+    expect(m.adMode).toBe('basic');
+    expect(m.adsUnavailable()).toBe(false);
+    expect(m.isOfflineMode()).toBe(false);
+    const seen: string[] = [];
+    m.requestAd('rewarded', { adStarted: () => seen.push('s'), adFinished: () => seen.push('f'), adError: (e) => seen.push(e.code) });
+    m.requestAd('midgame', { adError: (e) => seen.push('mid:' + e.code) });
+    t.flush();
+    expect(seen).toEqual(['adsDisabled', 'mid:adsDisabled']);
+  });
+
+  it('?mockDevice stands in for the SDK device type; without it none is reported (R2-23)', () => {
+    expect(new MockPlatform({ env: env() }).sdkDeviceType()).toBeNull();
+    expect(new MockPlatform({ env: env({ search: '?mockDevice=mobile' }) }).sdkDeviceType()).toBe('mobile');
+    expect(new MockPlatform({ env: env({ search: '?mockDevice=desktop' }) }).sdkDeviceType()).toBe('desktop');
+    expect(new MockPlatform({ env: env({ search: '?mockDevice=fridge' }) }).sdkDeviceType()).toBeNull();
   });
 
   it('stores data in localStorage, and survives a storage that throws', () => {

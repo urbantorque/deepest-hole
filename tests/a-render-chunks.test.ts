@@ -194,3 +194,132 @@ describe('chunk manager: dirty queue and lifecycle', () => {
     expect(gems).toBe(6);
   });
 });
+
+describe('chunk manager: idle prefetch of far chunks (QA R2-16)', () => {
+  /** A manual requestIdleCallback: callbacks wait until run() with a chosen deadline. */
+  function manualIdle() {
+    const q: ((d: { didTimeout: boolean; timeRemaining(): number }) => void)[] = [];
+    return {
+      sched: (fn: (d: { didTimeout: boolean; timeRemaining(): number }) => void) => void q.push(fn),
+      get queued() {
+        return q.length;
+      },
+      run(ms: number, didTimeout = false) {
+        const fns = q.splice(0, q.length);
+        let left = ms;
+        // Each job "costs" 1 ms of the idle period.
+        for (const fn of fns) fn({ didTimeout, timeRemaining: () => (left -= 1) + 1 });
+      },
+    };
+  }
+
+  function idleSetup(idle: ReturnType<typeof manualIdle> | null) {
+    const bus = new EventBus();
+    const world = new FakeWorld(bus);
+    let calls = 0;
+    const mgr = new ChunkManager(
+      new Group(),
+      new MeshBasicMaterial(),
+      (x, y, out) => {
+        calls++;
+        return world.getCell(x, y, out);
+      },
+      { chunkRows: ROWS, screens: 2, maxBuildsPerFrame: 1, sliceRows: 6, idle: idle ? idle.sched : null, mesh: { seed: 1, cavernTop: 1000, cavernRows: 14, decor: false } },
+    );
+    bus.on('block:broken', (p) => mgr.cellChanged(p.x, p.y));
+    return { mgr, world, calls: () => calls, reset: () => (calls = 0) };
+  }
+
+  it('frames only build chunks near the view; far chunks are sampled and meshed in idle time', () => {
+    const idle = manualIdle();
+    const s = idleSetup(idle);
+    // Screen rows ~97..110 (12.375 rows): chunks 4..8 exist; with 1 screen of "near" (rows 85..122)
+    // chunks 5..7 get frame jobs, 4 and 8 wait for idle time.
+    for (let i = 0; i < 20; i++) s.mgr.update(103.5, 12.375);
+    expect(s.mgr.count).toBe(5);
+    for (const k of [5, 6, 7]) expect(s.mgr.find(k)?.built, `chunk ${k}`).toBe(true);
+    for (const k of [4, 8]) expect(s.mgr.find(k)?.built, `chunk ${k}`).toBe(false);
+    expect(s.mgr.idleJobs).toBe(0);
+    expect(idle.queued).toBe(1); // one idle request, not one per frame
+    // A frame now samples nothing (the far chunk waits for idle time).
+    s.reset();
+    s.mgr.update(103.5, 12.375);
+    expect(s.calls()).toBe(0);
+    // A roomy idle period does the far chunk's slices and its mesh.
+    idle.run(50);
+    expect(s.mgr.find(4)?.built).toBe(true);
+    expect(s.mgr.find(8)?.built).toBe(true);
+    expect(s.mgr.idleJobs).toBe(6); // 3 slices each, the last one meshes
+    expect(s.mgr.pending).toBe(0);
+    expect(idle.queued).toBe(0);
+  });
+
+  it('a timed-out idle callback does one job and asks again; a busy one does nothing', () => {
+    const idle = manualIdle();
+    const s = idleSetup(idle);
+    for (let i = 0; i < 20; i++) s.mgr.update(103.5, 12.375);
+    idle.run(2); // under 3 ms left: no job
+    expect(s.mgr.idleJobs).toBe(0);
+    expect(idle.queued).toBe(1); // asked again
+    idle.run(0, true);
+    expect(s.mgr.idleJobs).toBe(1);
+    expect(idle.queued).toBe(1);
+    for (let i = 0; i < 5; i++) idle.run(0, true);
+    expect(s.mgr.idleJobs).toBe(6);
+    expect(s.mgr.pending).toBe(0);
+    expect(idle.queued).toBe(0);
+  });
+
+  it('never late on screen: with no idle time a chunk coming near is still built in frames', () => {
+    const idle = manualIdle();
+    const s = idleSetup(idle);
+    // Scroll down 1 row per frame for 200 rows and never give the page any idle time.
+    let built = 0;
+    for (let f = 0; f < 200; f++) {
+      const row = 103.5 + f;
+      s.mgr.update(row, 12.375);
+      // Every chunk overlapping the visible rows is built.
+      const top = row - 12.375 / 2;
+      const bottom = row + 12.375 / 2;
+      for (const c of s.mgr.active) {
+        if (c.y0 <= bottom && c.y0 + ROWS - 1 >= top) {
+          expect(c.built, `frame ${f} chunk ${c.k}`).toBe(true);
+          built++;
+        }
+      }
+      expect(s.mgr.lastBuilds).toBeLessThanOrEqual(1);
+    }
+    expect(built).toBeGreaterThan(200);
+  });
+
+  it('breaks next to the miner still rebuild in the same frame', () => {
+    const idle = manualIdle();
+    const s = idleSetup(idle);
+    for (let i = 0; i < 20; i++) s.mgr.update(103.5, 12.375);
+    idle.run(50);
+    const before = s.mgr.builds;
+    s.world.breakCell(25, 104, 'dig');
+    expect(s.mgr.update(103.5, 12.375)).toBe(1);
+    expect(s.mgr.builds - before).toBe(1);
+  });
+
+  it('without an idle scheduler nothing changes (every job in frames, as before)', () => {
+    const s = idleSetup(null);
+    for (let i = 0; i < 20; i++) s.mgr.update(103.5, 12.375);
+    expect(s.mgr.pending).toBe(0);
+    expect(s.mgr.idleJobs).toBe(0);
+  });
+});
+
+describe('chunk manager: silent re-samples rebuild only on change (QA R2-16)', () => {
+  it('resampleRect over rows with nothing changed costs no rebuild', () => {
+    const { mgr } = setup();
+    drain(mgr, 100, 12.375);
+    const before = mgr.builds;
+    // A rival crossing rows 98..102 where no seam lies: the cells read the same.
+    mgr.resampleRect(21, 29, 98, 102);
+    expect(mgr.pending).toBe(0);
+    expect(mgr.update(100, 12.375)).toBe(0);
+    expect(mgr.builds).toBe(before);
+  });
+});

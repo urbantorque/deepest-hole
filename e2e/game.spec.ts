@@ -15,6 +15,7 @@ type Dh = {
   forceAdErrors(on?: boolean): void;
   perfStart(): void;
   perfStop(): Record<string, number>;
+  perfWorst(k: number): unknown[];
   canvasVariance(): Promise<number>;
   renderStats(): Record<string, number>;
 };
@@ -43,6 +44,8 @@ async function boot(page: Page, url = '/'): Promise<string[]> {
   await page.evaluate(() => {
     window.__lines = [];
     window.__dh.ctx.bus.on('inspector:say', (p: { key: string }) => window.__lines.push(p.key));
+    // Find and room lines ride on their discovery card (QA R2-07): logged as card:<key>.
+    window.__dh.ctx.bus.on('inspector:card', (p: { key: string }) => window.__lines.push('card:' + p.key));
   });
   return errors;
 }
@@ -117,22 +120,60 @@ test.describe('Deepest Hole e2e', () => {
     expect(errors, errors.join('\n')).toEqual([]);
   });
 
-  test('hold-Space player: the loop keeps paying (3 min, >= 3 sells, no purchase gap over 4 min)', async ({ page }) => {
+  test('hold-Space player who follows the sideways hint once: the loop keeps paying (3 min, first sell by 1:30, >= 2 sells, no purchase gap over 4 min)', async ({ page }) => {
     test.setTimeout(300_000);
     const errors = await boot(page);
     const t0 = Date.now();
     let sells = 0;
     let lastBuy = t0;
     let maxGap = 0;
-    await page.evaluate(() => {
-      (window as unknown as { __sells: number }).__sells = 0;
-      window.__dh.ctx.bus.on('sell', () => ((window as unknown as { __sells: number }).__sells += 1));
+    type W = { __sells: number; __sideAt: number; __firstSellAt: number };
+    const pageT0 = await page.evaluate(() => {
+      const w = window as unknown as W;
+      w.__sells = 0;
+      w.__sideAt = -1;
+      w.__firstSellAt = -1;
+      window.__dh.ctx.bus.on('sell', () => {
+        w.__sells += 1;
+        if (w.__firstSellAt < 0) w.__firstSellAt = performance.now();
+      });
+      // QA R2-01: the "dig sideways" hint. A new player follows it once; so does this test.
+      window.__dh.ctx.bus.on('hint:show', (p: { id: string }) => {
+        if (p.id === 'sideways' && w.__sideAt < 0) w.__sideAt = performance.now();
+      });
+      return performance.now();
     });
+    let followedHint = false;
+    let hintLog = 'never shown';
+    let stepX: { from: number; to: number } | null = null;
     while (Date.now() - t0 < 180_000) {
       const s = await page.evaluate(() => {
         const c = window.__dh.ctx;
-        return { full: c.state.backpack.count >= c.economy.backpackCapacity(), surf: c.player.atSurface, lift: c.player.lift.state, hub: c.ui.isFullPanelOpen() };
+        const side = (window as unknown as W).__sideAt >= 0;
+        return { full: c.state.backpack.count >= c.economy.backpackCapacity(), surf: c.player.atSurface, lift: c.player.lift.state, hub: c.ui.isFullPanelOpen(), side };
       });
+      if (s.side && !followedHint && !s.hub && !s.surf && s.lift === 'none') {
+        // Hold D (Space stays held) until the miner has stepped one column over (a Clay block takes
+        // about 1 s with the Pickaxe; at most 4 s), then back to holding Space only (QA R2-01).
+        followedHint = true;
+        const x0 = await page.evaluate(() => window.__dh.ctx.player.x as number);
+        await page.keyboard.down('Space');
+        await page.keyboard.down('KeyD');
+        for (let k = 0; k < 40; k++) {
+          await page.waitForTimeout(100);
+          if ((await page.evaluate(() => window.__dh.ctx.player.x as number)) !== x0) break;
+        }
+        await page.keyboard.up('KeyD');
+        await page.waitForTimeout(400);
+        stepX = { from: x0, to: await page.evaluate(() => window.__dh.ctx.player.x as number) };
+        const r = await page.evaluate(() => {
+          const w = window as unknown as W;
+          return { side: w.__sideAt, sell: w.__firstSellAt, x: window.__dh.ctx.player.x as number, d: window.__dh.ctx.player.depth() as number };
+        });
+        const at = (v: number) => (v < 0 ? 'never' : ((v - pageT0) / 1000).toFixed(1) + ' s');
+        hintLog = `shown at ${at(r.side)} (first sell at ${at(r.sell)}), D pressed: x ${x0} -> ${r.x} at ${r.d} m`;
+        continue;
+      }
       if (s.hub) {
         await page.keyboard.up('Space');
         await page.getByTestId('sell-all').click().catch(() => {});
@@ -160,13 +201,25 @@ test.describe('Deepest Hole e2e', () => {
       } else await page.waitForTimeout(400);
     }
     await page.keyboard.up('Space');
-    sells = await page.evaluate(() => (window as unknown as { __sells: number }).__sells);
+    const w = await page.evaluate(() => {
+      const x = window as unknown as W;
+      return { sells: x.__sells, side: x.__sideAt, sell: x.__firstSellAt };
+    });
+    sells = w.sells;
     maxGap = Math.max(maxGap, Date.now() - lastBuy);
     const st = await state(page);
     console.log(`hold-Space 3 min: sells ${sells}, depth ${await depth(page)} m, tool tier ${st.tool.tier}, max purchase gap ${(maxGap / 1000).toFixed(0)} s`);
+    console.log(`hold-Space 3 min: sideways hint ${hintLog}`);
     await page.screenshot({ path: `${SHOTS}/hold-space-3min.png` });
-    expect(sells).toBeGreaterThanOrEqual(3);
+    // A player who followed the hint one column over and then only holds Space: the first sell
+    // comes inside SPEC §4's 1:30, the loop keeps paying (no purchase gap over 4 min), and a second
+    // sell lands inside the 3 minutes (sim profile columnSidestep: sells at 0:37, 1:58, 4:23).
+    expect(w.sell >= 0 && w.sell - pageT0 <= 90_000, `first sell at ${w.sell - pageT0} ms`).toBe(true);
+    expect(sells).toBeGreaterThanOrEqual(2);
     expect(maxGap).toBeLessThanOrEqual(240_000);
+    if (stepX) expect(stepX.to, 'the miner stepped one column over at the hint').not.toBe(stepX.from);
+    // QA R2-01: the sideways hint never comes before the first real sale.
+    if (w.side >= 0) expect(w.sell >= 0 && w.side > w.sell, `sideways hint at ${w.side}, first sell at ${w.sell}`).toBe(true);
     expect(errors, errors.join('\n')).toEqual([]);
   });
 
@@ -207,6 +260,9 @@ test.describe('Deepest Hole e2e', () => {
     }, expected);
     console.log(`offline card: "${text.trim()}" expected ${expected} (${fmt}) for a 2 h cap`);
     expect(text.replace(/,/g, '')).toContain(fmt.replace(/,/g, ''));
+    // The welcome card holds play until it is collected (QA R2-11): Collect closes it.
+    await page.getByTestId('return-collect').click();
+    await expect(card).toBeHidden({ timeout: 5_000 });
   });
 
   test('every ad call errors: game continues, no reward, no dead buttons', async ({ page }) => {
@@ -222,7 +278,8 @@ test.describe('Deepest Hole e2e', () => {
     const adBtn = page.locator('[data-ad="oreBoost"]');
     if (await adBtn.isVisible().catch(() => false)) {
       await adBtn.click();
-      await expect(page.getByTestId('toast')).toContainText(/No ad available/i, { timeout: 10_000 });
+      // Forced errors use code 'adsDisabled', whose toast is now the session-wide wording (QA R2-04).
+      await expect(page.getByTestId('toast')).toContainText(/No ad available|available this session|ad blocker/i, { timeout: 10_000 });
     }
     const s = await state(page);
     expect(await page.evaluate(() => window.__dh.ctx.economy.oreBoostActive())).toBe(false);
@@ -386,6 +443,10 @@ test.describe('Deepest Hole e2e', () => {
     await page.waitForTimeout(700);
     await page.screenshot({ path: `${SHOTS}/small-800x450-return-card.png` });
     tiny.push(...(await tinyText(11.5)).map((s) => 'return card: ' + s));
+    // The welcome card holds play until collected (QA R2-11, R2-33): close it with Collect, so it
+    // never lingers over the hub or the ▲ button in the Void step below.
+    await page.getByTestId('return-collect').click();
+    await expect(page.getByTestId('return-card')).toBeHidden({ timeout: 5_000 });
     // Hub with a full panel open.
     await page.evaluate(() => {
       window.__dh.setDepth(12);
@@ -406,9 +467,11 @@ test.describe('Deepest Hole e2e', () => {
     }
     await page.getByTestId('ride-down').click();
     await page.waitForFunction(() => !window.__dh.ctx.player.atSurface && window.__dh.ctx.player.lift.state === 'none', null, { timeout: 40_000 });
-    // First Void entry: the layer certificate card.
+    // First Void entry: the record jumps past every certificate depth, so certificate cards queue.
+    // They wait out Gerald's reveal hold (3.5 s), then the first one slides in (QA R2-33).
     await page.evaluate(() => window.__dh.setDepth(1120));
-    await page.waitForTimeout(1600);
+    await expect(page.locator('.dh-card.is-cert')).toBeVisible({ timeout: 12_000 });
+    await page.waitForTimeout(500); // slide-in done
     await page.screenshot({ path: `${SHOTS}/small-800x450-void-certificate.png` });
     tiny.push(...(await tinyText(11.5)).map((s) => 'void: ' + s));
     console.log(`800x450 tiny text: ${tiny.length ? tiny.join(' | ') : 'none'}`);
@@ -462,13 +525,21 @@ test.describe('Deepest Hole e2e', () => {
     await page.keyboard.up('Space');
     await chainTimer;
     const r = await page.evaluate(() => window.__dh.perfStop());
+    const worst = await page.evaluate(() => window.__dh.perfWorst(5));
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    const f = (v: number | undefined) => (typeof v === 'number' ? v.toFixed(2) : 'n/a');
     console.log(
-      `PERF (4x throttle): frames ${r.frames}; JS update avg ${r.avgUpdate.toFixed(2)} ms p95 ${r.p95Update.toFixed(2)} ms; ` +
-        `render-call avg ${r.avgRender.toFixed(2)} ms p95 ${r.p95Render.toFixed(2)} ms; total avg ${r.avgTotal.toFixed(2)} ms p95 ${r.p95Total.toFixed(2)} ms`,
+      `PERF (4x throttle): frames ${r.frames}; sim update avg ${f(r.avgUpdate)} ms p95 ${f(r.p95Update)} ms max ${f(r.maxUpdate)} ms; ` +
+        `game JS (sim + render hook) avg ${f(r.avgGameJs)} ms p95 ${f(r.p95GameJs)} ms max ${f(r.maxGameJs)} ms; ` +
+        `three.js draw avg ${f(r.avgDraw)} ms p95 ${f(r.p95Draw)} ms; render hook avg ${f(r.avgRender)} ms p95 ${f(r.p95Render)} ms; ` +
+        `total avg ${f(r.avgTotal)} ms p95 ${f(r.p95Total)} ms; frames over 16 ms ${r.over16Total}; ` +
+        `hook parts p95 ui ${f(r.p95Ui)} chars ${f(r.p95Chars)} rivals ${f(r.p95Rivals)} renderJs ${f(r.p95RenderJs)} audio ${f(r.p95Audio)}`,
     );
+    console.log(`PERF worst frames: ${JSON.stringify(worst)}`);
     test.info().annotations.push({ type: 'perf', description: JSON.stringify(r) });
-    // Soft gate (SPEC §20.5): average JS frame time < 8 ms. Render (GPU-bound in headless) is reported only.
+    // Soft gate (SPEC §20.5): average JS frame time < 8 ms, read as all game JS per frame (sim steps
+    // plus the render hook's game code, three.js excluded). The draw (GPU-bound in headless) is reported only.
     expect.soft(r.avgUpdate).toBeLessThan(8);
+    expect.soft(r.avgGameJs ?? 0).toBeLessThan(8);
   });
 });

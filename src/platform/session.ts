@@ -2,13 +2,14 @@
  * Lane E (Phase 4). Session shell: when the first gameplayStart() may go out, and what a hidden tab
  * does to the gameplay gate. src/main.ts wires the DOM events to it; tests drive it directly.
  *
- * First start (QA R1-07): main calls firstFrame() right after loadingStop(). gameplay.begin()
- * follows at once, unless the return card's rewarded ×2 is on offer (ads.offlineOfferOpen: card up,
- * player still idle on the lawn, ads not hidden). Then the first gameplayStart() waits until the
- * offer closes: the player acts (dig, step, lift), collects, watches the ad, or the card
- * auto-collects. So the SDK is never told gameplay started while a rewarded button is on screen.
- * A safety limit (card auto-collect + 5 s of frames, not counting a pending ad) closes the offer and
- * starts anyway. Holding begin() never pauses the simulation (the gate's reason set is untouched).
+ * First start: main calls firstFrame() right after loadingStop(). gameplay.begin() follows at once,
+ * unless a return card is due ('offline:earnings' is emitted a tick after boot). Then begin() waits
+ * for that event, so the card's own block ('panel:return', QA R2-11: the card is a short blocking
+ * welcome panel) is in place first and the first gameplayStart() goes out when the card closes,
+ * through the normal gate. No zero-length start/stop pair at boot. A short safety limit (frames,
+ * not counting a pending ad) begins anyway if the event never comes.
+ * (Round 1's hold of the first gameplayStart while a non-blocking card offered ×2 is gone: the card
+ * now stops gameplay itself.)
  *
  * Hidden tab (QA R1-38): no gameplayStop() on hide (docs, DECISIONS.md Phase 0). If the rebirth
  * cinematic is running, it is finished at once (the confirmed rebirth is applied before the save)
@@ -21,14 +22,12 @@ import type { Ctx } from '../core/context';
 /** The slice of the ads manager the shell needs (AdsImpl in the game). */
 export interface OfferView {
   readonly busy: boolean;
-  readonly offlineOfferOpen: boolean;
-  endOfflineOffer(): void;
 }
 
 export interface SessionShellOptions {
-  /** An 'offline:earnings' with coins > 0 is about to be emitted (main emits it a tick later). */
+  /** An 'offline:earnings' (a return card) is about to be emitted (main emits it a tick later). */
   offlineExpected: boolean;
-  /** Longest hold of the first gameplayStart() in frame seconds (default: auto-collect + 5 s). */
+  /** Longest wait for that event in frame seconds (default 2 s). */
   holdMaxS?: number;
 }
 
@@ -47,8 +46,11 @@ export interface SessionShell {
   readonly holdingHidden: boolean;
 }
 
+/** Default wait for the boot-time 'offline:earnings' (it normally comes within one frame). */
+export const OFFLINE_EVENT_WAIT_S = 2;
+
 export function createSessionShell(ctx: Ctx, ads: OfferView, opts: SessionShellOptions): SessionShell {
-  const holdMaxS = opts.holdMaxS ?? ctx.balance.offline.returnCardAutoCollectS + 5;
+  const holdMaxS = opts.holdMaxS ?? OFFLINE_EVENT_WAIT_S;
   let ready = false;
   let begun = false;
   let offlineSeen = !opts.offlineExpected;
@@ -60,21 +62,15 @@ export function createSessionShell(ctx: Ctx, ads: OfferView, opts: SessionShellO
     offlineSeen = true;
   });
 
-  function holding(): boolean {
-    return !offlineSeen || ads.offlineOfferOpen;
-  }
-
   function begin(): void {
     if (begun) return;
     begun = true;
-    // From here on the ×2 can never appear: it only exists before gameplay starts.
-    ads.endOfflineOffer();
     ctx.gameplay.begin();
   }
 
   function tryBegin(dt: number): void {
     if (begun || !ready) return;
-    if (!holding()) {
+    if (offlineSeen) {
       begin();
       return;
     }

@@ -6,14 +6,20 @@
  *  - dig          "Hold to dig" / "Hold Click or Space": from the start until the first dig.
  *                 Marked seen when the player actually digs (a reload before digging shows it again).
  *  - sideways     "Gems in the walls: dig sideways": the first time ore sits right beside the
- *                 miner underground, but only once the player has sold (earned coins) and while
+ *                 miner underground, but only after a real sale (a 'sell' event, not just any
+ *                 coins: QA R2-01, the first overtake bonus used to unlock it at 0:10) and while
  *                 the backpack has room (QA R1-02: at 2 m it pulled new players off the spawn
  *                 column and its guaranteed duck/ore). 6 s or until a sideways dig.
- *  - backpackFull "Backpack full: ride up!": first full backpack underground, until the lift is called.
+ *  - backpackFull "Backpack full: ride up!": first full backpack underground, until the lift is
+ *                 called or the backpack is no longer full (QA R2-32: "Let it go" empties it).
  *  - pickaxe      first hub visit: the shop opens on Tools with the Pickaxe highlighted.
  *  - egg          the first time the hub is open with coins >= the Dirt Egg price.
  *  - float        first time in the Void: "Hold ▲ to float", after the Void's one-line mechanic
  *                 hint has gone (QA R1-13: the two said the same thing on top of each other).
+ *                 It stops as soon as the miner is out of the Void.
+ * No underground hint starts or stays up at the surface, during a ride or during the rebirth
+ * cinematic (QA R2-15: the cinematic's teleport to 1,014 m started the float hint, which then
+ * showed on Field #2's fresh lawn).
  * Mechanic first-appearance hints ('mech.<id>') are event-driven but use the same once-only book.
  */
 
@@ -58,8 +64,10 @@ export interface FtueInput {
   dirtEggPrice: number;
   /** Lifetime blocks broken (a save that already dug skips the dig hint). */
   blocksBroken: number;
-  /** The player has earned coins (first sell done): the spawn-column FTUE is behind them. */
+  /** The player has sold ore at least once (a real 'sell'): the spawn-column FTUE is behind them. */
   soldOnce: boolean;
+  /** The rebirth cinematic is running (no hints at all). */
+  cinematic?: boolean;
   /** A mechanic first-appearance hint (bottom centre) is on screen. */
   mechHint: boolean;
 }
@@ -121,7 +129,16 @@ export class Ftue {
       }
     }
 
-    if (!inp.panelOpen && !inp.riding && !inp.atSurface) {
+    // Underground hints end once their moment is over (QA R2-15, R2-32).
+    if (inp.cinematic || inp.atSurface) {
+      this.stop('sideways');
+      this.stop('backpackFull');
+      this.stop('float');
+    }
+    if (!inp.backpackFull) this.stop('backpackFull');
+    if (!inp.inVoid) this.stop('float');
+
+    if (!inp.panelOpen && !inp.riding && !inp.atSurface && !inp.cinematic) {
       if (inp.oreBeside && inp.soldOnce && !inp.backpackFull && b.seen('dig') && !this.isActive('dig')) this.start('sideways', true);
       if (inp.backpackFull) this.start('backpackFull', true);
       if (inp.inVoid && !inp.mechHint) this.start('float', true);

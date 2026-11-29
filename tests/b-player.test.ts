@@ -470,8 +470,13 @@ describe('arrival hold: lift arrival -> grade -> hub is protected (QA R1-04)', (
     expect(r.world.breaks.length).toBe(breaks);
     r.ctx.bus.emit('ui:panel', { panel: 'hub', open: false });
     r.step(10);
-    expect(r.world.breaks.length).toBeGreaterThan(breaks); // digging works again
+    // QA R2-03: the held dig is control again, and on the lawn it means Ride down (never a new
+    // shaft at the sell stand).
+    expect(r.player.mode).toBe('autoWalk');
+    expect(r.world.breaks.length).toBe(breaks);
     expect(named(r, 'surface:left').length).toBe(2);
+    r.until(() => named(r, 'lift:arrived').length === 2);
+    expect(r.player).toMatchObject({ x: SPAWN_X, y: 11 });
   });
 
   it('Ride down from the hub ends the hold and goes back to the shaft the player came up from', () => {
@@ -495,8 +500,11 @@ describe('arrival hold: lift arrival -> grade -> hub is protected (QA R1-04)', (
     r.input.setVirtual('dig', true);
     r.step(Math.round(PLAYER_TUNING.arrivalHoldMaxS * 60) - 30);
     expect(r.world.breaks.length).toBe(breaks);
+    expect(r.player.mode).toBe('idle');
     r.step(60);
-    expect(r.world.breaks.length).toBeGreaterThan(breaks);
+    // Control is back: the held dig rides back down the shaft (QA R2-03), it does not dig the lawn.
+    expect(['autoWalk', 'lift']).toContain(r.player.mode);
+    expect(r.world.breaks.length).toBe(breaks);
   });
 
   it('Ride down goes to the deepest shaft, not a newer shallow one (SPEC §5 "deepest point")', () => {
@@ -505,13 +513,12 @@ describe('arrival hold: lift arrival -> grade -> hub is protected (QA R1-04)', (
     r.player.callLift();
     r.until(() => named(r, 'surface:arrived').length > 0);
     hubVisit(r);
-    // After closing the hub the player digs a new 4 m hole at the sell stand and rides up from it.
+    // A newer 4 m hole at the sell stand (the lawn no longer digs one, QA R2-03, so it is opened
+    // directly) that the player rides up from.
     const col = SURFACE_LAYOUT.sellStandCol;
     expect(col).not.toBe(SPAWN_X);
-    r.input.setVirtual('dig', true);
-    r.until(() => r.player.y === 3 && r.player.mode !== 'fall');
-    r.input.setVirtual('dig', false);
-    r.step(1);
+    for (let y = 0; y <= 3; y++) r.world.breakCell(col, y, 'debug');
+    r.player.teleport(col, 3);
     r.player.callLift();
     expect(r.ctx.state.player).toMatchObject({ returnX: col, returnY: 3 });
     r.until(() => named(r, 'surface:arrived').length === 2);
@@ -519,6 +526,117 @@ describe('arrival hold: lift arrival -> grade -> hub is protected (QA R1-04)', (
     expect(r.player.rideDown()).toBe(true);
     r.until(() => named(r, 'lift:arrived').length === 3);
     expect(r.player).toMatchObject({ x: SPAWN_X, y: 30 });
+  });
+});
+
+describe('lawn dig after the hub (QA R2-03)', () => {
+  /** A 12 m trip up the spawn column, sold, hub opened and closed with ✕: the miner stands at the sell stand. */
+  function backOnLawn(): Rig {
+    const r = rig({ economy: { digPower: () => 100 } });
+    digTo(r, 11);
+    r.player.callLift();
+    r.until(() => named(r, 'surface:arrived').length > 0);
+    hubVisit(r);
+    expect(r.player.x).toBe(SURFACE_LAYOUT.sellStandCol);
+    expect(r.player.atSurface).toBe(true);
+    return r;
+  }
+
+  it('holding the dig key on the lawn rides back down to the deepest point instead of digging a new shaft', () => {
+    const r = backOnLawn();
+    const breaks = r.world.breaks.length;
+    r.log.length = 0;
+    r.input.setVirtual('dig', true);
+    r.step(1);
+    expect(r.player.mode).toBe('autoWalk'); // the hub's Ride down path: walk to the shaft first
+    expect(named(r, 'surface:left').length).toBe(1);
+    expect(r.ctx.state.trip.startDepth).toBe(12);
+    r.until(() => named(r, 'lift:arrived').length === 1);
+    expect(named(r, 'lift:rideStart')[0].payload).toEqual({ dir: 'down', durationS: 12 / 5 });
+    expect(r.player).toMatchObject({ x: SPAWN_X, y: 11 });
+    // Not a single lawn block was dug on the way: no parallel shaft at the sell stand.
+    expect(r.world.breaks.slice(breaks).every((b) => b.y > 11)).toBe(true);
+    expect(r.world.isDug(SURFACE_LAYOUT.sellStandCol, 0)).toBe(false);
+  });
+
+  it('a click (pointer held) below the miner and the lift key do the same', () => {
+    const p = backOnLawn();
+    p.ctx.render = { ...noopRender(), screenToCell: (_px, _py, out) => void ((out.x = SURFACE_LAYOUT.sellStandCol), (out.y = 4)) };
+    p.input.internals.mouse.down(1, 100, 100, 0, 0);
+    p.step(2);
+    expect(p.player.mode).toBe('autoWalk');
+    p.input.internals.mouse.up();
+    p.until(() => named(p, 'lift:arrived').length === 2);
+    expect(p.player).toMatchObject({ x: SPAWN_X, y: 11 });
+    expect(p.world.isDug(SURFACE_LAYOUT.sellStandCol, 0)).toBe(false);
+
+    const k = backOnLawn();
+    k.input.setVirtual('lift', true);
+    k.step(1);
+    expect(k.player.mode).toBe('autoWalk');
+    k.until(() => named(k, 'lift:arrived').length === 2);
+    expect(k.player).toMatchObject({ x: SPAWN_X, y: 11 });
+  });
+
+  it('standing over the shaft, dig drops straight back in; over a shallow side hole it still rides to the deepest point', () => {
+    const r = backOnLawn();
+    r.player.teleport(SPAWN_X, -1);
+    r.input.setVirtual('dig', true);
+    r.step(1);
+    expect(r.player.mode).toBe('fall');
+    expect(named(r, 'surface:left').length).toBe(2);
+    r.until(() => r.player.y === 11 && r.player.mode !== 'fall');
+    expect(r.ctx.state.trip.startDepth).toBe(12);
+
+    const s = backOnLawn();
+    s.world.breakCell(SPAWN_X + 1, 0, 'debug'); // a 1 m dent beside the lift
+    s.player.teleport(SPAWN_X + 1, -1);
+    s.input.setVirtual('dig', true);
+    s.step(1);
+    expect(s.player.mode).toBe('autoWalk');
+    s.until(() => named(s, 'lift:arrived').length === 2);
+    expect(s.player).toMatchObject({ x: SPAWN_X, y: 11 });
+  });
+
+  it('over a deep shaft, where falling would be slower than the lift, dig is the hub\x27s Ride down (review)', () => {
+    const r = rig({ economy: { digPower: () => 100 } });
+    const bottom = 399; // 400 m: a 28.6 s fall at 14 cells/s, a 25 s ride (capped)
+    for (let y = 0; y <= bottom; y++) r.world.breakCell(SPAWN_X, y, 'debug');
+    r.player.teleport(SPAWN_X, bottom);
+    r.player.callLift();
+    r.until(() => named(r, 'surface:arrived').length > 0);
+    hubVisit(r);
+    r.player.teleport(SPAWN_X, -1); // stand right over the shaft
+    const breaks = r.world.breaks.length;
+    r.log.length = 0;
+    r.input.setVirtual('dig', true);
+    r.step(1);
+    expect(r.player.mode).toBe('lift');
+    expect(named(r, 'lift:rideStart').map((e) => e.payload)).toEqual([{ dir: 'down', durationS: 25 }]);
+    r.until(() => named(r, 'lift:arrived').length === 1);
+    expect(r.player).toMatchObject({ x: SPAWN_X, y: bottom });
+    expect(r.ctx.state.trip.startDepth).toBe(bottom + 1);
+    expect(r.world.breaks.slice(breaks).every((b) => b.y > bottom)).toBe(true);
+  });
+
+  it('with no return point (a fresh field, or after a rebirth) the lawn digs a new hole as before', () => {
+    const f = rig();
+    f.input.setVirtual('dig', true);
+    f.until(() => f.player.y === 0);
+    expect(f.world.breaks[0]).toEqual({ x: SPAWN_X, y: 0, cause: 'dig' });
+    expect(named(f, 'lift:rideStart').length).toBe(0); // the first hole is dropped into, not ridden
+
+    // Rebirth: the field is reset (no dug cells), the return point goes back to the lawn.
+    const r = backOnLawn();
+    r.world.reset(2);
+    r.ctx.state.player.returnX = SPAWN_X;
+    r.ctx.state.player.returnY = -1;
+    r.player.teleport(SPAWN_X, -1);
+    const breaks = r.world.breaks.length;
+    r.input.setVirtual('dig', true);
+    r.until(() => r.player.y === 0);
+    expect(r.world.breaks[breaks]).toEqual({ x: SPAWN_X, y: 0, cause: 'dig' });
+    expect(r.player.mode).not.toBe('autoWalk');
   });
 });
 

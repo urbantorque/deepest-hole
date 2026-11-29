@@ -102,15 +102,17 @@ describe('Inspector: no repeats within a session (SPEC §20.2)', () => {
     expect(insp.trigger('a')).toBe(false); // exhausted for the session
   });
 
-  it('one-off find lines are milestones and fire once', () => {
-    const { ctx, said, step } = setup();
+  it('a one-off find line is given to its card once, and never said in the bubble (QA R2-07)', () => {
+    const { ctx, insp, said, step } = setup();
     ctx.bus.emit('find:found', { id: 0, duplicate: false, coins: 0, x: 25, y: 6 });
-    expect(said[0]?.key).toBe('insp.find.rubberDuck');
-    expect(said[0]?.priority).toBe(true);
     step(25);
+    expect(said).toEqual([]); // no bubble line for a find
+    expect(insp.cardLine('find', 0)).toBe('insp.find.rubberDuck');
+    expect(insp.spoken.has('insp.find.rubberDuck')).toBe(true);
+    expect(insp.cardLine('find', 0)).toBeNull(); // no pool in TRIGGERS: nothing left to say
     ctx.bus.emit('find:found', { id: 0, duplicate: true, coins: 5, x: 25, y: 6 });
-    step(1);
-    expect(said.filter((s) => s.key === 'insp.find.rubberDuck').length).toBe(1);
+    step(25);
+    expect(said).toEqual([]);
   });
 
   it('works on the real content table without raw keys', async () => {
@@ -261,7 +263,7 @@ describe('Inspector timing (QA R1-05): the first-dig line opens the session; sta
     expect(said.map((s) => s.key)).toEqual(['insp.firstDig.0', 'insp.a.0']);
   });
 
-  it('a layer line is dropped once the miner has left that layer; a room line once they are far from it', () => {
+  it('a layer line is dropped once the miner has left that layer; a room never speaks in the bubble', () => {
     const { ctx, insp, said, step } = setup({ triggers: MORE, keys: MORE_KEYS }); // firstDig said at 0 s
     step(20);
     expect(insp.trigger('a')).toBe(true);
@@ -375,63 +377,178 @@ describe('Inspector pet lines (QA R1-14): pet-only variants wait for a pet', () 
   });
 });
 
-describe('Inspector one-off find lines (QA R1-12): front of the queue, the 20 s gap stays strict', () => {
-  const FIND_KEYS = new Set(KEYS);
-  FIND_KEYS.add('insp.find.carKeys'); // FINDS[1]
-  const found = (id: number) => ({ id, duplicate: false, coins: 0, x: 25, y: 6 });
+describe('Inspector lines on discovery cards (QA R2-07, R2-08): shown with the card, outside the bubble', () => {
+  const CARD: InspectorTrigger[] = [
+    ...TRIGGERS,
+    { id: 'find', variants: 2, milestone: false },
+    { id: 'room.minersCamp', variants: 3, milestone: true },
+  ];
+  const CARD_KEYS = new Set(KEYS);
+  for (const t of CARD) for (let n = 0; n < t.variants; n++) CARD_KEYS.add(`insp.${t.id}.${n}`);
+  CARD_KEYS.add('insp.find.carKeys'); // FINDS[1]
+  CARD_KEYS.add('insp.find.oldPhone'); // FINDS[4]
+  const cards = () => setup({ triggers: CARD, keys: CARD_KEYS });
 
-  it('a queued find line plays at the next free slot, ahead of older milestones and normal lines', () => {
-    const { ctx, insp, said, step } = setup({ keys: FIND_KEYS });
-    expect(insp.trigger('a')).toBe(true); // 0 s
-    step(11);
-    expect(insp.trigger('m')).toBe(false); // milestone, queued at 11 s
-    expect(insp.trigger('b')).toBe(false); // normal, queued at 11 s
-    step(1);
-    ctx.bus.emit('find:found', found(0)); // 12 s: waits for the gap, but at the front
-    step(8.1);
-    expect(said.map((s) => s.key)).toEqual(['insp.a.0', 'insp.find.rubberDuck']);
-    expect(said[1].priority).toBe(true);
-    expect(said[1].t).toBeGreaterThanOrEqual(BALANCE.inspector.minGapS - 1e-6);
-    expect(said[1].t).toBeLessThan(BALANCE.inspector.minGapS + 0.1);
-    step(20);
-    // The milestone follows at the next free slot; the normal line has expired by then.
-    expect(said.map((s) => s.key)).toEqual(['insp.a.0', 'insp.find.rubberDuck', 'insp.m.0']);
-    for (let i = 1; i < said.length; i++) expect(said[i].t - said[i - 1].t).toBeGreaterThanOrEqual(BALANCE.inspector.minGapS - 1e-6);
+  it('a new find gets its own line; duplicates get the pool, no repeats; then nothing', () => {
+    const { insp } = cards();
+    expect(insp.cardLine('find', 0)).toBe('insp.find.rubberDuck');
+    const dup = [insp.cardLine('find', 0, true), insp.cardLine('find', 0, true)];
+    expect(dup.sort()).toEqual(['insp.find.0', 'insp.find.1']);
+    expect(insp.cardLine('find', 1, true)).toBeNull(); // pool used up; a duplicate never takes a one-off
+    expect(insp.cardLine('find', 1)).toBe('insp.find.carKeys');
   });
 
-  it('two finds inside one gap both play, one per free slot, oldest first', () => {
-    const { ctx, insp, said, step } = setup({ keys: FIND_KEYS });
+  it('room cards get the room line, variant 0 first, each variant once', () => {
+    const { insp } = cards();
+    const got = [insp.cardLine('room', 0), insp.cardLine('room', 0), insp.cardLine('room', 0), insp.cardLine('room', 0)];
+    expect(got[0]).toBe('insp.room.minersCamp.0');
+    expect(new Set(got.slice(0, 3)).size).toBe(3);
+    expect(got[3]).toBeNull();
+  });
+
+  it('card lines neither wait for nor use up the 20 s gap: the bubble cadence is unchanged', () => {
+    const { ctx, insp, said, step } = cards();
+    const cardKeys: string[] = [];
+    ctx.bus.on('inspector:card', (p) => cardKeys.push(p.key));
+    expect(insp.trigger('a')).toBe(true); // 0 s: the gap runs to 20 s
+    step(1);
+    expect(insp.cardLine('find', 0)).toBe('insp.find.rubberDuck'); // inside the gap: at once
+    step(1);
+    expect(insp.trigger('m')).toBe(false); // the bubble still waits for the gap from 'a'
+    step(18.1);
+    expect(said.map((s) => s.key)).toEqual(['insp.a.0', 'insp.m.0']);
+    expect(said[1].t).toBeLessThan(BALANCE.inspector.minGapS + 0.1); // not pushed back by the card line
+    expect(cardKeys).toEqual(['insp.find.rubberDuck']);
+    // The bubble never says a find or room line, however long you wait.
+    ctx.bus.emit('find:found', { id: 1, duplicate: false, coins: 0, x: 25, y: 12 });
+    ctx.bus.emit('room:discovered', { roomId: 0, x: 25, y: 40 });
+    step(60);
+    expect(said.map((s) => s.key)).toEqual(['insp.a.0', 'insp.m.0']);
+  });
+
+  it('the Old Phone a second before the Miner’s Camp no longer costs the camp its line (R2-08)', () => {
+    const { ctx, insp, said, step } = cards();
     expect(insp.trigger('a')).toBe(true);
+    step(5);
+    ctx.bus.emit('find:found', { id: 4, duplicate: false, coins: 0, x: 25, y: 39 });
+    const phone = insp.cardLine('find', 4);
     step(1);
-    ctx.bus.emit('find:found', found(0));
-    step(1);
-    ctx.bus.emit('find:found', found(1));
-    step(45);
-    expect(said.map((s) => s.key)).toEqual(['insp.a.0', 'insp.find.rubberDuck', 'insp.find.carKeys']);
-    expect(said[2].t - said[1].t).toBeGreaterThanOrEqual(BALANCE.inspector.minGapS - 1e-6);
-    expect(said[2].t).toBeLessThan(2 * BALANCE.inspector.minGapS + 0.1);
+    ctx.bus.emit('room:discovered', { roomId: 0, x: 25, y: 40 });
+    const camp = insp.cardLine('room', 0);
+    expect(phone).toBe('insp.find.oldPhone');
+    expect(camp).toBe('insp.room.minersCamp.0');
+    step(30);
+    expect(said.map((s) => s.key)).toEqual(['insp.a.0']);
   });
 
-  it('find lines never break the gap, even in a burst of milestones', () => {
-    const { ctx, insp, said, step } = setup({ keys: FIND_KEYS });
-    const ids = ['m', 'certificate', 'a', 'm', 'b'];
-    let foundAt = -1;
-    for (let i = 0; i < 200; i++) {
-      insp.trigger(ids[i % ids.length]);
-      if (i === 30) {
-        foundAt = ctx.clock.gameS;
-        ctx.bus.emit('find:found', found(0));
-      }
-      if (i === 31) ctx.bus.emit('find:found', found(1));
-      step(0.5);
+  it('on the real content table: every find and room card has a line, and none is said twice', async () => {
+    const { has } = await import('../src/ui/i18n');
+    const { FINDS } = await import('../src/content/finds');
+    const ctx = createTestCtx();
+    ctx.state.fieldMaxDepth = 40;
+    const insp = createInspector(ctx, { seed: 5 });
+    const seen = new Set<string>();
+    for (let i = 0; i < FINDS.length; i++) {
+      const k = insp.cardLine('find', i);
+      expect(k, FINDS[i].key).toBe('insp.find.' + FINDS[i].key);
+      expect(has(k!)).toBe(true);
+      seen.add(k!);
     }
-    const keys = said.map((s) => s.key);
-    const duck = keys.indexOf('insp.find.rubberDuck');
-    expect(duck).toBeGreaterThan(0);
-    // Nothing jumps the find lines: they are the next two lines after the finds.
-    expect(keys[duck + 1]).toBe('insp.find.carKeys');
-    expect(said[duck].t - foundAt).toBeLessThanOrEqual(BALANCE.inspector.minGapS + 1e-6);
-    for (let i = 1; i < said.length; i++) expect(said[i].t - said[i - 1].t).toBeGreaterThanOrEqual(BALANCE.inspector.minGapS - 1e-6);
+    for (const roomId of [0, 1, 2]) {
+      const k = insp.cardLine('room', roomId);
+      expect(k).toMatch(/^insp\.room\.\w+\.0$/);
+      expect(has(k!)).toBe(true);
+      expect(seen.has(k!)).toBe(false);
+      seen.add(k!);
+    }
+  });
+
+  it('no card line during the rebirth cinematic (the Inspector is quiet then)', () => {
+    const { ctx, insp } = cards();
+    ctx.bus.emit('rebirth:cinematicStart', {});
+    expect(insp.cardLine('find', 0)).toBeNull();
+    ctx.bus.emit('rebirth:done', { rebirths: 1, fieldNumber: 2 });
+    expect(insp.cardLine('find', 0)).toBe('insp.find.rubberDuck');
+  });
+});
+
+describe('Inspector moment lines (QA R2-07): dropped instead of playing late', () => {
+  const MOM: InspectorTrigger[] = [
+    ...TRIGGERS,
+    { id: 'mo', variants: 3, milestone: true, moment: true },
+    { id: 'firstSell', variants: 3, milestone: true, moment: true, surfaceOnly: true },
+  ];
+  const MOM_KEYS = new Set(KEYS);
+  for (const t of MOM) for (let n = 0; n < t.variants; n++) MOM_KEYS.add(`insp.${t.id}.${n}`);
+  const moments = () => setup({ triggers: MOM, keys: MOM_KEYS });
+
+  it(`a moment line plays if the gap frees within ${INSPECTOR_TUNING.momentTtlS} s, and is dropped after that`, () => {
+    const late = moments();
+    expect(late.insp.trigger('a')).toBe(true); // 0 s
+    late.step(5);
+    late.insp.trigger('mo'); // 5 s: the gap frees at 20 s, 15 s late
+    late.step(30);
+    expect(late.said.map((s) => s.key)).toEqual(['insp.a.0']);
+
+    const soon = moments();
+    expect(soon.insp.trigger('a')).toBe(true);
+    soon.step(14);
+    soon.insp.trigger('mo'); // 14 s: 6 s late at 20 s
+    soon.step(7);
+    expect(soon.said.map((s) => s.key)).toEqual(['insp.a.0', 'insp.mo.0']);
+    expect(soon.said[1].t - 14).toBeLessThanOrEqual(INSPECTOR_TUNING.momentTtlS);
+  });
+
+  it('the first-sell line plays at the surface, or not at all (never on the ride down)', () => {
+    const gone = moments();
+    gone.ctx.player.teleport(25, -1); // on the lawn
+    expect(gone.insp.trigger('a')).toBe(true); // 0 s
+    gone.step(16);
+    gone.ctx.bus.emit('sell', { amount: 14, count: 5 }); // 16 s: inside the gap
+    gone.step(2);
+    gone.ctx.player.teleport(25, 3); // rode down before the gap ended
+    gone.step(30);
+    expect(gone.said.map((s) => s.key)).toEqual(['insp.a.0']);
+
+    const stays = moments();
+    stays.ctx.player.teleport(25, -1);
+    expect(stays.insp.trigger('a')).toBe(true);
+    stays.step(16);
+    stays.ctx.bus.emit('sell', { amount: 14, count: 5 });
+    stays.step(5); // still on the lawn when the gap ends
+    expect(stays.said.map((s) => s.key)).toEqual(['insp.a.0', 'insp.firstSell.0']);
+
+    const now = moments();
+    now.ctx.player.teleport(25, -1);
+    now.step(25);
+    now.ctx.bus.emit('sell', { amount: 14, count: 5 }); // gap free: at once
+    expect(now.said.map((s) => s.key)).toEqual(['insp.firstSell.0']);
+  });
+
+  it('the Gerald reveal never waits behind the 20 s gap, so a knock line just before cannot drop it (lead review)', () => {
+    const G: InspectorTrigger[] = [...TRIGGERS, { id: 'gerald.reveal', variants: 3, milestone: true, moment: true }];
+    const G_KEYS = new Set(KEYS);
+    for (let n = 0; n < 3; n++) G_KEYS.add(`insp.gerald.reveal.${n}`);
+    const s = setup({ triggers: G, keys: G_KEYS });
+    expect(s.insp.trigger('a')).toBe(true); // 0 s: a knock line, say
+    s.step(3);
+    s.ctx.bus.emit('gerald:seen', {} as never); // 3 s: inside the gap
+    s.step(40);
+    expect(s.said.map((x) => x.key)).toEqual(['insp.a.0', 'insp.gerald.reveal.0']);
+    expect(s.said[1].t).toBeLessThan(3.1);
+  });
+
+  it('on the real table: the first-dig opener is no moment line; first sell, payoffs and Gerald are', async () => {
+    const { INSPECTOR_TRIGGERS } = await import('../src/content/inspector');
+    const def = (id: string) => INSPECTOR_TRIGGERS.find((t) => t.id === id)!;
+    expect(def('firstDig').moment).toBeUndefined();
+    for (const id of ['firstSell', 'firstPurchase']) {
+      expect(def(id).moment, id).toBe(true);
+      expect(def(id).surfaceOnly, id).toBe(true);
+    }
+    for (const id of ['mech.fault', 'rumbleEscape', 'caveIn', 'gerald.reveal', 'certificate', 'overtook', 'record']) expect(def(id).moment, id).toBe(true);
+    // Lines that stay true while you are there keep their own rules instead.
+    for (const id of ['layer.clay', 'event.goldRush', 'idle']) expect(def(id).moment, id).toBeUndefined();
   });
 });
 

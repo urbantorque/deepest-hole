@@ -71,22 +71,38 @@ export class Toasts {
       if (tone !== 'info') pick.el.classList.add('t-' + tone);
     }
     pick.left = durationFor(tone);
-    pick.vis.set(true);
+    // While toasts are held (max 0: a big banner on a short screen) a new one waits hidden too;
+    // a click handler between frames would otherwise flash it over the banner for a frame.
+    pick.vis.set(this.maxVisible > 0);
     // e2e: exactly one element carries data-testid="toast": the newest one.
     if (this.latest && this.latest !== pick) this.latest.el.removeAttribute('data-testid');
     pick.el.setAttribute('data-testid', 'toast');
     this.latest = pick;
   }
 
-  /** Older toasts (slot >= max) hide while the limit is low and come back if still live. */
+  /**
+   * Older toasts (slot >= max) hide while the limit is low and come back if still live.
+   * 0 holds every toast: all hide and their timers pause, so they play in full afterwards (short
+   * screens while a big banner is up: the toast row and the banner share the top band there).
+   */
   setMaxVisible(max: number): void {
     this.maxVisible = max;
   }
 
-  update(dt: number): void {
+  /** Drop every toast at once (a full panel opened over them: QA R2-12, R1-18). */
+  clear(): void {
     for (const n of this.nodes) {
       if (n.left <= 0) continue;
-      n.left -= dt;
+      n.left = 0;
+      n.vis.set(false);
+    }
+  }
+
+  update(dt: number): void {
+    const hold = this.maxVisible <= 0;
+    for (const n of this.nodes) {
+      if (n.left <= 0) continue;
+      if (!hold) n.left -= dt;
       n.vis.set(n.left > 0 && n.slot < this.maxVisible);
     }
   }
@@ -114,6 +130,8 @@ export class Banners {
   private readonly anim: Replay;
   private readonly queue: BannerItem[] = [];
   private left = 0;
+  private cur: BannerItem | null = null;
+  private held = false;
 
   /** A banner is on screen. */
   get showing(): boolean {
@@ -138,11 +156,12 @@ export class Banners {
   show(main: string, sub: string, record = false): void {
     if (this.queue.length >= 3) this.queue.shift();
     this.queue.push({ main, sub, record });
-    if (this.left <= 0) this.next();
+    if (this.left <= 0 && !this.held) this.next();
   }
 
   private next(): void {
     const it = this.queue.shift();
+    this.cur = it ?? null;
     if (!it) {
       this.vis.set(false);
       this.anim.stop();
@@ -157,8 +176,28 @@ export class Banners {
     this.left = 2.4;
   }
 
-  update(dt: number): void {
-    if (this.left <= 0) return;
+  /**
+   * hold: the camera is on Gerald's face (QA R2-29: "THE VOID" and "GERALD" sat across his eyes).
+   * No banner starts while held; one already showing goes back to the front of the queue and plays
+   * in full once the hold ends.
+   */
+  update(dt: number, hold = false): void {
+    this.held = hold;
+    if (hold) {
+      if (this.left > 0 && this.cur) {
+        this.queue.unshift(this.cur);
+        if (this.queue.length > 3) this.queue.pop();
+        this.cur = null;
+        this.left = 0;
+        this.vis.set(false);
+        this.anim.stop();
+      }
+      return;
+    }
+    if (this.left <= 0) {
+      if (this.queue.length > 0) this.next();
+      return;
+    }
     this.left -= dt;
     if (this.left <= 0) this.next();
   }

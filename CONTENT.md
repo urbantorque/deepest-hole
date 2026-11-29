@@ -165,7 +165,7 @@ When: first `worm:boost` (the payoff; the UI hint covers first sight).
 
 | # | Line |
 |---|---|
-| 0 | Worms give you a speed boost. Nobody knows why. Nobody asks. |
+| 0 | Worm boost! Nobody knows how it works. Nobody’s asked the worm. |
 | 1 | Worm boost! Faster digging, and the worm’s fine. I checked. |
 | 2 | Zoom. That worm’s done more for your career than I have. |
 
@@ -238,7 +238,7 @@ When: a later `heat:full` in the session (mech.heat takes the first one).
 |---|---|
 | 0 | Too hot! Your tool’s glowing. That’s not a good glow. |
 | 1 | You’re cooking, and not in the nice way. Find a blue frost rock. |
-| 2 | Overheated. Half speed until you cool off. Blue frost rocks help. |
+| 2 | Overheated again. Half speed. Find a blue frost rock before my clipboard melts. |
 
 ### `overtaken` (params: `{crew}`)
 
@@ -261,8 +261,8 @@ When: `rival:overtake` byPlayer true.
 |---|---|
 | 0 | You passed {crew}. Noting that on my clipboard. In pen. |
 | 1 | Bye, {crew}. Do write. |
-| 2 | You’re past {crew}. I’m not cheering. I’m cheering on the inside. |
-| 3 | Behind you: {crew}. Try not to wave. Wave a little. |
+| 2 | You’re past {crew}. My pen did a little celebratory wiggle. |
+| 3 | Left {crew} behind. No victory dance. Well, a very small one. |
 | 4 | Overtook {crew}. I’ve underlined it. Twice. |
 | 5 | That’s {crew} sorted. Not that I’m taking sides. Who’s next? |
 
@@ -468,7 +468,7 @@ When: `depth:record`, at most once per trip.
 |---|---|
 | 0 | New record! I’ve rubbed out the old one. Very satisfying. |
 | 1 | Deepest you’ve ever been. I’m not saying I’m proud. I’m not not saying it. |
-| 2 | Record depth. Go carefully. It’s all new down here. |
+| 2 | Record depth. I’ve had to tape an extra page onto the map. |
 | 3 | A new personal best. I’ve moved the little flag. |
 | 4 | Further than ever. The hole’s impressed. I’m adjacent to impressed. |
 
@@ -479,7 +479,7 @@ When: `certificate` (100, 250, 500, 1,000 m).
 | # | Line |
 |---|---|
 | 0 | Hold still. Certificate. Stamped, signed, slightly smudged. Congratulations. |
-| 1 | That’s certificate depth. I don’t say this lightly. Well done. |
+| 1 | Another certificate. I’ve practised my signature specially. It’s got a loop now. |
 | 2 | Official recognition! I’ve only got four of these. This one’s yours. |
 | 3 | Certificate time. Frame it. Or don’t. I’ll know, though. |
 
@@ -546,12 +546,12 @@ When: 60 s without input while underground (variant 7 is the pet-free twin of th
 
 ## 2. One-off Weird Find lines
 
-Keys: `insp.find.<findKey>`. Said once, the first time that find is dug up. Each line names its find, because it can play after the card has closed, and never repeats the card’s joke. Duplicates use the generic `find` trigger above.
+Keys: `insp.find.<findKey>`. Said once, the first time that find is dug up, inside the find’s card (the Inspector’s reaction, shown with the card, never in the speech bubble). Each line names its find and never repeats the card’s joke, which sits right above it. Duplicates use the generic `find` trigger above, and room cards use their `room.*` trigger.
 
 | Find | Line |
 |---|---|
 | Rubber Duck | A rubber duck. Filing it under ‘why’. |
-| Car Keys | Car keys. Don’t tell me where they were. I’ll only check mine. |
+| Car Keys | Car keys. I’ll hand them in. Lost property is my second-favourite form. |
 | Half a Sandwich | Half a sandwich. Don’t eat that. I’m not filling in that form. |
 | Single Sock | One sock. I’ll file it with the others. I have a whole drawer. |
 | Old Phone | An old phone. If it rings, I’m not here. |
@@ -563,7 +563,7 @@ Keys: `insp.find.<findKey>`. Said once, the first time that find is dug up. Each
 | Tiny Door | A tiny door. I’ve slid a tiny form under it. |
 | A Ladder | A ladder. I’m not saying anything. I’m writing it down, though. |
 | Snow Globe | A snow globe. Don’t shake it. Tiny you is busy. |
-| Lava Lamp | A lava lamp. Unplug it. We’re well over budget on lava. |
+| Lava Lamp | A lava lamp. I had one of those. Then I grew up. Briefly. |
 | Sign Reading ‘BOTTOM’ | A sign saying ‘bottom’. Someone gave up here. Amateurs. Keep going. |
 | TV Remote | A TV remote. Up top, a whole family just stopped arguing. |
 | One Jigsaw Piece | A jigsaw piece. I’ll add it to my other unfinished projects. |
@@ -577,15 +577,15 @@ Keys: `insp.find.<findKey>`. Said once, the first time that find is dug up. Each
 | Runner-Up Trophy | A runner-up trophy. I’ve got one. Best Clipboard, 1981. We don’t discuss it. |
 | Overdue Library Book | An overdue library book. Not my department. Different stamp entirely. |
 | Ancient Complaint | An ancient complaint. Same handwriting as my neighbour. Probably a coincidence. |
-| Giant’s Tooth | A giant’s tooth. Put that under your pillow and you’ll need a bigger pillow. |
+| Giant’s Tooth | A giant’s tooth. No fillings. Whoever lost it was very good at flossing. |
 | Tuning Fork | A tuning fork. Don’t tap it near the crystals. They get competitive. |
 | Tiny Bow Tie | A bow tie. Finally, someone dressed for an inspection. |
-| Crystal Ball | A crystal ball. Don’t show me. I’d rather be surprised. |
+| Crystal Ball | A crystal ball. I asked about my promotion. It went very cloudy. |
 | Disco Ball | A disco ball. No dancing. This is a place of work. |
 | Thermometer | A thermometer. It’s not wrong. Drink some water. |
 | Fire Extinguisher | A fire extinguisher. Against all this? I admire the optimism. |
 | Ice Cube | An ice cube. In Magma. I’m not even writing that down. |
-| Enormous Alarm Clock | An alarm clock. Put it down. Gently. Very, very gently. |
+| Enormous Alarm Clock | An alarm clock. A big one. Whoever owns it sleeps very, very heavily. |
 | Gravity Manual | A gravity manual. Page two says ‘see page one’. Typical. |
 | Pocket Black Hole | A black hole. Technically, I should inspect it. I won’t. |
 | Application for a Universe | An application for a universe. Pending. Same as my holiday request. |

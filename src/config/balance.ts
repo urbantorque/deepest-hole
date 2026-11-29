@@ -24,8 +24,16 @@ export const BALANCE = {
      * Spawn-column vein (QA R1-01): below the FTUE rows, x = SPAWN_X holds one guaranteed ore per
      * window of `everyByLayer[layer]` rows (0 = none), on top of the normal roll, so a player who
      * holds Space keeps filling the backpack. Index = layer (Topsoil rows are the FTUE list).
+     * Side band (QA R2-01): the other columns of the player's lane within `bandCols` of SPAWN_X
+     * (never a wall or rival lane) each hold one guaranteed ore per window of
+     * `sideEveryByLayer[layer]` rows, with their own hashed row per column, so a player who steps
+     * one or two columns over still fills the backpack and a sideways tunnel is never a solid line.
+     * The band starts at `sideFromRow` (5 rows into Clay): above it the spawn column alone paces
+     * the first sells, and the greedy player's first egg stays with the Miner's Camp chest (SPEC §4,
+     * §13; earlier band ore made it swing 3:18-13:10 across sim seeds).
+     * Crystal's spawn-column window is 3 (was 4) for the pure hold-Space player's gap (QA R2-17).
      */
-    spawnVein: { everyByLayer: [3, 2, 3, 4, 4, 2, 4] },
+    spawnVein: { everyByLayer: [3, 2, 3, 4, 3, 2, 4], bandCols: 2, sideFromRow: 30, sideEveryByLayer: [0, 4, 3, 4, 3, 2, 4] },
   },
 
   /** SPEC §3 table. startDepth in metres (= row index of the first row of the layer). */
@@ -237,12 +245,32 @@ export const BALANCE = {
      */
     offlineMaxLeadFrac: 0.25,
     offlineMaxLeadM: 12,
+    /**
+     * Offline target per crew (QA R2-13, Lane E): (your depth x (1 + offlineLeadFrac) + offlineLeadM)
+     * x its skill, +/- offlineNoiseM seeded metres, still under the cap above. A crew that would end
+     * between you and your nemesis stops just behind you, and at most offlineMaxPassers crews pass
+     * you while you are away, so the nemesis stays the first crew just ahead.
+     */
+    offlineLeadFrac: 0.1,
+    offlineLeadM: 4,
+    offlineNoiseM: 3,
+    offlineMaxPassers: 3,
     nemesisMinLeadM: 1.5,
     nemesisMaxLeadM: 4,
     nemesisLeadPeriodS: 150,
     overtakeCrewCooldownS: 45,
     overtakeGapS: 4,
+    /**
+     * QA R2-14 (Lane E): passing the same crew again within this many game seconds pays only
+     * overtakeBonusMin, so a close race stays a small bonus next to ore income.
+     */
+    overtakeBonusCrewCooldownS: 300,
     startTauS: [30, 200],
+    /**
+     * Pace anchor (QA R2-14, Lane E): the crews' curve clock runs at max(real time, the curve time
+     * where the expected curve reaches your hole), eased with this time constant (s) so it never jumps.
+     */
+    paceAnchorLagS: 30,
   },
 
   /** SPEC §9. */

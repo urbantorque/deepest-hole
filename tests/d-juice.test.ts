@@ -151,6 +151,7 @@ describe('Lane D: HUD controls', () => {
       { id: 1, name: 'crew.graniteGang', avatarUrl: null, depth: 12, isPlayer: false, isNemesis: false, color: 0xf07b4f, lane: 4, rebirths: 0 },
     ];
     const h = harness({ configure: (ctx) => void (ctx.rivals.rows = () => rows) });
+    h.ctx.player.teleport(25, 30); // underground: the whole race shows (the lawn shows a compact board)
     h.frames(0.2);
     const board = h.tid('board')!;
     const shown = allByClass(board, 'dh-brow').filter((r) => isShown(r));
@@ -169,6 +170,67 @@ describe('Lane D: HUD controls', () => {
     h.frames(0.2);
     expect(you.style.getPropertyValue('--i')).toBe('0');
     expect(mole.style.getPropertyValue('--i')).toBe('1');
+  });
+
+  it('on the lawn the board is compact: your row and your nemesis only, with real ranks (QA R2-31)', () => {
+    const rows: BoardRow[] = [
+      { id: -1, name: '', avatarUrl: null, depth: 20, isPlayer: true, isNemesis: false, color: 0xffc531, lane: 3, rebirths: 0 },
+      { id: 0, name: 'Mole Patrol', avatarUrl: null, depth: 26, isPlayer: false, isNemesis: true, color: 0xe8b04a, lane: 2, rebirths: 0 },
+      { id: 1, name: 'crew.graniteGang', avatarUrl: null, depth: 40, isPlayer: false, isNemesis: false, color: 0xf07b4f, lane: 4, rebirths: 0 },
+      { id: 2, name: 'crew.rockBottom', avatarUrl: null, depth: 12, isPlayer: false, isNemesis: false, color: 0x7fb0e0, lane: 5, rebirths: 0 },
+    ];
+    const h = harness({ configure: (ctx) => void (ctx.rivals.rows = () => rows) });
+    h.ctx.player.teleport(25, -1); // on the lawn
+    h.frames(0.2);
+    const board = h.tid('board')!;
+    const rowsEl = allByClass(board, 'dh-board__rows')[0];
+    const shown = () => allByClass(board, 'dh-brow').filter((r) => isShown(r));
+    expect(board.classList.contains('is-compact')).toBe(true);
+    expect(shown().map((r) => r.textContent.includes('Mole Patrol') || r.classList.contains('is-you'))).toEqual([true, true]);
+    expect(shown().length).toBe(2);
+    expect(rowsEl.style.getPropertyValue('--n')).toBe('2'); // two rows tall, not eight
+    const you = shown().find((r) => r.classList.contains('is-you'))!;
+    const mole = shown().find((r) => r.textContent.includes('Mole Patrol'))!;
+    expect(mole.style.getPropertyValue('--i')).toBe('0');
+    expect(you.style.getPropertyValue('--i')).toBe('1');
+    expect(you.textContent).toContain('3'); // real rank: #3 of 4
+    expect(board.textContent).toContain('#3/4');
+    // Underground, the whole race is back.
+    h.ctx.player.teleport(25, 30);
+    h.frames(0.2);
+    expect(board.classList.contains('is-compact')).toBe(false);
+    expect(shown().length).toBe(4);
+    expect(rowsEl.style.getPropertyValue('--n')).toBe('8');
+    // On the lawn again, the header opens the full board until you leave; the next press collapses it.
+    h.ctx.player.teleport(25, -1);
+    h.frames(0.2);
+    expect(shown().length).toBe(2);
+    const head = allByClass(board, 'dh-board__head')[0];
+    // Screen readers: the 2-row lawn view reads as not expanded, the full board as expanded (lead review).
+    expect(head.getAttribute('aria-expanded')).toBe('false');
+    head.click();
+    h.frames(0.2);
+    expect(shown().length).toBe(4);
+    expect(head.getAttribute('aria-expanded')).toBe('true');
+    head.click();
+    expect(board.classList.contains('is-collapsed')).toBe(true);
+    expect(head.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('compact board with no nemesis shows the crew just ahead, or just behind when you lead', () => {
+    const rows: BoardRow[] = [
+      { id: -1, name: '', avatarUrl: null, depth: 30, isPlayer: true, isNemesis: false, color: 0xffc531, lane: 3, rebirths: 0 },
+      { id: 1, name: 'crew.graniteGang', avatarUrl: null, depth: 22, isPlayer: false, isNemesis: false, color: 0xf07b4f, lane: 4, rebirths: 0 },
+      { id: 2, name: 'crew.rockBottom', avatarUrl: null, depth: 12, isPlayer: false, isNemesis: false, color: 0x7fb0e0, lane: 5, rebirths: 0 },
+    ];
+    const h = harness({ configure: (ctx) => void (ctx.rivals.rows = () => rows) });
+    h.ctx.player.teleport(25, -1);
+    h.frames(0.2);
+    const board = h.tid('board')!;
+    const names = allByClass(board, 'dh-brow').filter((r) => isShown(r)).map((r) => r.textContent);
+    expect(names.length).toBe(2);
+    expect(names.some((t) => t.includes('Granite Gang'))).toBe(true);
+    expect(names.some((t) => t.includes('Rock Bottom'))).toBe(false);
   });
 });
 

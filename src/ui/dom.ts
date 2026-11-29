@@ -51,6 +51,19 @@ export function clear(el: HTMLElement): void {
  * Button factory. Pointer-activated buttons blur afterwards so a later Space press (dig) never
  * re-activates a hidden button. `onPress` runs after the audio-unlock hook.
  */
+/** Per-document UI input lock: ui.ts sets it to "an ad is pending or playing" (QA R2-06). */
+const LOCKS = new WeakMap<object, () => boolean>();
+
+/** While `locked()` is true, no button() made for this document acts on a press. */
+export function setInputLock(doc: Document, locked: () => boolean): void {
+  LOCKS.set(doc, locked);
+}
+
+export function inputLocked(doc: Document): boolean {
+  const f = LOCKS.get(doc);
+  return !!f && f();
+}
+
 export function button(
   doc: Document,
   cls: string,
@@ -63,6 +76,8 @@ export function button(
   b.className = 'dh-btn ' + cls;
   if (label !== null) b.textContent = label;
   b.addEventListener('click', (ev: Event) => {
+    // An ad is up (CrazyGames: block player input until adFinished / adError): ignore the press.
+    if (inputLocked(doc)) return;
     if (unlock) unlock();
     onPress(ev);
     const detail = (ev as MouseEvent).detail;

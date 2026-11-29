@@ -6,7 +6,8 @@
  * Contract notes (ARCHITECTURE §3-§5):
  *  - The factory only reads ctx; DOM is built and bus listeners are attached in init(root).
  *  - Full panels pair gameplay.block('panel:<id>') / unblock exactly once (logic/core PanelStack)
- *    and emit 'ui:panel'. Cards, toasts, the return card and the ride overlay never block.
+ *    and emit 'ui:panel'. Cards, toasts and the ride overlay never block. The return card blocks
+ *    ('panel:return', held by ReturnCard itself, QA R2-11) but is not a PanelStack panel.
  *  - Grade flow: 'grade:stamped' + 'surface:arrived' (either order) -> stamp ~1.6 s ->
  *    exactly one 'grade:done' -> Lane E (midgame if eligible) -> 'surface:ready' -> hub opens.
  *    If 'surface:ready' never comes (and no ad is running) the hub opens after 2.5 s anyway.
@@ -17,11 +18,11 @@ import type { Ctx } from '../core/context';
 import type { UiApi } from '../core/contracts';
 import { LAYER_KEYS, RARITY_KEYS, type PanelId, type RewardedPlacement } from '../core/ids';
 import { emptyCell } from '../core/contracts';
-import { isDiggable } from '../core/field';
+import { SURFACE_LAYOUT, isDiggable } from '../core/field';
 import { FOSSIL_SETS } from '../content/fossils';
 import { Board } from './board';
 import { InspectorBubble } from './bubble';
-import { Vis, add, button, h, testid } from './dom';
+import { Vis, add, button, h, setInputLock, testid } from './dom';
 import { HintViews } from './hints';
 import { Hub, type TabId } from './hub';
 import { Hud } from './hud';
@@ -76,6 +77,10 @@ interface Views {
 }
 
 const EPIC_TOAST_GAP_S = 2.5;
+/** state.hints flag set on the first real sale ('sell' with coins): gates the sideways hint (QA R2-01). */
+export const SOLD_FLAG = 'ftue.sold';
+/** World height (units above the grass) of the Inspector's head: the anchored surface bubble's bottom. */
+const INSPECTOR_HEAD_Y = 1.15;
 
 export function createUi(ctx: Ctx): UiImpl {
   const throttle = new Throttle(ctx.balance.perf.hudHz);
@@ -98,6 +103,14 @@ export function createUi(ctx: Ctx): UiImpl {
   let capture = false;
   let adBusy = false;
   let touchMode = false;
+  /** Viewport classes (set on init and resize; no layout reads). */
+  let shortScreen = false;
+  let narrowScreen = false;
+  let screenW = 1280;
+  /** A full panel (or the blocking return card) was up last frame: toasts clear when one opens. */
+  let wasFullUp = false;
+  /** The "you can wake Gerald now" toast waits for the end of his reveal (QA R2-29). */
+  let geraldToastDue = false;
   let uiTime = 0;
   let tickCount = 0;
   let acc10 = 0;
@@ -116,8 +129,9 @@ export function createUi(ctx: Ctx): UiImpl {
 
   /**
    * Touch device? The platform's device class is read once (it runs matchMedia / SDK lookups and
-   * this is asked at the HUD rate); input.isTouch is a plain getter that flips on the first real
-   * touch, so hints still switch to their touch wording the moment the player touches.
+   * this is asked at the HUD rate). input.isTouch is a plain getter: on CrazyGames the SDK's device
+   * type fixes it at boot (QA R2-23); without one it also flips on the first real touch, so hints
+   * switch to their touch wording the moment the player touches.
    */
   let deviceTouch: boolean | null = null;
   const isTouch = (): boolean => {
@@ -158,7 +172,13 @@ export function createUi(ctx: Ctx): UiImpl {
       lastReward[placement] = uiTime;
       v.reward.play(t('reward.' + placement));
     },
+    busy: () => adIsBusy(),
   };
+
+  /** An ad is pending or playing (QA R2-06): our own flag and the ads module's, either one. */
+  function adIsBusy(): boolean {
+    return adBusy || !!(ctx.ads && ctx.ads.busy);
+  }
 
   // ---- panels -----------------------------------------------------------------------------
 
@@ -192,9 +212,16 @@ export function createUi(ctx: Ctx): UiImpl {
   }
   function flushFocus(): void {
     const sheet = focusNext;
+    const owner = focusOwner;
     focusNext = null;
     focusOwner = null;
     if (!sheet) return;
+    // The dialog closed before its focus landed (the return card collected by the x2 reward right
+    // after the ad let go): the playfield gets focus, not the card sliding out (lead review).
+    if (owner && owner !== topDialog()) {
+      focusCanvas();
+      return;
+    }
     try {
       sheet.focus({ preventScroll: true });
     } catch {
@@ -213,14 +240,71 @@ export function createUi(ctx: Ctx): UiImpl {
     if (c && doc && doc.activeElement && c !== doc.activeElement && v && v.root.contains(doc.activeElement)) c.focus({ preventScroll: true });
   }
 
-  /** Coin counter position for flying coins: read once per 2 s at most (event handlers only). */
-  let coinTargetAt = -99;
-  const coinPt = { x: 0, y: 0 };
-  function coinTarget(): { x: number; y: number } {
-    if (v && (uiTime - coinTargetAt > 2 || coinTargetAt < 0)) {
-      coinTargetAt = uiTime;
-      v.hud.coinTarget(coinPt);
+  /** The dialog on top right now (focus goes back to it after an ad), or null. */
+  function topDialog(): HTMLElement | null {
+    if (!v) return null;
+    if (v.hatch.open) return v.hatch.el;
+    if (panels.isOpen('caveIn')) return v.cavein.el;
+    if (panels.isOpen('hub')) return v.hub.el;
+    if (v.returnCard.blocking) return v.returnCard.el;
+    return null;
+  }
+
+  /** UI parts made inert for the ad, and whether each already had its own aria-hidden. */
+  const inerted: HTMLElement[] = [];
+  const ownHidden: boolean[] = [];
+  /**
+   * QA R2-06 (CrazyGames: block player input while an ad loads or plays). The spinner already
+   * blocks the pointer; this makes every other UI part inert and hidden from screen readers (no
+   * Tab or Enter into the hub, cave-in, hatch or return card behind it) and puts focus on the
+   * spinner. Afterwards focus goes back to the open dialog, or to the playfield.
+   */
+  function setInert(on: boolean): void {
+    if (!v) return;
+    const busyEl = v.busy.el;
+    if (on) {
+      if (inerted.length > 0) return;
+      const kids = v.root.children;
+      for (let i = 0; i < kids.length; i++) {
+        const el = kids[i] as HTMLElement;
+        if (el === busyEl) continue;
+        inerted.push(el);
+        ownHidden.push(el.hasAttribute('aria-hidden'));
+        el.setAttribute('inert', '');
+        if (!el.hasAttribute('aria-hidden')) el.setAttribute('aria-hidden', 'true');
+      }
+      if (!busyEl.hasAttribute('tabindex')) busyEl.setAttribute('tabindex', '-1');
+      focusNext = null;
+      focusOwner = null;
+      try {
+        busyEl.focus({ preventScroll: true });
+      } catch {
+        /* focus is best-effort */
+      }
+      return;
     }
+    if (inerted.length === 0) return;
+    for (let i = 0; i < inerted.length; i++) {
+      inerted[i].removeAttribute('inert');
+      if (!ownHidden[i]) inerted[i].removeAttribute('aria-hidden');
+    }
+    inerted.length = 0;
+    ownHidden.length = 0;
+    const open = topDialog();
+    if (open) focusDialog(open);
+    else focusCanvas();
+  }
+
+  /**
+   * Coin counter position for flying coins (QA R2-27). Cached: it is read only at init, on resize
+   * and once after fonts settle, never inside the frame loop ('pot:burst' runs inside game.step()).
+   * The counter sits at a fixed spot in the top-left plaque, so the cache stays right.
+   */
+  const coinPt = { x: 40, y: 90 };
+  function refreshCoinTarget(): void {
+    if (v) v.hud.coinTarget(coinPt);
+  }
+  function coinTarget(): { x: number; y: number } {
     return coinPt;
   }
 
@@ -280,8 +364,10 @@ export function createUi(ctx: Ctx): UiImpl {
     probe.atSurface = p.atSurface;
     probe.inVoid = !p.atSurface && p.y >= ctx.balance.layers[6].startDepth;
     probe.backpackFull = cap > 0 && st.backpack.count >= cap;
-    // QA R1-02: the sideways tip waits for the first sell (coins earned), off the FTUE column.
-    probe.soldOnce = st.totalEarned > 0;
+    // QA R1-02, R2-01: the sideways tip waits for a real sale, not just any coins (the first
+    // overtake bonus pays +5 at about 0:08). 'insp.firstSell' is the older saves' sale flag.
+    probe.soldOnce = st.hints[SOLD_FLAG] === true || st.hints['insp.firstSell'] === true;
+    probe.cinematic = cinematic;
     probe.oreBeside = probe.soldOnce && book.seen('dig') && !book.seen('sideways') ? oreBeside() : false;
     probe.coins = st.coins;
     probe.dirtEggPrice = probe.hubOpen && !book.seen('egg') ? ctx.pets.eggPrice('dirt') : 0;
@@ -294,8 +380,35 @@ export function createUi(ctx: Ctx): UiImpl {
     const win = root.ownerDocument ? root.ownerDocument.defaultView : null;
     const w = win && typeof win.innerWidth === 'number' ? win.innerWidth : 1280;
     const hgt = win && typeof win.innerHeight === 'number' ? win.innerHeight : 720;
-    root.classList.toggle('is-short', hgt < 560);
-    root.classList.toggle('is-narrow', w < 720);
+    shortScreen = hgt < 560;
+    narrowScreen = w < 720;
+    screenW = w;
+    root.classList.toggle('is-short', shortScreen);
+    root.classList.toggle('is-narrow', narrowScreen);
+  }
+
+  /**
+   * QA R2-09: on short screens (800x450) the bottom-centre surface slot covered the miner during
+   * the first dig. There a surface line is anchored beside the Inspector, above the grass line, on
+   * the side away from the miner (he stands 1.6 columns left of the lift). worldToScreen is pure
+   * maths: no layout read. Larger screens keep the bottom-centre slot, which clears the miner.
+   */
+  function placeSurfaceBubble(): void {
+    if (!v) return;
+    const p = ctx.player;
+    if (!shortScreen || !p.atSurface || panels.any() || stampShown) {
+      v.bubble.clearAnchor();
+      return;
+    }
+    const ix = SURFACE_LAYOUT.inspector.x;
+    const minerLeft = p.renderX < ix;
+    const ax = minerLeft ? ix + 0.45 : ix - 0.45;
+    const roomPx = 150; // too close to the screen edge for a readable bubble: keep the default slot
+    if (!ctx.render.worldToScreen(ax, INSPECTOR_HEAD_Y, pt) || (minerLeft ? pt.x > screenW - roomPx : pt.x < roomPx)) {
+      v.bubble.clearAnchor();
+      return;
+    }
+    v.bubble.setAnchor(pt.x, pt.y, minerLeft ? 'right' : 'left');
   }
 
   function setTouchMode(on: boolean): void {
@@ -316,6 +429,11 @@ export function createUi(ctx: Ctx): UiImpl {
       const cur = ctx.inspector.current();
       const params = cur && cur.key === p.key ? cur.params : undefined;
       v.bubble.say(p.key, params, ctx.player.atSurface);
+      placeSurfaceBubble();
+    });
+    // The first real sale unlocks the sideways hint (QA R2-01); saved with the other hint flags.
+    bus.on('sell', (p) => {
+      if (p.amount > 0) ctx.state.hints[SOLD_FLAG] = true;
     });
 
     bus.on('grade:stamped', (p) => {
@@ -431,7 +549,10 @@ export function createUi(ctx: Ctx): UiImpl {
     });
     bus.on('egg:found', () => kit.toast('toast.fossilEgg', undefined, 'epic'));
     bus.on('offline:earnings', (p) => {
-      if (v) v.returnCard.open(p.coins, p.passedBy);
+      if (!v) return;
+      v.returnCard.open(p.coins, p.passedBy);
+      // A short blocking dialog now (QA R2-11): it takes focus like the other panels.
+      if (v.returnCard.blocking) focusDialog(v.returnCard.el);
     });
     bus.on('block:hit', () => {
       if (v && v.returnCard.active) v.returnCard.onDig();
@@ -485,10 +606,12 @@ export function createUi(ctx: Ctx): UiImpl {
 
     // Gerald and rebirth
     bus.on('gerald:seen', () => {
-      if (v) v.banners.show(t('banner.gerald'), t('banner.gerald.sub'));
-      kit.toast('toast.gerald', undefined, 'epic');
       // The camera holds on his face with the miner low in frame: the bottom HUD steps aside
-      // and cards wait, so Gerald's scale reference stays visible (QA R1-17).
+      // and cards wait, so Gerald's scale reference stays visible (QA R1-17). Banners wait too
+      // (QA R2-29: "GERALD" and "THE VOID" sat across his eyes), and the "wake Gerald" toast
+      // lands after the hold, not in the same second as the reveal.
+      if (v) v.banners.show(t('banner.gerald'), t('banner.gerald.sub'));
+      geraldToastDue = true;
       revealLeft = ctx.balance.gerald.revealHoldS;
       if (v) v.root.classList.add('is-reveal');
     });
@@ -527,13 +650,17 @@ export function createUi(ctx: Ctx): UiImpl {
     if (!v) return;
     tickCount++;
     setTouchMode(isTouch());
-    const any = panels.any();
+    // The return card blocks gameplay while it is open (QA R2-11): like a full panel, hints, touch
+    // controls and the top-right HUD step aside.
+    const any = panels.any() || v.returnCard.blocking;
     // With a full panel open, the surface speech bubble docks bottom-right, clear of the hub controls.
     if (any !== panelClass) {
       panelClass = any;
       v.root.classList.toggle('has-panel', any);
     }
     v.hud.update10();
+    // On the lawn the board shrinks to your row and your nemesis, so the Museum shows (QA R2-31).
+    v.board.setCompact(ctx.player.atSurface && ctx.player.lift.state === 'none' && !cinematic);
     v.board.update();
     v.ride.update10();
     v.returnCard.update10();
@@ -542,7 +669,7 @@ export function createUi(ctx: Ctx): UiImpl {
     // Position is chosen when a line starts; it never jumps mid-line (first dig drops you in).
     if (!v.bubble.showing) v.bubble.setSurface(ctx.player.atSurface);
     ftue.update(dt, fillProbe());
-    v.hints.update10(any || adBusy);
+    v.hints.update10(any || adBusy || cinematic);
     v.touch.update10(touchMode, any || adBusy);
   }
 
@@ -619,10 +746,14 @@ export function createUi(ctx: Ctx): UiImpl {
       setTouchMode(isTouch());
       if (capture) root.classList.add('is-capture');
 
+      // No UI button acts while an ad is pending or playing (QA R2-06, CrazyGames input rule).
+      setInputLock(doc, adIsBusy);
       const win = doc.defaultView;
       if (win) {
         win.addEventListener('keydown', (e: Event) => {
           const k = e as KeyboardEvent;
+          // During an ad nothing reacts: no Esc close, no hatch skip, no cinematic skip (QA R2-06).
+          if (adIsBusy()) return;
           if (cinematic && (k.code === 'Escape' || k.code === 'Space' || k.code === 'Enter')) {
             ctx.characters.skipCinematic();
             return;
@@ -634,9 +765,15 @@ export function createUi(ctx: Ctx): UiImpl {
         });
         win.addEventListener('resize', () => {
           if (v) applyScreenClasses(v.root);
-          coinTargetAt = -99;
+          refreshCoinTarget();
         });
+        // Fonts and the first layout settle after boot: read the coin counter once more then
+        // (timers and resize run outside the frame loop; QA R2-27).
+        if (typeof win.setTimeout === 'function') win.setTimeout(refreshCoinTarget, 600);
+        const fonts = (doc as Document & { fonts?: { ready?: Promise<unknown> } }).fonts;
+        if (fonts && fonts.ready && typeof fonts.ready.then === 'function') fonts.ready.then(refreshCoinTarget, () => {});
       }
+      refreshCoinTarget();
       wire();
       tick10(0);
     },
@@ -649,8 +786,17 @@ export function createUi(ctx: Ctx): UiImpl {
       uiTime += d;
       acc10 += d;
       v.hud.frame(d);
-      v.banners.update(d);
-      v.toasts.setMaxVisible(v.banners.showing ? 1 : 3);
+      v.banners.update(d, revealLeft > 0);
+      // A full panel (or the blocking return card) opening clears the toasts released just before
+      // it, which used to sit over the hub header (QA R2-12). Toasts shown while it is open stay.
+      const fullUp = panels.any() || v.returnCard.blocking === true;
+      if (fullUp && !wasFullUp) v.toasts.clear();
+      wasFullUp = fullUp;
+      // Short or narrow screens: the toast row sits under the top HUD row, where a big banner and
+      // the rumble prompt also go, so toasts wait those out there; at most 2 at once (QA R2-12).
+      const small = shortScreen || narrowScreen;
+      const topBusy = v.banners.showing || (small && ctx.hazard.state === 'warning' && !ctx.player.atSurface);
+      v.toasts.setMaxVisible(small ? (topBusy ? 0 : 2) : topBusy ? 1 : 3);
       v.toasts.update(d);
       // Mechanic hints wait (and step back) while a surface line covers their slot (QA R1-13).
       v.mech.update(d, v.bubble.showingSurface);
@@ -659,9 +805,13 @@ export function createUi(ctx: Ctx): UiImpl {
         revealLeft -= d;
         if (revealLeft <= 0) v.root.classList.remove('is-reveal');
       }
-      const busyScreen = panels.any() || adBusy || cinematic;
+      if (geraldToastDue && revealLeft <= 0) {
+        geraldToastDue = false;
+        kit.toast('toast.gerald', undefined, 'epic');
+      }
+      const busyScreen = fullUp || adBusy || cinematic;
       v.cards.update(d, busyScreen || revealLeft > 0);
-      flushOvertakes(d, busyScreen);
+      flushOvertakes(d, busyScreen || revealLeft > 0);
       v.returnCard.update(d);
       v.hatch.update(d);
       if (grade.update(d)) {
@@ -709,6 +859,7 @@ export function createUi(ctx: Ctx): UiImpl {
       if (!v) return;
       v.busy.set(on);
       if (on) v.touch.releaseAll();
+      setInert(on);
     },
 
     setCaptureMode(on: boolean): void {

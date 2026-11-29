@@ -147,6 +147,8 @@ export interface GameEvents {
 
   // ---- characters (SPEC §11-12) --------------------------------------------------------------
   'inspector:say': { key: string; trigger: string; priority: boolean; params?: Record<string, string | number> };
+  /** The Inspector's line shown inside a discovery card (find / room), never in the bubble (QA R2-07). */
+  'inspector:card': { key: string; kind: 'find' | 'room'; id: number };
   'grade:stamped': { grade: Grade; verdictKey: string };
   'gerald:seen': Record<string, never>;
   'gerald:snore': { strength: number };

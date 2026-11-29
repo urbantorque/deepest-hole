@@ -92,7 +92,9 @@ font-weight:900;font-size:.95em;color:var(--ink);min-height:2.2em}
 .dh-board__rank{color:var(--accent)}
 .dh-board__chev{width:1em;height:1em;transition:transform .2s}
 .dh-board.is-collapsed .dh-board__chev{transform:rotate(-90deg)}
-.dh-board__rows{position:relative;height:calc(8 * var(--rowh));margin:0 .3em}
+.dh-board__rows{position:relative;height:calc(var(--n,8) * var(--rowh));margin:0 .3em}
+/* On the lawn: your row and your nemesis only, so the Museum and its plinths show (QA R2-31). */
+.dh-board.is-compact .dh-board__foot{display:none}
 .dh-board.is-collapsed .dh-board__rows,.dh-board.is-collapsed .dh-board__foot{display:none}
 .dh-brow{position:absolute;left:0;right:0;top:0;height:var(--rowh);display:flex;align-items:center;gap:.35em;padding:0 .35em;
 border-radius:8px;font-size:.95em;transform:translateY(calc(var(--i,0) * var(--rowh)));transition:transform .5s cubic-bezier(.2,.9,.3,1.15)}
@@ -159,6 +161,13 @@ transform-origin:center top}
 .dh-bubble.is-surface.dh-off{transform:translateX(-50%) translateY(-.5em) scale(.94)}
 .dh-ui.has-panel .dh-bubble.is-surface{top:auto;left:auto;bottom:calc(var(--pad) + var(--sab));right:calc(var(--pad) + var(--sar));transform:none;max-width:min(20em,34vw)}
 .dh-ui.has-panel .dh-bubble.is-surface.dh-off{transform:translateY(.5em) scale(.94)}
+/* Short screens (800x450, QA R2-09): beside the Inspector above the grass line, on the side away
+   from the miner. ui.ts sets --bx/--by (the corner nearest him) from render.worldToScreen. */
+.dh-ui.is-short:not(.has-panel) .dh-bubble.is-surface.is-anchored{left:auto;right:calc(100% - var(--bx));top:auto;bottom:calc(100% - var(--by));transform:none;
+transform-origin:right bottom;max-width:min(19em,calc(var(--bx) - var(--pad) - var(--sal)))}
+.dh-ui.is-short:not(.has-panel) .dh-bubble.is-surface.is-anchored.is-anchor-right{left:var(--bx);right:auto;transform-origin:left bottom;
+max-width:min(19em,calc(100% - var(--bx) - var(--pad) - var(--sar)))}
+.dh-ui.is-short:not(.has-panel) .dh-bubble.is-surface.is-anchored.dh-off{transform:translateY(.4em) scale(.94)}
 .dh-bubble.is-surface .dh-radio{width:2.8em;height:2.8em}
 .dh-bubble.is-surface .dh-radio::before{display:none}
 
@@ -239,9 +248,14 @@ text-shadow:none!important;-webkit-text-stroke:.05em var(--edge)}
 background:var(--panel-solid);border:.15em solid var(--edge);font-weight:900;text-align:center;box-shadow:0 .2em 0 rgba(0,0,0,.4);
 transform:translateY(calc(var(--slot,0) * 2.9em));transition:transform .25s cubic-bezier(.2,.9,.3,1.2),opacity .2s,visibility 0s}
 .dh-toast.dh-off{transform:translateY(calc(var(--slot,0) * 2.9em - .6em));transition:transform .2s,opacity .2s,visibility 0s .2s}
-.dh-ui.is-short .dh-toasts{width:min(30em,72vw)}
-.dh-ui.is-short .dh-toast{transform:translateY(calc(var(--slot,0) * 3.3em))}
-.dh-ui.is-short .dh-toast.dh-off{transform:translateY(calc(var(--slot,0) * 3.3em - .6em))}
+/* Short or narrow screens (800x450, 821x462; QA R2-12): under the top HUD row and between the left
+   column and the lift, so a toast never covers the event chip; back in the top band over a panel
+   (clear of its close button). Toasts wait out a big banner there (ui.ts). */
+.dh-ui.is-short .dh-toasts,.dh-ui.is-narrow .dh-toasts{top:calc(var(--pad) + var(--sat) + var(--tap) + .7em);
+width:max(13em,min(24em,calc(100% - 2 * (var(--pad) + var(--sal) + 16.5em + .45em))))}
+.dh-ui.is-short.has-panel .dh-toasts,.dh-ui.is-narrow.has-panel .dh-toasts{top:calc(var(--pad) + var(--sat))}
+.dh-ui.is-short .dh-toast{transform:translateY(calc(var(--slot,0) * 3.5em))}
+.dh-ui.is-short .dh-toast.dh-off{transform:translateY(calc(var(--slot,0) * 3.5em - .6em))}
 .dh-toast.t-good{background:#1f4a22;color:#d4ffc8}
 .dh-toast.t-epic{background:#3d1f63;color:#f1e2ff;box-shadow:0 0 0 .15em rgba(180,92,255,.6),0 .2em 0 rgba(0,0,0,.4)}
 .dh-toast.t-warn{background:#5a1d14;color:#ffd8d0}
@@ -304,6 +318,20 @@ transition:transform .3s cubic-bezier(.2,.9,.3,1.25),opacity .25s,visibility 0s}
 .dh-card.is-room .dh-card__body{font-family:"Segoe Print","Bradley Hand","Comic Sans MS",cursive;font-size:1.05em;color:#3b2a18}
 .dh-card.is-cert{background:#fff8e6;box-shadow:0 0 0 .2em #e0453a inset,0 .22em 0 rgba(0,0,0,.4)}
 .dh-card.is-cert .dh-card__title{color:#b52a20}
+/* The Inspector's reaction on find and room cards (QA R2-07): portrait, name, line. */
+.dh-card__say{grid-column:1/3;display:flex;align-items:flex-start;gap:.45em;margin-top:.25em;padding:.3em .5em .35em .35em;border-radius:10px;
+background:#fffaf0;border:.12em solid rgba(18,11,7,.45)}
+.dh-card__face{width:2.1em;height:2.1em;flex:none}
+.dh-card__face svg{border-radius:6px}
+.dh-card__saybody{min-width:0}
+.dh-card__who{display:block;font-size:.92em;font-weight:900;color:#3c6b8f;text-transform:uppercase;letter-spacing:.05em;line-height:1.1}
+.dh-card__sayline{display:block;font-size:.95em;font-weight:800;line-height:1.25;color:#2a1a0c;text-wrap:pretty}
+.dh-ui.is-short .dh-card__who{display:none}
+.dh-ui.is-short .dh-card__face{width:1.7em;height:1.7em}
+/* Short screens: a tighter strip (same font sizes), so a find card with his line still ends above
+   the ▲ float button on 800x450 touch (cards hang under the lift there; ▲ starts ~285 px down). */
+.dh-ui.is-short .dh-card__say{margin-top:.1em;padding:.2em .4em .25em .3em}
+.dh-ui.is-short .dh-card__sayline{line-height:1.15}
 .dh-card.is-epic{box-shadow:0 0 0 .2em rgba(180,92,255,.7),0 .22em 0 rgba(0,0,0,.4)}
 .dh-certstamp{grid-column:2;justify-self:end;margin-top:.1em;padding:.1em .5em;border:.16em solid #e0453a;border-radius:8px;color:#e0453a;font-weight:900;
 letter-spacing:.08em;transform:rotate(-8deg);font-size:.95em}
@@ -372,7 +400,9 @@ background:#1a110b;border:.13em solid var(--edge)}
 .dh-sellbox{display:flex;flex-direction:column;gap:.35em;padding:.55em;border-radius:10px;background:var(--panel-2);border:.13em solid var(--edge)}
 .dh-sellbox__row{display:flex;justify-content:space-between;gap:.4em;font-size:.95em;color:var(--ink-dim)}
 .dh-sellbox__row b{color:var(--ink)}
-.dh-sell{width:100%;min-height:calc(var(--tap) + .6em);font-size:1.2em}
+/* The label wraps inside the button on narrow hub columns (800x450: "Backpack empty", QA R2-22). */
+.dh-sell{width:100%;min-height:calc(var(--tap) + .6em);font-size:1.2em;white-space:normal;text-align:center;line-height:1.05;padding:.2em .5em}
+.dh-sell>span{min-width:0;overflow-wrap:break-word}
 .dh-sell .dh-ico{width:1.2em;height:1.2em}
 .dh-offer{display:flex;flex-direction:column;gap:.4em;padding:.55em;border-radius:10px;background:#3a2c08;border:.13em solid var(--edge)}
 .dh-offer__title{display:flex;align-items:center;gap:.35em;font-weight:900;color:#ffe08a}

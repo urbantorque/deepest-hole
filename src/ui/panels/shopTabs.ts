@@ -132,10 +132,15 @@ export class ToolsTab implements HubTab {
     const items = ctx.economy.shopItems();
     const v = itemOf(items, 'tool');
     const nameKey = v ? v.nameKey : '';
+    const level = v ? v.level : 0;
     if (ctx.economy.buy('tool')) {
       this.heroBump.play();
       this.onBought();
-      if (ctx.state.tool.tier * 100 + ctx.state.tool.level !== before && nameKey) this.kit.toast('toast.bought', { item: t(nameKey) }, 'good');
+      // A level step names the step ("Pickaxe +1!"), not the tool you already own (QA R2-37).
+      if (ctx.state.tool.tier * 100 + ctx.state.tool.level !== before && nameKey) {
+        if (level > 0) this.kit.toast('toast.boughtLevel', { item: t(nameKey), level }, 'good');
+        else this.kit.toast('toast.bought', { item: t(nameKey) }, 'good');
+      }
     } else this.kit.toast('toast.notEnoughCoins', undefined, 'warn');
     this.sig = '';
     this.refresh();

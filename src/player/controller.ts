@@ -24,15 +24,26 @@
  * arrival can never start a new shaft at the sell stand, lose the sale or move the return point.
  * A failsafe releases it if no hub opens (PLAYER_TUNING.arrivalHoldMaxS of simulated time).
  *
+ * Lawn dig (QA R2-03): after the hold, dig-down input on the lawn (Space, the dig key, a click or
+ * hold below the miner) never starts a second shaft while a return point exists: over the shaft
+ * that leads to it the miner drops in when falling is no slower than the lift (a fresh hole, a
+ * shallow shaft), otherwise, and anywhere else, it is rideDown() (the hub's Ride down). Only a
+ * lawn with no open shaft (a fresh field, after a rebirth) digs a new hole. The lift key on the
+ * lawn is rideDown() too.
+ *
+ * Buried Rooms (QA R2-02): arriving in any open cell of a room takes all of that room's loot
+ * (world/roomLoot.ts), whichever column the miner came in by.
+ *
  * state.player.{x,y} always holds the last settled cell (saved); rides update it on arrival.
  * Zero allocation per step: payload objects and scratch values are reused.
  */
 import type { Ctx } from '../core/context';
-import type { LiftView, PlayerApi, PlayerMode } from '../core/contracts';
+import { emptyCell, type LiftView, type PlayerApi, type PlayerMode } from '../core/contracts';
 import type { GameEvents } from '../core/events';
 import { DIG_MAX_X, DIG_MIN_X, SPAWN_X, SURFACE_LAYOUT, SURFACE_Y, depthOfRow, layerOfRow } from '../core/field';
 import { LAYER, type RarityId } from '../core/ids';
 import { newTrip, type GameState } from '../core/state';
+import { collectRoomLoot } from '../world/roomLoot';
 import { DepthTracker } from './depth';
 import { DIG_INVALID, Digger } from './digging';
 import { LiftRide } from './lift';
@@ -106,6 +117,7 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
   const shovedEv: GameEvents['player:shoved'] = { fromX: 0, toX: 0, y: 0 };
   const floatEv: GameEvents['void:float'] = { x: 0, y: 0 };
   const digStartEv: GameEvents['player:digStart'] = {};
+  const lootScratch = emptyCell();
 
   /** Adopt state.player (factory + whenever ctx.state is replaced). No other systems touched. */
   function adoptPosition(st: GameState): void {
@@ -190,6 +202,8 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
     movedEv.x = x;
     movedEv.y = y;
     ctx.bus.emit('player:moved', movedEv);
+    // QA R2-02: inside a Buried Room the miner takes all of its loot, whichever column they came in by.
+    if (y >= 0) collectRoomLoot(ctx.world, x, y, lootScratch);
   }
 
   function finishMoveNow(): void {
@@ -289,16 +303,25 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
 
     if (down) {
       const ty = y + 1;
+      // QA R2-03: on the lawn, dig input never starts a second shaft while there is a return point.
+      // Standing right over the shaft that leads to it, the miner drops in (the hole they just dug
+      // from a fresh lawn, or a shallow shaft) when the fall is no slower than the lift ride;
+      // otherwise, and anywhere else, it is the hub's Ride down (walk to the shaft, ride to the
+      // deepest point). Only a lawn with no open shaft at all (a fresh field, after a rebirth) digs
+      // a new hole.
+      if (surface && resolveReturn()) {
+        const dropS = (rideTargetY - y) / b.movement.fallCellsPerS;
+        if (rideTargetX === x && !world.isSolid(x, ty) && openRunBottom(x) === rideTargetY && dropS <= rideDuration(depthOfRow(rideTargetY))) {
+          // Dropping back into your own shaft: the trip starts where you land (Hole Grade depth gained).
+          leaveSurface(depthOfRow(rideTargetY), false);
+          digger.release();
+          return startMove(x, ty, fallSpeed(ty), budget, 'fall');
+        }
+        if (api.rideDown()) return -1;
+      }
       if (world.isSolid(x, ty)) {
         if (surface) leaveSurface(0, false);
         if (doDig(x, ty, budget)) return -1;
-      } else if (surface) {
-        // Dropping back into your own shaft: the trip starts where you land (Hole Grade depth gained).
-        let ly = ty;
-        while (ly + 1 < PLAYER_TUNING.maxColumnScanRows && !world.isSolid(x, ly + 1)) ly++;
-        leaveSurface(depthOfRow(ly), false);
-        digger.release();
-        return startMove(x, ty, fallSpeed(ty), budget, 'fall');
       }
     }
 

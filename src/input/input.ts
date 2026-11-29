@@ -8,6 +8,11 @@
  *    means (adjacent block below/left/right, else the direction it points).
  *  - Touch (canvas): hold anywhere on the playfield → digDown. preventDefault on touch events
  *    (no pinch / double-tap zoom, no emulated mouse). Virtual buttons from Lane D: setVirtual().
+ *  - isTouch (touch controls and touch hint wording): on CrazyGames the SDK's device type decides it
+ *    at boot and a touch never flips it (QA R2-23: a touchscreen laptop the SDK calls a desktop
+ *    keeps desktop controls and A/D wording; touching the playfield still digs). With no reported
+ *    type: coarse pointer or detected mobile/tablet, and the first real touch. The wording follows
+ *    the controls on purpose: touch hints name the ◀ ▶ ▲ buttons, which only exist in touch mode.
  *  - Wheel (window, passive: false): preventDefault so the page never scrolls, except inside a
  *    scrollable DOM panel (journal lists). Context menu disabled on the canvas.
  *  - ↑ / W: in the Void it only floats (held); elsewhere a press also calls the lift (edge).
@@ -42,7 +47,14 @@ interface KeyLike {
   ctrlKey?: boolean;
   metaKey?: boolean;
   altKey?: boolean;
+  target?: unknown;
   preventDefault(): void;
+}
+
+/** The key event targets a <button> (one of the UI's own controls has keyboard focus). */
+function isButtonTarget(t: unknown): boolean {
+  const tag = (t as { tagName?: unknown } | null)?.tagName;
+  return typeof tag === 'string' && tag.toUpperCase() === 'BUTTON';
 }
 
 interface PointerLike {
@@ -108,6 +120,8 @@ export function createInput(ctx: Ctx, env: InputEnv = {}): InputImpl {
   let vUp = false;
   let vDig = false;
   let isTouch = false;
+  /** The platform reported a device type: isTouch is fixed by it and a touch never flips it. */
+  let deviceLocked = false;
   let sawTouchEvents = false;
   let lastActivityS = 0;
   let canvasEl: CanvasLike | null = null;
@@ -115,6 +129,23 @@ export function createInput(ctx: Ctx, env: InputEnv = {}): InputImpl {
 
   function activity(): void {
     lastActivityS = ctx.clock.gameS;
+  }
+
+  /** The platform's own device type (CrazyGames systemInfo), or null when it reports none. */
+  function sdkDeviceType(): 'desktop' | 'tablet' | 'mobile' | null {
+    try {
+      const p = ctx.platform;
+      const fn = p ? p.sdkDeviceType : undefined;
+      const t = typeof fn === 'function' ? fn.call(p) : null;
+      return t === 'desktop' || t === 'tablet' || t === 'mobile' ? t : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** A real touch arrived: touch wording and controls, unless the platform's device type decided. */
+  function sawTouch(): void {
+    if (!deviceLocked) isTouch = true;
   }
 
   function unlockAudio(): void {
@@ -150,7 +181,11 @@ export function createInput(ctx: Ctx, env: InputEnv = {}): InputImpl {
   // ---- keyboard ----------------------------------------------------------------------------
   function onKeyDown(e: KeyLike): void {
     const bit = keyBit(e.code, e.key);
-    if (bit & MASK_PREVENT) e.preventDefault();
+    // While gameplay is blocked (hub, cave-in, hatch, return card) a focused dialog button keeps
+    // its native Space activation: a cancelled Space keydown never clicks on keyup (lead review of
+    // QA R2-11). During play the default is always cancelled, so a button left focused by a mouse
+    // click (the sound toggle) is never pressed by the dig key.
+    if (bit & MASK_PREVENT && (enabled || !isButtonTarget(e.target))) e.preventDefault();
     if (!enabled || e.ctrlKey || e.metaKey || e.altKey) return;
     activity();
     if (!bit) return;
@@ -174,7 +209,7 @@ export function createInput(ctx: Ctx, env: InputEnv = {}): InputImpl {
     if (e.pointerType === 'touch') {
       // Browsers without touch events (e.g. Firefox desktop touchscreens) only send pointers.
       if (!sawTouchEvents) {
-        isTouch = true;
+        sawTouch();
         touches.add(100000 + id);
         activity();
         unlockAudio();
@@ -218,7 +253,7 @@ export function createInput(ctx: Ctx, env: InputEnv = {}): InputImpl {
   // ---- touch -------------------------------------------------------------------------------
   function onTouchStart(e: TouchLike): void {
     sawTouchEvents = true;
-    isTouch = true;
+    sawTouch();
     if (e.cancelable !== false) e.preventDefault();
     if (!enabled) return;
     const list = e.changedTouches;
@@ -271,16 +306,24 @@ export function createInput(ctx: Ctx, env: InputEnv = {}): InputImpl {
       canvasEl = cv;
       if (cv.style) cv.style.touchAction = 'none';
 
-      // Touch device? (CrazyGames device type, coarse pointer); also flips on the first touch.
-      let device: string = 'desktop';
-      try {
-        device = ctx.platform ? ctx.platform.deviceType() : 'desktop';
-      } catch {
-        device = 'desktop';
+      // Touch device? On CrazyGames the SDK's device type decides, once, at boot (technical
+      // requirements: rely on the system info, not touch detection; QA R2-23). Without one (mock,
+      // or an SDK that reports none): coarse pointer or detected device, and the first touch.
+      const reported = sdkDeviceType();
+      if (reported !== null) {
+        deviceLocked = true;
+        isTouch = reported === 'mobile' || reported === 'tablet';
+      } else {
+        let device: string = 'desktop';
+        try {
+          device = ctx.platform ? ctx.platform.deviceType() : 'desktop';
+        } catch {
+          device = 'desktop';
+        }
+        const mm = (globalThis as { matchMedia?: (q: string) => { matches: boolean } }).matchMedia;
+        const coarse = typeof mm === 'function' ? mm('(pointer: coarse)').matches : false;
+        isTouch = isTouch || coarse || device === 'mobile' || device === 'tablet';
       }
-      const mm = (globalThis as { matchMedia?: (q: string) => { matches: boolean } }).matchMedia;
-      const coarse = typeof mm === 'function' ? mm('(pointer: coarse)').matches : false;
-      isTouch = isTouch || coarse || device === 'mobile' || device === 'tablet';
 
       const active: AddEventListenerOptions = { passive: false };
       on(win, 'keydown', (e) => onKeyDown(e as unknown as KeyLike), active);

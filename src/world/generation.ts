@@ -15,17 +15,22 @@
  *   7. the layer's signature mechanic block (§3.1), only in its layer, never in rows 0..1
  *      (the spawn-column vein below wins over the random worm / pot / gas / phase roll)
  *   8. ore roll (8%; walls x wallOreMult; Topsoil and the FTUE dense rows richer; P2 wall seams
- *      always hold ore; the spawn-column vein always holds ore)
+ *      always hold ore; the spawn-column vein and its side band always hold ore)
  * Worm / Pot / Gas / Frost / Phase / Find / Fossil / Egg / room cells carry no ore.
  * Fault cells roll ore normally (chains collect it); Crystal cells always carry ore.
  *
  * Spawn-column vein (QA R1-01): below the FTUE rows, column SPAWN_X holds one guaranteed ore in
  * every window of BALANCE.world.spawnVein.everyByLayer[layer] rows (layer-aligned windows, hashed
  * row), on top of the normal 8% roll. A player who just holds Space, as the game teaches, keeps
- * filling the backpack at a steady rate; the rest of the field keeps its ~8% (walls richer).
+ * filling the backpack at a steady rate.
+ * Side band (QA R2-01): the other player-lane columns within spawnVein.bandCols of SPAWN_X get a
+ * vein of their own (sideEveryByLayer, a hashed row per column and window) from
+ * spawnVein.sideFromRow (a few rows into Clay) down, so a player who steps one or two columns
+ * over, for gems, rooms or the hint, still has a paying loop. Walls and the rival lanes keep the
+ * plain roll (~8%, walls richer).
  */
 import type { CellInfo } from '../core/contracts';
-import { FIELD_COLS, SPAWN_X, isDiggable, isEdgeX, isWallX, layerOfRow, layerStartRow } from '../core/field';
+import { FIELD_COLS, PLAYER_X0, PLAYER_X1, SPAWN_X, isDiggable, isEdgeX, isWallX, layerOfRow, layerStartRow } from '../core/field';
 import { LAYER, RARITY, SPECIAL, type LayerId } from '../core/ids';
 import { hash01, hash4, weightedPick } from '../core/rng';
 import { BALANCE } from '../config/balance';
@@ -49,6 +54,7 @@ const SALT_SPECIAL = 0x5e01;
 const SALT_CLUSTER = 0xc1a5;
 const SALT_CLUSTER_CELL = 0xc1a6;
 const SALT_VEIN = 0x7e17;
+const SALT_VEIN_SIDE = 0x7e18;
 
 /** No random mechanic blocks in the first rows (SPEC §13: a calm first few seconds). */
 export const NO_SPECIAL_ROWS = 2;
@@ -77,20 +83,44 @@ export function isSeamRow(seed: number, y: number): boolean {
 }
 
 /**
- * True if row y of the spawn column (x = SPAWN_X) is the guaranteed-ore row of its vein window
- * (QA R1-01). Windows are `everyByLayer[layer]` rows, aligned to the layer's first row; the
- * guaranteed row inside each window is hashed from (seed, window, layer). 0 = no vein in that
- * layer. The FTUE rows (0..ftueLastRow) are decided by the FTUE table instead (generateCell).
+ * Vein window length (rows) of column x in `layer`, 0 = no vein there (QA R1-01, R2-01):
+ * `everyByLayer` for the spawn column, `sideEveryByLayer` for the other player-lane columns within
+ * `bandCols` of it (from row `sideFromRow` down, see isVeinCell). Walls and rival lanes never
+ * carry the vein.
  */
-export function isSpawnVeinRow(seed: number, y: number): boolean {
+export function veinEveryAt(x: number, layer: LayerId): number {
+  const v = BALANCE.world.spawnVein;
+  if (x === SPAWN_X) return v.everyByLayer[layer] | 0;
+  if (x < PLAYER_X0 || x > PLAYER_X1) return 0;
+  const d = x < SPAWN_X ? SPAWN_X - x : x - SPAWN_X;
+  if (d > (v.bandCols | 0)) return 0;
+  return v.sideEveryByLayer[layer] | 0;
+}
+
+/**
+ * True if (x, y) is the guaranteed-ore cell of its column's vein window. Windows are
+ * veinEveryAt(x, layer) rows, aligned to the layer's first row; the guaranteed row inside each
+ * window is hashed from (seed, window, layer), with the column mixed in for the side band so the
+ * band's columns never line up into a solid ore row. The spawn column keeps its R1-01 pattern;
+ * the side band starts at spawnVein.sideFromRow (its first window there may be cut short).
+ * The FTUE rows of the spawn column (0..ftueLastRow) are decided by the FTUE table (generateCell).
+ */
+export function isVeinCell(seed: number, x: number, y: number): boolean {
   if (y < 0) return false;
+  if (x !== SPAWN_X && y < BALANCE.world.spawnVein.sideFromRow) return false;
   const layer = layerOfRow(y);
-  const w = BALANCE.world.spawnVein.everyByLayer[layer] | 0;
+  const w = veinEveryAt(x, layer);
   if (w <= 0) return false;
   if (w === 1) return true;
   const rel = y - layerStartRow(layer);
   const k = Math.floor(rel / w);
-  return rel - k * w === hash4(seed, k, layer, SALT_VEIN) % w;
+  const h = x === SPAWN_X ? hash4(seed, k, layer, SALT_VEIN) : hash4(seed, k, layer * 64 + x, SALT_VEIN_SIDE);
+  return rel - k * w === h % w;
+}
+
+/** True if row y of the spawn column (x = SPAWN_X) is the guaranteed-ore row of its vein window. */
+export function isSpawnVeinRow(seed: number, y: number): boolean {
+  return isVeinCell(seed, SPAWN_X, y);
 }
 
 /** Effective HP: layer HP x wall mult x Void growth (+10% per 50 m below the Void start, stepwise). */
@@ -264,8 +294,9 @@ export function generateCell(seed: number, x: number, y: number, out: CellInfo):
     return out;
   }
 
-  // Spawn-column vein (QA R1-01): guaranteed ore; wins over the random no-ore mechanic blocks.
-  const vein = x === SPAWN_X && isSpawnVeinRow(seed, y);
+  // Spawn-column vein and its side band (QA R1-01, R2-01): guaranteed ore; wins over the random
+  // no-ore mechanic blocks.
+  const vein = isVeinCell(seed, x, y);
 
   // 7: signature mechanic blocks, only in their own layer (SPEC §3.1).
   if (y >= NO_SPECIAL_ROWS) {

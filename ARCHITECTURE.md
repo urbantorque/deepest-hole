@@ -101,6 +101,7 @@ Full payload types: `src/core/events.ts`. Emitters may reuse payload objects; li
 | `egg:*`, `hatch:start`, `pet:*`, `offline:*` | C (main emits `offline:earnings` at boot) | D (panels, hatch overlay, return card), F (pet models, lines) |
 | `find:found`, `fossil:*`, `room:chest`, `certificate` | F museum / inspector | D (cards), C save, A (plinth glow) |
 | `inspector:say` | F | D (bubble) |
+| `inspector:card` | F (a find or room card claims its Inspector line) | D (the line shows inside the card, never the bubble) |
 | `gerald:*`, `rebirth:*` | F (`rebirth:request` is emitted by D's Rebirth tab) | D, A, E, C |
 | `rival:overtake` | E | D (toast), F (line) |
 | `event:start/end`, `wendy:start/end` | E | A (tint, particles, camera pan), D (chip, sting), F (Wendy model, line) |
@@ -127,7 +128,13 @@ Mutation roll: Rainbow 0.1% → Golden 1% → (Crystal Rain active) Crystal 20%.
 → `surface:arrived{trip summary}` → F `grade:stamped` → D stamp (~1.6 s) → `grade:done` → E midgame if
 eligible (session > 3 min, ≥ 1 full trip, no revive offered and no rewarded watched this trip) →
 `surface:ready` → D opens the hub (full panel). Leaving: hub "Ride down" → `player.rideDown()`, or
-digging down from the surface → B emits `surface:left` and resets `state.trip = newTrip(depth)`.
+dig input on the lawn → B emits `surface:left` and resets `state.trip = newTrip(depth)`. While a return point
+exists, lawn dig input is Ride down (over the return shaft the miner drops in when the fall is no slower than
+the ride); only a lawn with no open shaft (fresh field, after a rebirth) digs a new hole (QA R2-03).
+
+**Room loot** (A world + B player): when the miner stands in any open cell of a Buried Room,
+`collectRoomLoot` (src/world/roomLoot.ts) breaks every loot cell of that room still in the rock through
+`world.breakCell(…, 'dig')`, so the usual `room:chest` / `egg:found` / `fossil:found` listeners pay it once.
 
 **Trip stats** (`state.trip`): B resets on leaving the surface and tracks `maxDepth`; C adds
 `oreValue`; F adds `finds`; B hazard sets `reviveOffered`; E sets `rewardedWatched`.
@@ -135,14 +142,18 @@ digging down from the surface → B emits `surface:left` and resets `state.trip 
 **Rewarded ad** (E): `ads.requestRewarded(p, onReward, onNoReward)` → `gameplay.block('ad')`,
 `ui.setAdBusy(true)` → `platform.requestAd('rewarded', …)` → `adStarted`: `audio.setAdMuted(true)` →
 `adFinished`: unmute, unblock, `onReward()` + `reward:granted` (UI plays a reward animation) →
-`adError`: unmute, unblock, no reward, toast `ads.noAd`, hide ad buttons (`ads:hiddenChanged {hidden, until, reason}`):
-10 min for most codes, for the whole session on `adsDisabled` (Basic Launch), and while `hasAdblock()` is true.
+`adError`: unmute, unblock, no reward, toast by code (`ads.noAd` for transient codes, `ads.noAdSession` for
+`adsDisabled`, `ads.noAdBlock` for adblock), hide ad buttons (`ads:hiddenChanged {hidden, until, reason}`):
+10 min for most codes, for the whole session on `adsDisabled` (Basic Launch; a midgame `adsDisabled` too unless
+`platform.isOfflineMode()`), and while `hasAdblock()` is true. `onReward` may return `false` for "nothing granted"
+(no reward animation, no cooldown).
 There is no start watchdog: the game stays blocked until `adFinished`/`adError`, with one 120 s safety
 timeout (`BALANCE.ads.playWatchdogS`, re-armed on `adStarted`); late callbacks are still honoured (a late
 `adFinished` grants once). `ads.hiddenReason` (`adblock` | `disabled` | `error`) picks the inline notice text.
 MockPlatform without the SDK reports `adsUnavailable()`, so no rewarded button shows from boot.
 UI only shows a rewarded button when `ads.rewardedVisible(p)`; the coin/decline option beside it has
-identical size and style and is always present.
+identical size and style and is always present. While the ride overlay offers the rewarded Skip, the gate
+sends `gameplayStop` through an SDK-only hold (`gameplay.sdkHold('ride')`) without pausing the sim.
 
 **Cave-in** (B hazard): rumble warning 3 s (`rumble:start`) → lift called in time → `rumble:escaped`;
 else Guard ready → `pets.consumeGuard()` → `cavein{guard:true}` + `cavein:resolved{guard}`; else
@@ -156,10 +167,9 @@ else Guard ready → `pets.consumeGuard()` → `cavein{guard:true}` + `cavein:re
 
 **Offline** (main + C + E): at boot, `awayS = clamp(now − lastSeen, 0, economy.offlineCapS())`
 (clock rollback → 0) → `coins = economy.offlineEarnings(awayS)`, `passed = rivals.advanceOffline(awayS)`
-→ `offline:earnings` → D return card ([Collect] / [▶ ×2], auto-collect after 15 s or on digging).
-The ×2 is only offered while the player is still idle on the lawn (`ads.rewardedVisible('offlineDouble')`),
-and `src/platform/session.ts` holds the first `gameplay.begin()` (SDK `gameplayStart`) while it is on offer
-(capped at 20 s), so a rewarded button never sits on an active gameplay screen.
+→ `offline:earnings` → D return card ([Collect] / [▶ ×2], auto-collect after 15 s, or a dig key, a playfield
+press or Esc collects). The card blocks while open (`gameplay.block('panel:return')`: sim paused, SDK
+`gameplayStop`), so its rewarded ×2 never sits on an active gameplay screen; either button closes it (QA R2-11).
 C updates `state.lastSeen` on every save. **Payout:** D emits `offline:collected {coins (already doubled), doubled}` and C adds the coins on that event; the UI never calls `addCoins` for the return card.
 
 ## 6. Platform (SPEC §16)
@@ -171,7 +181,9 @@ Verified against docs.crazygames.com (see DECISIONS.md): `environment`, `user.sy
 `adError` receives `{ code, message }` (`adsDisabled`, `unfilled`, `adblock`, `adCooldown`, `other`);
 `game.settings.muteAudio` must be respected and wins over the in-game toggle.
 `GameplayApi` is the idempotent gate around `gameplayStart`/`gameplayStop` (reason set; never two
-starts or two stops in a row). `src/platform/session.ts` (driven by main.ts) decides when gameplay first
+starts or two stops in a row). Block reasons pause the sim and stop SDK gameplay; SDK-only holds
+(`sdkHold`/`sdkRelease`, used by the ride Skip offer) stop SDK gameplay without pausing the sim.
+When the SDK reports `user.systemInfo.device.type`, it decides touch controls once at boot. `src/platform/session.ts` (driven by main.ts) decides when gameplay first
 starts and handles page visibility: a plain tab hide calls nothing (per the SDK docs); a hide during the
 rebirth cinematic blocks a `hidden` reason and skips the cinematic so the rebirth is applied before the save.
 

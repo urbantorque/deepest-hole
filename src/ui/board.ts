@@ -4,6 +4,10 @@
  * avatar (or "You"), crew badges so rivals read as computer crews (never "online"), a nemesis
  * marker, animated row swaps (rows slide via a CSS transform on --i), record depth and rebirths.
  * Collapsible (collapsed by default on short touch screens).
+ * Compact at the surface (QA R2-31: at 1280x720 the full board hid the Museum and its plinths):
+ * on the lawn it shows only your row and your nemesis (or the crew just ahead or behind), with
+ * their real ranks; underground the whole race is back. Pressing the header while compact (or
+ * collapsed) shows the full board until you leave the lawn; pressing it again collapses it.
  * Built once: 8 row nodes keyed by row id; updates at the HUD rate write only what changed.
  */
 import type { Ctx } from '../core/context';
@@ -54,6 +58,14 @@ export class Board {
   private readonly rebTxt: TextSlot;
   private readonly badgeOf = new Map<string, string>();
   private collapsed = false;
+  /** Surface mode: only your row and the nemesis (set by ui.ts each HUD tick). */
+  private compact = false;
+  /** The player opened the full board on the lawn (until compact mode ends). */
+  private expandedHere = false;
+  private readonly compactFlag: Flag;
+  private readonly rowsN: VarSlot;
+  /** Row index (into rows()) shown in compact mode, by rank order; reused. */
+  private readonly show: boolean[] = [];
   private lastRank = -1;
   private lastTotal = -1;
   private lastRecord = -1;
@@ -91,7 +103,12 @@ export class Board {
     add(head, chev, title, rank);
     head.addEventListener('click', (ev: Event) => {
       unlock();
-      this.setCollapsed(!this.collapsed);
+      if (this.collapsed) {
+        this.setCollapsed(false);
+        if (this.compact) this.expandedHere = true; // asked to see the board: all of it
+      } else if (this.compact && !this.expandedHere) this.expandedHere = true;
+      else this.setCollapsed(true);
+      this.update();
       if ((ev as MouseEvent).detail > 0 && typeof head.blur === 'function') head.blur();
     });
     const rows = h(doc, 'div', 'dh-board__rows');
@@ -146,6 +163,7 @@ export class Board {
       this.nodes.push(node);
       this.order.push(0);
       this.placed.push(false);
+      this.show.push(true);
     }
     const foot = h(doc, 'div', 'dh-board__foot');
     const rec = h(doc, 'span');
@@ -156,15 +174,41 @@ export class Board {
     this.rankTxt = new TextSlot(rank);
     this.recordTxt = new TextSlot(rec);
     this.rebTxt = new TextSlot(rb);
+    this.compactFlag = new Flag(this.el, 'is-compact');
+    this.rowsN = new VarSlot(rows, '--n');
+    this.rowsN.set(ROWS);
     this.setCollapsed(collapsedByDefault);
+  }
+
+  /** Surface mode on or off (ui.ts, HUD rate). Leaving the lawn forgets a manual expand. */
+  setCompact(on: boolean): void {
+    if (!on) this.expandedHere = false;
+    this.compact = on;
+  }
+
+  /** Compact rows are showing right now (tests). */
+  get isCompact(): boolean {
+    return this.compact && !this.expandedHere;
   }
 
   setCollapsed(on: boolean): void {
     this.collapsed = on;
     this.el.classList.toggle('is-collapsed', on);
-    if (this.head) this.head.setAttribute('aria-expanded', on ? 'false' : 'true');
+    this.syncExpanded();
   }
   private head: HTMLButtonElement | null = null;
+  private ariaExpanded = '';
+
+  /**
+   * aria-expanded is "true" only while the full board shows: collapsed and the 2-row compact lawn
+   * view both read as "false", so the press from compact to full is announced (lead review).
+   */
+  private syncExpanded(): void {
+    const v = !this.collapsed && !(this.compact && !this.expandedHere) ? 'true' : 'false';
+    if (!this.head || v === this.ariaExpanded) return;
+    this.ariaExpanded = v;
+    this.head.setAttribute('aria-expanded', v);
+  }
 
   /** Node index for a row id (assigned on first sight), or -1 when all 8 are taken. */
   private node(id: number): number {
@@ -199,15 +243,42 @@ export class Board {
       this.order[j] = i;
     }
     for (let i = 0; i < ROWS; i++) this.placed[i] = false;
+    // Compact (lawn): your row plus the nemesis, or the crew just ahead (just behind when you lead).
+    const compact = this.compact && !this.expandedHere;
+    this.compactFlag.set(compact);
+    this.syncExpanded();
+    let shown = n;
+    if (compact) {
+      let pr = -1;
+      let nr = -1;
+      for (let r = 0; r < n; r++) {
+        const row = rows[this.order[r]];
+        if (row.isPlayer) pr = r;
+        else if (row.isNemesis && nr < 0) nr = r;
+      }
+      const other = nr >= 0 ? nr : pr > 0 ? pr - 1 : pr + 1 < n ? pr + 1 : -1;
+      shown = 0;
+      for (let r = 0; r < n; r++) {
+        this.show[r] = pr < 0 || r === pr || r === other;
+        if (this.show[r]) shown++;
+      }
+    }
+    this.rowsN.set(compact ? Math.max(1, shown) : ROWS);
     let myRank = 0;
+    let slot = 0;
     for (let r = 0; r < n; r++) {
       const row = rows[this.order[r]];
+      if (compact && !this.show[r]) {
+        if (row.isPlayer) myRank = r + 1;
+        continue;
+      }
       const idx = this.node(row.isPlayer ? -1 : row.id);
       if (idx < 0) continue;
       const nd = this.nodes[idx];
       this.placed[idx] = true;
       nd.vis.set(true);
-      nd.pos.set(r);
+      nd.pos.set(compact ? slot : r);
+      slot++;
       nd.rank.set(r + 1);
       nd.depth.set(Math.floor(row.depth));
       nd.you.set(row.isPlayer);

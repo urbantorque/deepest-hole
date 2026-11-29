@@ -12,9 +12,10 @@
  * template-relative cell positions, behind the cut plane; they never affect cells.
  * Rooms are centred in the 9-column diggable area: x0 = DIG_MIN_X + 1, so template column 3 is the
  * spawn column (x = SPAWN_X = 25) a player falls down while holding Space.
- * Loot goes in that column (QA R1-03): the player breaks the ceiling, falls through the room and
- * lands ON the chest / egg (and the Dino Nest's fossil hangs from the ceiling right below the hole
- * they dig in), so holding Space alone digs every room's loot. Never put loot off column 3.
+ * Loot (QA R1-03, R2-02): the miner takes all of a room's loot as soon as they stand in any open
+ * cell of the room (src/world/roomLoot.ts), whichever column they came in by, so loot can sit
+ * anywhere inside the footprint. It stays in column 3 (right under the hole a hold-Space player
+ * digs) so it reads as found where it lies.
  * `p1` rooms ship in P1; the rest are P2 (not placed unless `enabled`).
  * Every room has a 'note' prop (SPEC §10.3: each room has a scrawled note); its text is
  * `room.<key>.note`. Props sit inside the footprint, never on a shell ('#') cell.

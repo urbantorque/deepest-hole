@@ -31,6 +31,39 @@ const PLINTH_ROW_Z = [SURFACE_LAYOUT.plinths.z, SURFACE_LAYOUT.plinths.z - 0.55]
 const SURFACE_CAM_Y = -26;
 /** Room props are shown while the camera is within this many rows of the room. */
 const ROOM_NEAR_ROWS = 28;
+/**
+ * QA R2-30: Buried Room props are pressed into the back of the room, z in [ROOM_PROP_BACK_Z,
+ * ROOM_PROP_FRONT_Z], behind the miner (his body reaches z -0.2 at most when turned) and his pets,
+ * so a miner falling through a room always reads in front of the hut or the rowboat. Only depth
+ * changes: the props keep their size, shading (normals untouched) and depth testing, so nothing
+ * hides them that did not before. The room's back wall is at z -0.5 (render/mesher BACK_Z).
+ */
+export const ROOM_PROP_BACK_Z = -0.495;
+export const ROOM_PROP_FRONT_Z = -0.26;
+/**
+ * Every prop as built (models.ts) lies inside this depth range: the hut roof reaches -0.54, the
+ * nest's front twigs 0.303. The press is then a pure affine squash; the clamp in roomPropZ is only
+ * a guard, because clamped parts would land on one plane and z-fight (tests/f-museum checks it).
+ */
+export const PROP_MODEL_BACK_Z = -0.56;
+export const PROP_MODEL_FRONT_Z = 0.32;
+
+/** Map a prop vertex depth into the back of the room (monotonic, clamped). */
+export function roomPropZ(z: number): number {
+  const t = (z - PROP_MODEL_BACK_Z) / (PROP_MODEL_FRONT_Z - PROP_MODEL_BACK_Z);
+  const c = t < 0 ? 0 : t > 1 ? 1 : t;
+  return ROOM_PROP_BACK_Z + c * (ROOM_PROP_FRONT_Z - ROOM_PROP_BACK_Z);
+}
+
+/** Press a built room-prop geometry into the back of the room (QA R2-30). */
+function pressBack(g: BufferGeometry): BufferGeometry {
+  const p = g.getAttribute('position');
+  const a = p.array as Float32Array;
+  for (let i = 2; i < a.length; i += 3) a[i] = roomPropZ(a[i]);
+  p.needsUpdate = true;
+  g.computeBoundingSphere();
+  return g;
+}
 
 export interface MuseumRender {
   readonly group: Group;
@@ -273,13 +306,13 @@ export function createMuseumRender(ctx: Ctx, opts: { idle?: MuseumIdle | null } 
     }
     const rm: RoomMesh = { roomId: pl.roomId, y0: pl.y0, h: pl.h, mesh: null, glow: null };
     if (b.vertexCount > 0) {
-      rm.mesh = new Mesh(b.build(), mat);
+      rm.mesh = new Mesh(pressBack(b.build()), mat);
       rm.mesh.name = 'room-props-' + pl.roomId;
       rm.mesh.matrixAutoUpdate = false;
       roomsGroup.add(rm.mesh);
     }
     if (g.vertexCount > 0) {
-      rm.glow = new Mesh(g.build(), glowMat);
+      rm.glow = new Mesh(pressBack(g.build()), glowMat);
       rm.glow.name = 'room-glow-' + pl.roomId;
       rm.glow.matrixAutoUpdate = false;
       roomsGroup.add(rm.glow);

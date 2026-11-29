@@ -3,7 +3,10 @@
  * against docs.crazygames.com (DECISIONS.md, Phase 0): `environment`, `user.systemInfo` and
  * `user.isUserAccountAvailable` are properties; `data.*` is synchronous; `adError` receives
  * `{ code, message }` with codes adsDisabled | unfilled | adblock | adCooldown | other;
- * `game.settings.muteAudio` + `game.addSettingsChangeListener` carry the platform mute.
+ * `game.settings.muteAudio` + `game.addSettingsChangeListener` carry the platform mute;
+ * `game.isOfflineMode` marks the CrazyGames app's downloaded copy. Re-checked in Phase 4 round 2
+ * (QA R2-04): no property tells in advance that ads are off (Basic Launch, Kids mode); that only
+ * arrives as an adError with code 'adsDisabled'.
  * Every member is optional-ish on purpose: the wrapper must survive a partial or changed SDK.
  */
 
@@ -46,6 +49,8 @@ export interface CrazySdk {
     happytime?(): void;
     settings?: CrazySdkSettings;
     addSettingsChangeListener?(fn: (settings: CrazySdkSettings) => void): void;
+    /** True for a downloaded copy in the CrazyGames app (only rewarded ads there; docs /sdk/game). */
+    isOfflineMode?: boolean;
   };
   ad?: {
     requestAd?(type: 'midgame' | 'rewarded', callbacks: CrazySdkAdCallbacks): void;

@@ -13,23 +13,29 @@
  *  - a late adError only records what it means (adsDisabled / adblock); the no-reward path already ran.
  * A new request abandons a timed-out one (its callbacks are ignored from then on), so a stale
  * callback can never unblock or pay for someone else's request.
- * Rewarded: the reward runs ONLY inside adFinished (onReward + 'reward:granted', trip.rewardedWatched,
- * placement cooldown). adError: no reward, toast 'ads.noAd', onNoReward(code), and every rewarded
+ * Rewarded: the reward runs ONLY inside adFinished: onReward first; unless it returns false ("nothing
+ * granted": the cave-in or ride was already over when a late adFinished landed, QA R2-26), then
+ * 'reward:granted' (the reward animation), trip.rewardedWatched and the placement cooldown.
+ * adError: no reward, a toast that matches what happens next, onNoReward(code), and every rewarded
  * button hidden (coin alternatives + a short inline notice stay):
- *  - code 'adsDisabled' (Basic Launch, Kids mode; docs: "ads are unavailable for this session"), or a
- *    platform that knows up front that ads cannot work (MockPlatform without ads, used when the SDK
- *    is missing or environment === 'disabled'): hidden for the rest of the page session (QA R1-06),
+ *  - code 'adsDisabled' on a rewarded request (Basic Launch, Kids mode; docs: "ads are not available
+ *    for this session"), the same code on a midgame outside the CrazyGames app's offline mode (docs:
+ *    only there do rewarded ads outlive a midgame 'adsDisabled'), or a platform that knows up front
+ *    that ads cannot work (MockPlatform without ads, used when the SDK is missing or environment ===
+ *    'disabled'): hidden for the rest of the page session (QA R1-06); toast 'ads.noAdSession'
+ *    ("Video rewards aren't available this session.", QA R2-04),
  *  - code 'adblock', or hasAdblock() true at startup: hidden for 10 min, then hasAdblock() is asked
- *    again (buttons stay hidden until it answers),
+ *    again (buttons stay hidden until it answers); toast 'ads.noAdBlock',
  *  - any other code (unfilled, adCooldown, other, timeout): hidden for 10 min
- *    (cooldowns.adsHiddenUntil + 'ads:hiddenChanged').
+ *    (cooldowns.adsHiddenUntil + 'ads:hiddenChanged'); toast 'ads.noAd' ("try again later").
+ * The SDK gives no up-front signal for Basic Launch (docs re-read for QA R2-04), so on CrazyGames the
+ * first rewarded tap of such a session still fails once (DECISIONS.md "Basic Launch first tap").
  * Why they are hidden is `hiddenReason` ('disabled' | 'adblock' | 'error' | null), also sent on
  * 'ads:hiddenChanged' as `reason`, so the UI can say "off because an ad blocker is on"
  * (CrazyGames adblock rule, QA R1-19).
- * Return card ×2 (placement 4): offered only while the card is up AND the player has not acted yet
- * (on the lawn, no dig, no walk, no ride). The first action closes the offer for good and the card
- * keeps only Collect (QA R1-07: no rewarded button on an active gameplay screen). The session shell
- * (session.ts) holds the first gameplayStart() while this offer is open.
+ * Return card ×2 (placement 4): offered while the card is up. The card is a short blocking panel
+ * (gameplay.block('panel:return'), QA R2-11), so the ×2 never sits on an active gameplay screen. Any
+ * player action seen while it is up (none should get through the block) still closes the offer.
  * Midgame: on 'grade:done' (after the Hole Grade stamp) if the session is > 3 min old, >= 1 full trip
  * (surface -> underground -> surface) finished this session, and that trip offered no revive and
  * watched no rewarded ad; never while digging/riding, never during the rebirth cinematic. Then
@@ -86,19 +92,17 @@ export interface AdsImpl extends AdsApi {
   readonly pending: AdType | null;
   /** Rewarded ads cannot work for the rest of this page session (adsDisabled / known up front). */
   readonly sessionDisabled: boolean;
-  /**
-   * The return card's ×2 may still be offered: the card is up, the player has not acted yet and
-   * rewarded ads are not hidden. The session shell holds the first gameplayStart() while true.
-   */
+  /** The return card's ×2 may be offered right now: the card is up and rewarded ads are not hidden. */
   readonly offlineOfferOpen: boolean;
-  /** Close the return card's ×2 offer for good (gameplay is about to start). */
+  /** Close the return card's ×2 offer for good. */
   endOfflineOffer(): void;
 }
 
 interface Pending {
   type: AdType;
   placement: RewardedPlacement | undefined;
-  onReward: (() => void) | null;
+  /** Returns false when it granted nothing (QA R2-26); anything else counts as granted. */
+  onReward: (() => unknown) | null;
   onNoReward: ((code: string) => void) | null;
   onDone: (() => void) | null;
   started: boolean;
@@ -142,6 +146,8 @@ export function createAds(ctx: Ctx, opts: AdsOptions = {}): AdsImpl {
 
   const readyEv: GameEvents['surface:ready'] = {};
   const toastEv: GameEvents['toast'] = { key: 'ads.noAd', tone: 'info' };
+  /** adError toast that matches what happens next (QA R2-04): gone for the session, adblock, or "try again later". */
+  const toastKeyFor = (code: string): string => (code === 'adsDisabled' ? 'ads.noAdSession' : code === 'adblock' ? 'ads.noAdBlock' : 'ads.noAd');
   const hiddenEv: AdsHiddenChanged = { hidden: false, until: 0, reason: null };
 
   const now = (): number => ctx.clock.now();
@@ -256,10 +262,21 @@ export function createAds(ctx: Ctx, opts: AdsOptions = {}): AdsImpl {
     if (code === 'adblock') {
       adblockSuspected = true;
       hideFor(B.hideAfterErrorS);
-    } else if (code === 'adsDisabled' && type === 'rewarded') {
-      // Docs: adsDisabled = "ads are unavailable for this session" (Basic Launch, Kids mode). A
-      // midgame adsDisabled proves nothing about rewarded ads (offline mode may still allow them).
+    } else if (code === 'adsDisabled' && (type === 'rewarded' || offlineModeKnownOff())) {
+      // Docs: adsDisabled = "ads are not available for this session" (Basic Launch, Kids mode, and
+      // offline mode, where only rewarded ads are available). So a midgame adsDisabled switches
+      // rewarded ads off too, unless this may be the CrazyGames app's offline copy.
       disableForSession();
+    }
+  }
+
+  /** The platform says this is NOT the offline app copy (unknown counts as "may be"). */
+  function offlineModeKnownOff(): boolean {
+    try {
+      const fn = ctx.platform.isOfflineMode;
+      return typeof fn === 'function' && fn.call(ctx.platform) === false;
+    } catch {
+      return false;
     }
   }
 
@@ -342,17 +359,23 @@ export function createAds(ctx: Ctx, opts: AdsOptions = {}): AdsImpl {
 
   function finishInner(req: Pending): void {
     if (req.type === 'rewarded') {
-      ctx.state.trip.rewardedWatched = true;
-      startCooldown(req.placement);
+      // The callback reports whether it granted anything (QA R2-26: a late adFinished after the
+      // cave-in or the ride is over grants nothing, so no animation, no cooldown, no "watched").
+      let granted = true;
       if (req.onReward) {
         try {
-          req.onReward();
+          granted = req.onReward() !== false;
         } catch (err) {
+          granted = false;
           console.error('[ads] onReward threw', err);
         }
       }
-      if (req.placement) ctx.bus.emit('reward:granted', { placement: req.placement });
-      ctx.bus.emit('ad:finished', { type: 'rewarded', placement: req.placement, rewarded: true });
+      if (granted) {
+        ctx.state.trip.rewardedWatched = true;
+        startCooldown(req.placement);
+        if (req.placement) ctx.bus.emit('reward:granted', { placement: req.placement });
+      }
+      ctx.bus.emit('ad:finished', { type: 'rewarded', placement: req.placement, rewarded: granted });
     } else {
       ctx.bus.emit('ad:finished', { type: 'midgame', rewarded: false });
     }
@@ -377,6 +400,7 @@ export function createAds(ctx: Ctx, opts: AdsOptions = {}): AdsImpl {
     // Session-wide meaning first (adsDisabled / adblock), so 'ads:hiddenChanged' carries the right reason.
     noteErrorCode(req.type, code);
     if (req.type === 'rewarded') {
+      toastEv.key = toastKeyFor(code);
       ctx.bus.emit('toast', toastEv);
       hideFor(B.hideAfterErrorS);
       if (req.onNoReward) {
@@ -463,22 +487,19 @@ export function createAds(ctx: Ctx, opts: AdsOptions = {}): AdsImpl {
   }
 
   // ------------------------------------------------------------------ return card ×2 window
-  /** On the lawn, out of the lift, not digging: nothing is happening yet. */
-  function playerIdleOnLawn(): boolean {
-    const p = ctx.player;
-    if (!p || !p.atSurface || p.lift.state !== 'none') return false;
-    if (p.mode === 'dig' || p.mode === 'lift' || p.mode === 'frozen') return false;
-    return !cinematicActive();
-  }
-
   function closeOfflineWindow(): void {
     offlineWindow = false;
   }
 
+  /**
+   * The card is up (it blocks gameplay while it is, QA R2-11), wherever the save left the miner.
+   * A player action seen meanwhile (the block should stop them all) closes the offer for good.
+   */
   function offerOpen(): boolean {
     if (!offlinePending || !offlineWindow) return false;
-    if (!playerIdleOnLawn()) {
-      offlineWindow = false; // play has started: the offer never comes back
+    const p = ctx.player;
+    if (cinematicActive() || (p && (p.mode === 'dig' || p.lift.state !== 'none'))) {
+      offlineWindow = false;
       return false;
     }
     return true;
@@ -510,11 +531,11 @@ export function createAds(ctx: Ctx, opts: AdsOptions = {}): AdsImpl {
     });
   });
 
-  // Return card ×2 is only on offer while the card is up (SPEC §16 placement 4), and only before
-  // the player's first action (QA R1-07): any dig, step, lift call or ride closes it for good.
+  // Return card ×2 is only on offer while the card is up (SPEC §16 placement 4). The card blocks
+  // gameplay (QA R2-11); a dig, step, lift call or ride that still gets through closes it for good.
   ctx.bus.on('offline:earnings', (p) => {
     offlinePending = p.coins > 0;
-    offlineWindow = offlinePending && playerIdleOnLawn();
+    offlineWindow = offlinePending;
   });
   ctx.bus.on('offline:collected', () => {
     offlinePending = false;

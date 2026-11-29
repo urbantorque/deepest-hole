@@ -34,12 +34,14 @@ Useful URL flags:
 | `?capture=1` | Hides the HUD and frames the hero shot for cover art (shafts, glowing ore, a pet, Gerald's sleeping face) |
 | `?mockAds=ok` | (mock platform only) simulate ads that finish, to try the rewarded flows |
 | `?mockAds=error` | (mock platform only) every ad call errors (`unfilled`) |
+| `?mockAds=basic` | (mock platform only) a real Basic Launch: rewarded buttons show, the first tap errors `adsDisabled`, then they hide for the session |
+| `?mockDevice=desktop`, `tablet` or `mobile` | (mock platform only) the device type the SDK would report (decides touch controls) |
 | `?mockAdblock=1` | (mock platform only) `hasAdblock()` answers yes: rewarded buttons hide and the notice names the ad blocker |
 | `?useLocalSdk=true` | CrazyGames' own flag: force the SDK's local mode on any domain |
 
 Debug hooks (only when the SDK environment is not `crazygames`): `window.__dh.setDepth(m)`, `__dh.grant(coins)`,
 `__dh.triggerEvent('goldRush' | 'crystalRain' | 'wormMigration')`, `__dh.spawnFind(id)`, `__dh.fillBackpack()`,
-`__dh.forceAdErrors(true)`.
+`__dh.forceAdErrors(true)`, and the perf probe `__dh.perfStart()` / `__dh.perfStop()` / `__dh.perfWorst(k)`.
 
 ## Test it
 
@@ -47,11 +49,11 @@ Debug hooks (only when the SDK environment is not `crazygames`): `window.__dh.se
 |---|---|
 | `npm run typecheck` | `tsc --noEmit`, strict |
 | `npm test` | Vitest unit tests (`vitest run`) |
-| `npm run sim` | Pacing sim on the real world generator: a greedy player against every SPEC §4 target, and a hold-Space player against the loop targets; prints both milestone tables |
+| `npm run sim` | Pacing sim on the real world generator: a greedy player against every SPEC §4 target, plus hold-Space and sidestep players (one column right, two right, one left after the first sell) against the loop targets; prints every milestone table (two more profiles are printed for information) |
 | `npm run build` | Production build to `dist/` |
 | `npm run size` | Fails if `dist/` is over 3 MB or 30 files |
-| `npm run e2e` | Playwright (headless Chromium) against `vite preview` on port 4791, which Playwright starts and stops itself; writes `screenshots/` |
-| `npm run compliance` | Fails if a P0 line in `COMPLIANCE.md` is marked ❌ or ⚠️ (partial) |
+| `npm run e2e` | Playwright (headless Chromium) against `vite preview` on port 4791, which Playwright starts and stops itself: `e2e/game.spec.ts` (FTUE, hold-Space loop, offline, layers, sizes, touch, capture, perf probe) and `e2e/ads.spec.ts` (Basic Launch, ride Skip, ad blocker, blocking return card); writes `screenshots/`. About 9–10 minutes |
+| `npm run compliance` | Fails if a P0 line in `COMPLIANCE.md` is marked ❌, or ⚠️ without a recorded limitation that names a real DECISIONS.md decision (printed as a warning) |
 | `npm run package` | Zips `dist/` to `deepest-hole-crazygames.zip` (`index.html` at the root) |
 | `npm run verify` | All of the above, in order |
 
@@ -64,6 +66,8 @@ Debug hooks (only when the SDK environment is not `crazygames`): `window.__dh.se
    (`environment === 'crazygames'`): check that it lands straight in gameplay, that the loading bar finishes,
    that a midgame ad can appear after a full trip once the session is over 3 minutes, that each rewarded
    button plays an ad and grants its reward only after it finishes, and that progress survives a reload.
+   On a Basic Launch build, expect the first rewarded tap to fail once and every rewarded button to hide
+   for the session (DECISIONS.md "Basic Launch first tap").
 4. Test on a phone through the QA tool's mobile preview: hold-to-dig, the ◀ ▶ buttons and the lift button.
 
 ## Submission checklist

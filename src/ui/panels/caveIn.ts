@@ -2,7 +2,9 @@
  * Lane D. Cave-in panel (SPEC §6, §16 placement 3): full panel on 'cavein' {guard:false}. Shows
  * the backpack's value (coin icon beside the number, like every other coin amount: QA R1-40) and
  * three options, all the same size and style:
- *   [▶ Watch ad: keep backpack]  only while ads.rewardedVisible('keepBackpack'); reward -> resolveCaveIn('ad')
+ *   [▶ Watch ad: keep backpack]  only while ads.rewardedVisible('keepBackpack'); reward -> resolveCaveIn('ad'),
+ *                                or "nothing granted" if the panel already closed (the cave-in was
+ *                                resolved before a late adFinished, QA R2-26)
  *   [Pay X: keep backpack]       always visible, same style as the ad option in every state (SPEC §16,
  *                                QA R1-08); when unaffordable, pressing it explains with a toast
  *   [Let it go]                  resolveCaveIn('none')
@@ -76,8 +78,12 @@ export class CaveInPanel {
   private watch(): void {
     const ctx = this.kit.ctx;
     ctx.ads.requestRewarded('keepBackpack', () => {
+      // A late adFinished after the cave-in was already resolved grants nothing (QA R2-26). The
+      // panel closes on 'cavein:resolved', so "still open" is "the cave-in is still waiting".
+      if (!this.vis.on) return false;
       ctx.hazard.resolveCaveIn('ad');
       this.kit.reward('keepBackpack');
+      return true;
     });
   }
 

@@ -25,9 +25,11 @@ import type { Ctx } from '../core/context';
 import type { CellInfo, ParticlesApi, RenderApi, RoomPlacement } from '../core/contracts';
 import { DIG_MAX_X, DIG_MIN_X, FIELD_COLS, PLAYER_LANE, RIVAL_LANES, SPAWN_X, layerOfRow } from '../core/field';
 import { MUTATION, RARITY_COLORS, SPECIAL, type EventKind } from '../core/ids';
+import { geraldRoot } from '../characters/gerald';
+import { GERALD_BODY } from '../characters/geraldModel';
 import { CREWS } from '../rivals/crews';
 import { CameraRig } from './camera';
-import { buildCavernGeometry } from './cavern';
+import { buildCavernGeometry, type CavernKeepOut } from './cavern';
 import { ChunkManager } from './chunks';
 import { Blobs, CrackOverlay, LiftCage } from './fx';
 import { ContentLayer } from './gems';
@@ -55,6 +57,8 @@ const CAPTURE_LAMP_RADIUS = 7;
 const CAPTURE_MIN_LIGHT = 0.5;
 /** The hero shot fits the miner when he is staged within this many rows above the cavern roof. */
 const CAPTURE_STAGE_ROWS = 24;
+/** Idle prefetch of far chunks: a page that is never idle still gets one job per this many ms. */
+const CHUNK_IDLE_TIMEOUT_MS = 250;
 
 export interface RenderInternals {
   chunks: ChunkManager;
@@ -67,6 +71,16 @@ export interface RenderInternals {
   cavernReady(): boolean;
   /** GPU programs compiled so far (perf checks; 0 without WebGL). */
   programs(): number;
+}
+
+/** Rows kept free between Gerald's head and any stalactite (breathing and yawn stretch him ~0.8). */
+export const GERALD_STALACTITE_CLEARANCE = 1.2;
+
+/** Gerald's body as the cavern's keep-out ellipsoid in world space (QA R2-30). */
+export function geraldKeepOut(cavernTopRow: number, cavernRows: number): CavernKeepOut {
+  const root = geraldRoot(cavernTopRow, cavernRows);
+  const B = GERALD_BODY;
+  return { cx: root.x + B.cx, cy: root.y + B.cy, cz: root.z + B.cz, rx: B.rx, ry: B.ry, rz: B.rz, clearance: GERALD_STALACTITE_CLEARANCE };
 }
 
 /**
@@ -100,6 +114,8 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     screens: B.perf.chunkScreensAround,
     maxBuildsPerFrame: B.perf.maxChunkRebuildsPerFrame,
     mesh: { seed: 1, cavernTop: G.cavernTopRow, cavernRows: G.cavernRows, decor: true },
+    // QA R2-16: far chunks (and the first sampling of each new band of the world) in idle time.
+    idle: browserIdle(CHUNK_IDLE_TIMEOUT_MS),
   });
   const contents = new ContentLayer(uniforms);
   scene.add(contents.group);
@@ -169,6 +185,9 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
   const _d = new Vector3();
   const lamp = { x: SPAWN_X + 0.5, y: 0.5, radius: 3 };
   const camIn = { px: SPAWN_X + 0.5, py: 0.5, dt: 0, realTime: 0 };
+  /** Last render() split (ms, QA R2-16): overwritten every frame, read by the perf probe. */
+  const timings = { jsMs: 0, drawMs: 0 };
+  const now: () => number = typeof performance !== 'undefined' && typeof performance.now === 'function' ? () => performance.now() : () => Date.now();
 
   const publicParticles: ParticlesApi = {
     burst: (wx, wy, color, count, speed) => particles.burst(wx, wy, color, count, speed),
@@ -479,7 +498,7 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
   }
 
   const buildCavern = (): void => {
-    if (!cavernGeo) cavernGeo = buildCavernGeometry(G.cavernTopRow, G.cavernRows);
+    if (!cavernGeo) cavernGeo = buildCavernGeometry(G.cavernTopRow, G.cavernRows, geraldKeepOut(G.cavernTopRow, G.cavernRows));
   };
 
   function updateCavern(): void {
@@ -650,11 +669,18 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
 
     render(_alpha: number, frameMs: number): void {
       if (typeof document !== 'undefined' && document.hidden) return;
+      const t0 = now();
       frame(frameMs);
       // First frame (systems have added their models by now): compile all programs up front.
       if (!warmed) warmPrograms();
+      const t1 = now();
       if (gl) gl.render(scene, rig.camera);
+      // QA R2-16: scene-update JS (chunk jobs, contents, particles, camera) vs the three.js call.
+      timings.jsMs = t1 - t0;
+      timings.drawMs = now() - t1;
     },
+
+    frameTimings: timings,
 
     resize(): void {
       applySize();

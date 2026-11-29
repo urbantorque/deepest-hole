@@ -153,12 +153,34 @@ export class CrazyPlatform implements Platform {
   }
 
   /**
-   * Is it known up front that ads cannot work this session? The v3 docs (checked again in Phase 4)
-   * expose no such property: Basic Launch / Kids mode only show up as an adError with code
-   * 'adsDisabled', which the ads manager then treats as "no rewarded ads for this session".
+   * Is it known up front that ads cannot work this session? The v3 docs (/sdk/video-ads, /sdk/game,
+   * /sdk/intro, re-read for QA R2-04) expose no such property or method: Basic Launch and Kids mode
+   * only show up as an adError with code 'adsDisabled' ("ads are not available for this session").
+   * So the first rewarded request of a Basic Launch session fails once; the ads manager then hides
+   * every rewarded button for the session (DECISIONS.md "Basic Launch first tap").
    */
   adsUnavailable(): boolean {
     return false;
+  }
+
+  /** `game.isOfflineMode` (CrazyGames app download: midgames are off there, rewarded ads are not). */
+  isOfflineMode(): boolean {
+    try {
+      return this.sdk.game?.isOfflineMode === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The SDK's own `user.systemInfo.device.type`, or null when it reports none (QA R2-23). */
+  sdkDeviceType(): 'desktop' | 'tablet' | 'mobile' | null {
+    try {
+      const t = this.sdk.user?.systemInfo?.device?.type;
+      if (t === 'desktop' || t === 'tablet' || t === 'mobile') return t;
+    } catch {
+      /* fall through */
+    }
+    return null;
   }
 
   async hasAdblock(): Promise<boolean> {
@@ -199,12 +221,8 @@ export class CrazyPlatform implements Platform {
   }
 
   deviceType(): 'desktop' | 'tablet' | 'mobile' {
-    try {
-      const t = this.sdk.user?.systemInfo?.device?.type;
-      if (t === 'desktop' || t === 'tablet' || t === 'mobile') return t;
-    } catch {
-      /* fall through */
-    }
+    const t = this.sdkDeviceType();
+    if (t !== null) return t;
     // The SDK field is a cheap read and may only fill in after init(); the media-query fallback is
     // the costly part, so only it is remembered.
     if (this.detected === null) this.detected = detectDevice(this.env);

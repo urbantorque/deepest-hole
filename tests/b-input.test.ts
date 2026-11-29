@@ -59,8 +59,10 @@ interface Rig {
   cellAsked: { px: number; py: number }[];
 }
 
-function rig(): Rig {
+/** `before` runs on the ctx before the input is created (platform stubs). */
+function rig(before?: (ctx: Rig['ctx']) => void): Rig {
   const ctx = createTestCtx();
+  if (before) before(ctx);
   const cellAsked: { px: number; py: number }[] = [];
   ctx.render = {
     ...noopRender(),
@@ -119,6 +121,18 @@ describe('keyboard (SPEC §2)', () => {
     r.input.update();
     expect(r.input.consumeLift()).toBe(true); // from ArrowUp
     expect(r.input.consumeLift()).toBe(false);
+  });
+
+  it('Space on a focused dialog button keeps its native press while play is blocked, never during play (lead review of QA R2-11)', () => {
+    const r = rig();
+    const button = { tagName: 'BUTTON' };
+    // During play: a button left focused by a mouse click (sound toggle) is never pressed by the dig key.
+    expect(key(r, 'keydown', 'Space', { key: ' ', target: button }).defaultPrevented).toBe(true);
+    r.input.setEnabled(false); // hub, cave-in, hatch or the blocking return card
+    expect(key(r, 'keydown', 'Space', { key: ' ', target: button }).defaultPrevented).toBe(false);
+    // Anything else (the canvas, the page, a dialog itself) is still never scrolled.
+    expect(key(r, 'keydown', 'Space', { key: ' ', target: { tagName: 'CANVAS' } }).defaultPrevented).toBe(true);
+    expect(key(r, 'keydown', 'ArrowDown', { target: { tagName: 'DIV' } }).defaultPrevented).toBe(true);
   });
 
   it('E calls the lift once per press (key repeat ignored)', () => {
@@ -293,5 +307,48 @@ describe('enable / release / activity', () => {
     r.ctx.clock.advance(30);
     r.input.update();
     expect(r.input.lastActivityS).toBe(15);
+  });
+});
+
+describe('touch controls follow the SDK device type on CrazyGames (QA R2-23)', () => {
+  const withDevice = (t: 'desktop' | 'tablet' | 'mobile' | null) => (ctx: Rig['ctx']) =>
+    void Object.assign(ctx.platform, { sdkDeviceType: () => t, deviceType: () => t ?? 'desktop' });
+
+  it('SDK says desktop: a touch still digs, but never switches to touch controls', () => {
+    const r = rig(withDevice('desktop'));
+    expect(r.input.isTouch).toBe(false);
+    r.canvas.fire('touchstart', { changedTouches: [{ identifier: 3 }] });
+    expect(r.input.isTouch).toBe(false);
+    r.input.update();
+    expect(r.input.state.digDown).toBe(true); // the playfield hold works anyway
+    r.canvas.fire('pointerdown', { pointerId: 9, pointerType: 'touch', clientX: 0, clientY: 0 });
+    expect(r.input.isTouch).toBe(false);
+  });
+
+  it('SDK says mobile or tablet: touch controls from boot, before any touch', () => {
+    for (const t of ['mobile', 'tablet'] as const) expect(rig(withDevice(t)).input.isTouch).toBe(true);
+  });
+
+  it('no SDK device type (mock, or an SDK without one): the first touch still switches', () => {
+    const r = rig(withDevice(null));
+    expect(r.input.isTouch).toBe(false);
+    r.canvas.fire('touchstart', { changedTouches: [{ identifier: 1 }] });
+    expect(r.input.isTouch).toBe(true);
+    // A platform without the method at all behaves the same (FakePlatform).
+    const f = rig();
+    expect(f.input.isTouch).toBe(false);
+    f.canvas.fire('pointerdown', { pointerId: 2, pointerType: 'touch', clientX: 0, clientY: 0 });
+    expect(f.input.isTouch).toBe(true);
+  });
+
+  it('a throwing platform probe falls back to detection', () => {
+    const r = rig((ctx) =>
+      void Object.assign(ctx.platform, {
+        sdkDeviceType: () => {
+          throw new Error('sdk');
+        },
+      }),
+    );
+    expect(r.input.isTouch).toBe(false);
   });
 });

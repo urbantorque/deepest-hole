@@ -158,6 +158,12 @@ export interface RenderApi {
   /** A vertex-colour Lambert material that also darkens outside the lamp radius (characters, props). */
   createLitMaterial(opts?: { emissive?: number; transparent?: boolean }): THREE.Material;
   stats(): { drawCalls: number; triangles: number; dpr: number; chunks: number };
+  /**
+   * Split of the last render() call in ms (QA R2-16, Lane A render): jsMs = scene-update JS (chunk
+   * jobs, contents, particles, camera, lights), drawMs = the three.js WebGLRenderer.render call.
+   * Overwritten every frame (read it, don't keep it). Optional: fakes may leave it out.
+   */
+  readonly frameTimings?: { readonly jsMs: number; readonly drawMs: number };
 }
 
 // =====================================================================================
@@ -424,6 +430,18 @@ export interface Platform {
    * manager then hides every rewarded button from boot. Optional: absent means "not known".
    */
   adsUnavailable?(): boolean;
+  /**
+   * The device type the platform itself reports (CrazyGames `user.systemInfo.device.type`), or null
+   * when it reports none (no SDK field, mock without ?mockDevice). Touch controls follow it when set
+   * (CrazyGames technical requirements: use the system info, not touch detection; QA R2-23).
+   * Optional: absent means "not reported".
+   */
+  sdkDeviceType?(): 'desktop' | 'tablet' | 'mobile' | null;
+  /**
+   * CrazyGames `game.isOfflineMode` (a downloaded copy in the CrazyGames app, where only rewarded ads
+   * exist). Optional: absent means "not known".
+   */
+  isOfflineMode?(): boolean;
 }
 
 export interface GameplayApi {
@@ -434,6 +452,14 @@ export interface GameplayApi {
   readonly active: boolean;
   /** Mark that first gameplay has begun (after loadingStop). */
   begin(): void;
+  /**
+   * SDK-only stop (QA R2-05): tell the SDK gameplay is stopped WITHOUT pausing the simulation
+   * (`active` is unchanged). Used while the ride overlay offers the rewarded Skip. Same pairing
+   * rules as block(): gameplayStop once, never two in a row. Optional for test stubs.
+   */
+  sdkHold?(reason: string): void;
+  /** Lift an sdkHold(); gameplayStart once when no block reason and no hold remain (after begin()). */
+  sdkRelease?(reason: string): void;
 }
 
 /**
@@ -456,7 +482,12 @@ export interface AdsApi {
    * (CrazyGames adblock rule: a feature blocked because of an ad blocker must say so; QA R1-19).
    */
   readonly hiddenReason: AdsHiddenReason | null;
-  /** Request a rewarded ad. onReward runs ONLY inside adFinished. onNoReward on error. */
+  /**
+   * Request a rewarded ad. onReward runs ONLY inside adFinished. onNoReward on error.
+   * onReward may return `false` to report that it granted nothing (the cave-in or ride is already
+   * over when a late adFinished lands): then no reward animation, no cooldown and no
+   * trip.rewardedWatched (QA R2-26). Any other return value counts as granted.
+   */
   requestRewarded(placement: RewardedPlacement, onReward: () => void, onNoReward?: (code: string) => void): void;
   /** Debug/e2e: make every ad call error (Basic Launch path). */
   forceErrors(on: boolean): void;
@@ -523,6 +554,12 @@ export interface InspectorApi {
   current(): { key: string; params?: Record<string, string | number>; untilS: number } | null;
   /** Grade a trip (SPEC §11.2). */
   grade(trip: { depthGained: number; oreValue: number; finds: number; maxDepth?: number }): { grade: Grade; verdictKey: string };
+  /**
+   * Claim the Inspector's line for a discovery card (Weird Find or Buried Room): the key, marked
+   * as spoken (no repeats), or null. Card lines never use the speech bubble's 20 s gap (QA R2-07).
+   * Optional: stubs without it show cards with no line.
+   */
+  cardLine?(kind: 'find' | 'room', id: number, duplicate?: boolean): string | null;
 }
 
 export interface CharactersApi {

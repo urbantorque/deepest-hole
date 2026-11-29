@@ -7,10 +7,17 @@
  *  - Depth = expectedDepth(tau) x skill (0.6..1.15), where tau is the crew's own play clock: it runs
  *    with the fixed step at a smoothly noisy rate (holes never get shallower) and, after rebirth,
  *    faster by (1 + rebirth bonus) so Field #N crews match the new multiplier.
+ *  - Pace anchor (QA R2-14): "your expected progress" is anchored to YOU. The shared curve clock
+ *    runs at max(real time, the curve time where the expected curve reaches your hole), the latter
+ *    eased over paceAnchorLagS so it never jumps. A greedy-pace player sees the old behaviour; a
+ *    fast digger keeps the crews near skill x their depth, so 2-3 rows keep swapping.
  *  - The nemesis (lane 2 or 4, adjacent to yours) tracks YOUR hole depth 5–15% ahead (nemesis.ts).
  *  - Offline: crews advance for min(away, offline cap) x offlineRate, but by at most your own
- *    expected progress in that time (x skill) and never past your depth x (1 + offlineMaxLeadFrac)
- *    + offlineMaxLeadM (QA R1-24); advanceOffline() returns the names of crews that passed you.
+ *    expected progress in that time (x skill), never past your depth x (1 + offlineMaxLeadFrac)
+ *    + offlineMaxLeadM (QA R1-24), and toward their own target (your depth x (1 + offlineLeadFrac)
+ *    + offlineLeadM) x skill +/- seeded noise (QA R2-13). A crew that would land between you and the
+ *    nemesis stops just behind you, and at most offlineMaxPassers crews pass you, so the nemesis
+ *    stays the first crew just ahead; advanceOffline() returns the names of crews that passed you.
  *  - Overtakes compare whole metres (as the board shows them): 'rival:overtake' (+ a small coin
  *    bonus when you pass a crew), rate-limited per crew and globally so the toasts stay readable.
  *    They are checked at 5 Hz (RIVAL_TUNING.overtakeCheckEveryS), not every step (QA R1-11).
@@ -44,10 +51,14 @@ export const RIVAL_TUNING = {
   overtakeCrewCooldownS: BALANCE.rivals.overtakeCrewCooldownS,
   /** At most one overtake toast per this many game seconds. */
   overtakeGapS: BALANCE.rivals.overtakeGapS,
+  /** Passing the same crew again this soon pays only the minimum bonus (game s, QA R2-14). */
+  overtakeBonusCrewCooldownS: BALANCE.rivals.overtakeBonusCrewCooldownS,
   /** Crews start a field this far into their curve (s): already digging when you spawn. */
   startTauS: BALANCE.rivals.startTauS,
   /** Overtakes are checked at this period (5 Hz), not every step (QA R1-11). */
   overtakeCheckEveryS: 0.2,
+  /** Pace anchor time constant (s, QA R2-14). */
+  paceAnchorLagS: BALANCE.rivals.paceAnchorLagS,
   /** Board colour of your row. */
   playerColor: 0xffd24a,
 } as const;
@@ -162,14 +173,27 @@ export function createRivals(ctx: Ctx, opts: { render?: boolean } = {}): RivalsI
   const ph2 = new Float64Array(N);
   const ahead = new Uint8Array(N);
   const lastOvertakeS = new Float64Array(N);
+  /** When you last earned the full pass bonus on each crew (game s, QA R2-14). */
+  const lastBonusS = new Float64Array(N);
   let lastAnyOvertakeS = -1e9;
   let leadPhase = 0;
   /** Seconds of rival simulation this session (noise, lead drift, overtake spacing). */
   let simS = 0;
   /** Seconds since the last overtake check (checked at 5 Hz, QA R1-11). */
   let overtakeAcc = 0;
+  /**
+   * Pace anchor (QA R2-14). anchorTau eases toward expectedTime(your hole); paceTau is the shared
+   * curve clock = max(paceTau + real time, anchorTau). Crews advance by paceTau's increments, so only
+   * differences matter and both restart at your curve time on every (re)sync: never a jump.
+   */
+  let anchorTau = 0;
+  let paceTau = 0;
   const offBefore = new Float64Array(N);
   const offStart = new Float64Array(N);
+  const offTarget = new Float64Array(N);
+  const offDone = new Uint8Array(N);
+  /** Crew i was ahead of you on the board before the offline advance (offBefore = floored depth). */
+  const wasAhead = (i: number, p: number): boolean => offBefore[i] > p || (offBefore[i] === p && ahead[i] === 1);
   let bound: RivalState | null = null;
   const names: string[] = new Array<string>(N).fill('');
   let userName = '';
@@ -226,10 +250,12 @@ export function createRivals(ctx: Ctx, opts: { render?: boolean } = {}): RivalsI
       ph2[i] = hash01(seed, i, 503, 4) * Math.PI * 2;
       ahead[i] = Math.floor(r.depths[i]) > p || (i === r.nemesis && r.depths[i] > p) ? 1 : 0;
       lastOvertakeS[i] = -1e9;
+      lastBonusS[i] = -1e9;
       const crew = CREWS[r.crewIds[i]] ?? CREWS[i % CREWS.length];
       names[i] = t('crew.' + crew.key);
     }
     leadPhase = hash01(seed, 0, 600, 5) * Math.PI * 2;
+    anchorTau = paceTau = expectedTime(p);
     if (renderer) renderer.onField();
   }
 
@@ -267,7 +293,13 @@ export function createRivals(ctx: Ctx, opts: { render?: boolean } = {}): RivalsI
       ahead[i] = flip > 0 ? 1 : 0;
       lastOvertakeS[i] = now;
       lastAnyOvertakeS = now;
-      const bonus = flip < 0 ? overtakeBonus() : 0;
+      // A close race swaps rows often (QA R2-14): the full bonus once per crew per cooldown.
+      let bonus = 0;
+      if (flip < 0) {
+        const full = now - lastBonusS[i] >= T.overtakeBonusCrewCooldownS;
+        bonus = full ? overtakeBonus() : B.overtakeBonusMin;
+        if (full) lastBonusS[i] = now;
+      }
       if (bonus > 0 && ctx.economy) ctx.economy.addCoins(bonus, 'overtake');
       overtakeEv.crewId = i;
       overtakeEv.byPlayer = flip < 0;
@@ -275,6 +307,25 @@ export function createRivals(ctx: Ctx, opts: { render?: boolean } = {}): RivalsI
       ctx.bus.emit('rival:overtake', overtakeEv);
       return; // one per step
     }
+  }
+
+  /**
+   * Curve seconds the crews advance this step (QA R2-14): real time (x the Field #N multiplier),
+   * or more while your hole runs ahead of the expected curve. anchorTau eases toward the curve time
+   * of your hole and never moves back; paceTau = max(paceTau + real time, anchorTau).
+   */
+  function paceStep(p: number, dt: number): number {
+    if (!(dt > 0)) return 0;
+    const base = dt * fieldMult();
+    const target = expectedTime(p);
+    if (target > anchorTau) {
+      const lag = T.paceAnchorLagS;
+      anchorTau += (target - anchorTau) * (lag > 0 ? 1 - Math.exp(-dt / lag) : 1);
+    }
+    const next = Math.max(paceTau + base, anchorTau);
+    const step = next - paceTau;
+    paceTau = next;
+    return step;
   }
 
   function advanceCrews(r: RivalState, dtTau: number, noisy: boolean, timeS: number): void {
@@ -300,7 +351,7 @@ export function createRivals(ctx: Ctx, opts: { render?: boolean } = {}): RivalsI
       const p = playerDepth();
       if (dt > 0) simS += dt;
       const gs = simS;
-      advanceCrews(r, dt * fieldMult(), true, gs);
+      advanceCrews(r, paceStep(p, dt), true, gs);
       const nem = r.nemesis;
       r.depths[nem] = nemesisStep(r.depths[nem], p, nemesisLead(gs, leadPhase, tuning), dt, tuning);
       r.lastUpdate = ctx.clock.now();
@@ -404,28 +455,60 @@ export function createRivals(ctx: Ctx, opts: { render?: boolean } = {}): RivalsI
         offStart[i] = r.depths[i];
       }
       advanceCrews(r, eff * fieldMult(), false, 0);
+      const nem = r.nemesis;
+      r.depths[nem] = nemesisStep(r.depths[nem], p, nemesisLead(simS, leadPhase, tuning), eff, tuning);
       // QA R1-24: the race must still look winnable on return. A crew gains at most what YOU
       // would have dug in that time (your expected progress x its skill), and never ends up past
       // the lead cap over your hole; crews already deeper keep their depth.
+      // QA R2-13: each crew heads for its own target, (your depth x (1 + offlineLeadFrac) +
+      // offlineLeadM) x its skill, +/- a few seeded metres, so returning players see a spread board
+      // (not a tie at the cap) where only the strongest crews got past.
       const tauP = expectedTime(p);
       const yourGain = expectedDepth(tauP + eff * fieldMult()) - expectedDepth(tauP);
       const leadCap = p * (1 + B.offlineMaxLeadFrac) + B.offlineMaxLeadM;
+      const seed = r.seed >>> 0;
+      const salt = Math.floor(ctx.clock.now() / 1000) | 0;
       for (let i = 0; i < N; i++) {
-        if (i === r.nemesis) continue;
+        offTarget[i] = r.depths[i];
+        if (i === nem) continue;
         const s = r.skills[i] > 0 ? r.skills[i] : 1;
-        const limit = Math.min(offStart[i] + yourGain * s, Math.max(offStart[i], leadCap));
-        if (r.depths[i] > limit) {
-          r.depths[i] = limit;
-          // Keep the crew's play clock on its (clamped) depth so online play continues smoothly.
-          tau[i] = expectedTime(limit / s);
-        }
+        const noise = (hash01(seed, i, salt, 701) * 2 - 1) * B.offlineNoiseM;
+        const target = Math.min(leadCap, (p * (1 + B.offlineLeadFrac) + B.offlineLeadM) * s + noise);
+        offTarget[i] = Math.min(r.depths[i], offStart[i] + yourGain * s, Math.max(offStart[i], target));
       }
-      const nem = r.nemesis;
-      r.depths[nem] = nemesisStep(r.depths[nem], p, nemesisLead(simS, leadPhase, tuning), eff, tuning);
+      // The nemesis stays the first crew just ahead of you (SPEC §8): a crew that would newly end
+      // ahead of you but not clearly past the nemesis stops just behind you instead, and at most
+      // offlineMaxPassers crews (the deepest) get past you while you are away.
+      const nemBoard = Math.floor(r.depths[nem]);
+      let passers = 0;
+      offDone.fill(0);
+      for (let pass = 0; pass < N; pass++) {
+        // Deepest new passer first (N <= 7: a selection pass per crew, no allocation).
+        let best = -1;
+        for (let i = 0; i < N; i++) {
+          if (i === nem || offDone[i] || wasAhead(i, p) || Math.floor(offTarget[i]) <= p) continue;
+          if (best < 0 || offTarget[i] > offTarget[best]) best = i;
+        }
+        if (best < 0) break;
+        offDone[best] = 1;
+        if (passers < B.offlineMaxPassers && Math.floor(offTarget[best]) > nemBoard) {
+          passers++;
+          continue;
+        }
+        const behind = 0.5 + hash01(seed, best, salt, 702) * 2.5;
+        offTarget[best] = Math.max(offStart[best], Math.min(offTarget[best], p - behind));
+      }
+      for (let i = 0; i < N; i++) {
+        if (i === nem || !(r.depths[i] > offTarget[i])) continue;
+        const s = r.skills[i] > 0 ? r.skills[i] : 1;
+        r.depths[i] = offTarget[i];
+        // Keep the crew's play clock on its (clamped) depth so online play continues smoothly.
+        tau[i] = expectedTime(offTarget[i] / s);
+      }
       // "Passed you while you were away" compares where they were and are (as the board shows it),
       // not the deferred overtake flags.
       for (let i = 0; i < N; i++) {
-        const was = offBefore[i] > p || (offBefore[i] === p && ahead[i] === 1);
+        const was = wasAhead(i, p);
         const now = Math.floor(r.depths[i]);
         if (now > p) {
           if (!was) out.push(names[i]);

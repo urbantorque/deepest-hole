@@ -104,7 +104,7 @@ export function buildContentMarkdown(): string {
   push(
     '## 2. One-off Weird Find lines',
     '',
-    'Keys: `insp.find.<findKey>`. Said once, the first time that find is dug up. Each line names its find, because it can play after the card has closed, and never repeats the card’s joke. Duplicates use the generic `find` trigger above.',
+    'Keys: `insp.find.<findKey>`. Said once, the first time that find is dug up, inside the find’s card (the Inspector’s reaction, shown with the card, never in the speech bubble). Each line names its find and never repeats the card’s joke, which sits right above it. Duplicates use the generic `find` trigger above, and room cards use their `room.*` trigger.',
     '',
     '| Find | Line |',
     '|---|---|',

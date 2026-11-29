@@ -86,7 +86,7 @@ export const enContent: Record<string, string> = {
   'insp.layer.void.2': 'The Void. Very quiet. Too quiet. Apart from the snoring.',
 
   // --- signature mechanics, first appearance ---
-  'insp.mech.worm.0': 'Worms give you a speed boost. Nobody knows why. Nobody asks.',
+  'insp.mech.worm.0': 'Worm boost! Nobody knows how it works. Nobody’s asked the worm.',
   'insp.mech.worm.1': 'Worm boost! Faster digging, and the worm’s fine. I checked.',
   'insp.mech.worm.2': 'Zoom. That worm’s done more for your career than I have.',
 
@@ -117,7 +117,7 @@ export const enContent: Record<string, string> = {
 
   'insp.heat.full.0': 'Too hot! Your tool’s glowing. That’s not a good glow.',
   'insp.heat.full.1': 'You’re cooking, and not in the nice way. Find a blue frost rock.',
-  'insp.heat.full.2': 'Overheated. Half speed until you cool off. Blue frost rocks help.',
+  'insp.heat.full.2': 'Overheated again. Half speed. Find a blue frost rock before my clipboard melts.',
 
   // --- rivals ({crew} = crew display name) ---
   'insp.overtaken.0': '{crew} just passed you. They look like they’re having fun.',
@@ -129,8 +129,8 @@ export const enContent: Record<string, string> = {
 
   'insp.overtook.0': 'You passed {crew}. Noting that on my clipboard. In pen.',
   'insp.overtook.1': 'Bye, {crew}. Do write.',
-  'insp.overtook.2': 'You’re past {crew}. I’m not cheering. I’m cheering on the inside.',
-  'insp.overtook.3': 'Behind you: {crew}. Try not to wave. Wave a little.',
+  'insp.overtook.2': 'You’re past {crew}. My pen did a little celebratory wiggle.',
+  'insp.overtook.3': 'Left {crew} behind. No victory dance. Well, a very small one.',
   'insp.overtook.4': 'Overtook {crew}. I’ve underlined it. Twice.',
   'insp.overtook.5': 'That’s {crew} sorted. Not that I’m taking sides. Who’s next?',
 
@@ -228,12 +228,12 @@ export const enContent: Record<string, string> = {
   // --- depth milestones ---
   'insp.record.0': 'New record! I’ve rubbed out the old one. Very satisfying.',
   'insp.record.1': 'Deepest you’ve ever been. I’m not saying I’m proud. I’m not not saying it.',
-  'insp.record.2': 'Record depth. Go carefully. It’s all new down here.',
+  'insp.record.2': 'Record depth. I’ve had to tape an extra page onto the map.',
   'insp.record.3': 'A new personal best. I’ve moved the little flag.',
   'insp.record.4': 'Further than ever. The hole’s impressed. I’m adjacent to impressed.',
 
   'insp.certificate.0': 'Hold still. Certificate. Stamped, signed, slightly smudged. Congratulations.',
-  'insp.certificate.1': 'That’s certificate depth. I don’t say this lightly. Well done.',
+  'insp.certificate.1': 'Another certificate. I’ve practised my signature specially. It’s got a loop now.',
   'insp.certificate.2': 'Official recognition! I’ve only got four of these. This one’s yours.',
   'insp.certificate.3': 'Certificate time. Frame it. Or don’t. I’ll know, though.',
 
@@ -271,9 +271,9 @@ export const enContent: Record<string, string> = {
   'insp.idle.7': 'Holes don’t dig themselves. I’ve watched. For hours.',
 
   // --- one-off lines, said the first time each Weird Find is dug up (insp.find.<key>) ---
-  // Each line names its find: it can play after the find card has closed. Never repeat the card's joke.
+  // Each line names its find and shows inside the find card, under the card's own joke: never repeat it.
   'insp.find.rubberDuck': 'A rubber duck. Filing it under ‘why’.',
-  'insp.find.carKeys': 'Car keys. Don’t tell me where they were. I’ll only check mine.',
+  'insp.find.carKeys': 'Car keys. I’ll hand them in. Lost property is my second-favourite form.',
   'insp.find.halfSandwich': 'Half a sandwich. Don’t eat that. I’m not filling in that form.',
   'insp.find.singleSock': 'One sock. I’ll file it with the others. I have a whole drawer.',
   'insp.find.oldPhone': 'An old phone. If it rings, I’m not here.',
@@ -285,7 +285,7 @@ export const enContent: Record<string, string> = {
   'insp.find.tinyDoor': 'A tiny door. I’ve slid a tiny form under it.',
   'insp.find.ladder': 'A ladder. I’m not saying anything. I’m writing it down, though.',
   'insp.find.snowGlobe': 'A snow globe. Don’t shake it. Tiny you is busy.',
-  'insp.find.lavaLamp': 'A lava lamp. Unplug it. We’re well over budget on lava.',
+  'insp.find.lavaLamp': 'A lava lamp. I had one of those. Then I grew up. Briefly.',
   'insp.find.bottomSign': 'A sign saying ‘bottom’. Someone gave up here. Amateurs. Keep going.',
   'insp.find.tvRemote': 'A TV remote. Up top, a whole family just stopped arguing.',
   'insp.find.jigsawPiece': 'A jigsaw piece. I’ll add it to my other unfinished projects.',
@@ -299,15 +299,15 @@ export const enContent: Record<string, string> = {
   'insp.find.runnerUpTrophy': 'A runner-up trophy. I’ve got one. Best Clipboard, 1981. We don’t discuss it.',
   'insp.find.libraryBook': 'An overdue library book. Not my department. Different stamp entirely.',
   'insp.find.ancientComplaint': 'An ancient complaint. Same handwriting as my neighbour. Probably a coincidence.',
-  'insp.find.giantTooth': 'A giant’s tooth. Put that under your pillow and you’ll need a bigger pillow.',
+  'insp.find.giantTooth': 'A giant’s tooth. No fillings. Whoever lost it was very good at flossing.',
   'insp.find.tuningFork': 'A tuning fork. Don’t tap it near the crystals. They get competitive.',
   'insp.find.penguinBowTie': 'A bow tie. Finally, someone dressed for an inspection.',
-  'insp.find.crystalBall': 'A crystal ball. Don’t show me. I’d rather be surprised.',
+  'insp.find.crystalBall': 'A crystal ball. I asked about my promotion. It went very cloudy.',
   'insp.find.discoBall': 'A disco ball. No dancing. This is a place of work.',
   'insp.find.thermometer': 'A thermometer. It’s not wrong. Drink some water.',
   'insp.find.fireExtinguisher': 'A fire extinguisher. Against all this? I admire the optimism.',
   'insp.find.iceCube': 'An ice cube. In Magma. I’m not even writing that down.',
-  'insp.find.alarmClock': 'An alarm clock. Put it down. Gently. Very, very gently.',
+  'insp.find.alarmClock': 'An alarm clock. A big one. Whoever owns it sleeps very, very heavily.',
   'insp.find.gravityManual': 'A gravity manual. Page two says ‘see page one’. Typical.',
   'insp.find.pocketBlackHole': 'A black hole. Technically, I should inspect it. I won’t.',
   'insp.find.universeApplication': 'An application for a universe. Pending. Same as my holiday request.',
@@ -558,7 +558,7 @@ export const en: Record<string, string> = {
   'upgrade.backpack.desc': 'Carry more ore per trip.',
   'upgrade.liftSpeed.desc': 'Faster rides to the surface.',
   'upgrade.lamp.desc': 'See further into the dark.',
-  'upgrade.luck.desc': 'Chance to bump ore up a rarity.',
+  'upgrade.luck.desc': 'Rarer ore turns up more often.',
   'upgrade.supports.desc': 'Fewer rumbles down below.',
   'upgrade.cooling.desc': 'Magma heat builds up slower.',
   'upgrade.nightShift.desc': 'Pets mine for longer while you are away.',
@@ -595,7 +595,7 @@ export const en: Record<string, string> = {
   'ability.lucky': 'Lucky',
   'ability.cooler': 'Cooler',
   'ability.digger.desc': 'Dives into a nearby block and breaks it every few seconds.',
-  'ability.sniffer.desc': 'Sniffs out the nearest Rare+ ore or find and points at it.',
+  'ability.sniffer.desc': 'Sniffs out the nearest Rare or better ore or find.',
   'ability.glow.desc': 'Glows in the dark. Your lamp reaches further.',
   'ability.magnet.desc': 'Pulls nearby ore to you whenever you break a block.',
   'ability.guard.desc': 'Rolls into a ball and takes a cave-in for you. Once per 10 min.',
@@ -631,6 +631,9 @@ export const en: Record<string, string> = {
   'ads.hiddenNotice': 'Video rewards are resting. Coin options below.',
   'ads.adblockNotice': 'Video rewards are off because an ad blocker is on. Coin options below.',
   'ads.unavailableNotice': 'Video rewards aren’t available this session. Coin options below.',
+  'ads.noAdSession': 'Video rewards aren’t available this session.',
+  'ads.noAdBlock': 'Video rewards are off while an ad blocker is on.',
+  'ads.rideAdblockNotice': 'Video skip is off because an ad blocker is on.',
   'ads.wait': 'One moment…',
   'ads.watch': 'Watch ad',
 
@@ -787,8 +790,8 @@ export const en: Record<string, string> = {
 
   // --- Return card (SPEC §7) ---
   'return.mined': 'Your pets mined {coins} coins while you were away.',
-  'return.passed': '{crews} passed you while you were away.',
-  'return.passedMore': '{crews} and {n} more crews passed you while you were away.',
+  'return.passed': 'Meanwhile, {crews} dug past you.',
+  'return.passedMore': 'Meanwhile, {crews} and {n} more crews dug past you.',
   'return.collect': 'Collect',
   'return.ok': 'Back to it',
   'return.double': 'Watch ad: ×2',
@@ -819,21 +822,23 @@ export const en: Record<string, string> = {
   // --- Toasts ---
   'toast.notEnoughCoins': 'Not enough coins yet.',
   'toast.epicOre': '{rarity} ore!',
-  'toast.overtook': 'You passed {crew}! +{bonus}',
-  'toast.overtookMany': 'You passed {n} crews! +{bonus}',
+  'toast.overtook': 'You passed {crew}! +{bonus} coins',
+  'toast.overtookMany': 'You passed {n} crews! +{bonus} coins',
   'toast.overtaken': '{crew} passed you.',
   'toast.escaped': 'Phew. Out just in time.',
   'toast.guard': 'Your {pet} took the hit. Backpack safe!',
   'toast.guardFallback': 'Guard pet',
   'toast.fossilEgg': 'Fossil Egg found! Hatch it at the surface.',
   'toast.fossil': 'Fossil piece: {set} ({n}/5)',
-  'toast.fossilDup': 'Spare fossil piece: +{coins}',
-  'toast.chest': 'Chest opened: +{coins}',
+  'toast.fossilDup': 'Spare fossil piece: +{coins} coins',
+  'toast.chest': 'Chest opened: +{coins} coins',
   'toast.oreBoost': 'Ore ×2 for {time}!',
   'toast.oreBoostEnd': 'Ore ×2 has worn off.',
   'toast.rebirth': 'Field #{field}. Ore value +{pct}% for good.',
-  'toast.gerald': 'Rebirth is unlocked at the surface.',
+  'toast.gerald': 'You can wake Gerald now: Rebirth tab, at the surface.',
   'toast.bought': '{item}!',
+  /** A tool level step: "Pickaxe +1!" (never the bare name of the tool you already own). */
+  'toast.boughtLevel': '{item} +{level}!',
   'toast.hatched': '{pet} joined your crew!',
 
   // --- Banners ---
@@ -881,10 +886,10 @@ export const en: Record<string, string> = {
   'hint.egg': 'You can afford an egg!',
   'hint.float.desktop': 'Hold ↑ or W to float up',
   'hint.float.touch': 'Hold ▲ to float up',
-  'hint.mech.worm': 'Worms! Break one for a dig-speed boost.',
+  'hint.mech.worm': 'Worms! Break a wriggly block for a dig-speed boost.',
   'hint.mech.pot': 'Buried pots burst into coins. No backpack space needed.',
   'hint.mech.fault': 'Fault line! Break one block and the whole line crumbles.',
-  'hint.mech.gas': 'Gas pocket! Break it and it blasts a 3×3 hole.',
+  'hint.mech.gas': 'Gas pocket! Break it for a 3×3 blast. It only shoves you.',
   'hint.mech.crystal': 'Crystals! Break the same colour again within 4 seconds for a combo.',
   'hint.mech.heat': 'Magma is hot! Break blue frost rocks to cool down.',
   // Platform-neutral fallback; prefer the .desktop/.touch twins where the platform is known.

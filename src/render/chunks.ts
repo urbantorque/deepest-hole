@@ -7,9 +7,15 @@
  *    dirty; the queue builds the dirty chunk nearest the camera first. A fault chain or gas blast that
  *    dirties many cells of one chunk costs one rebuild.
  *  - Chunk objects (grid cache, content list, mesh, GPU buffers) are pooled; buffers grow, never shrink.
+ *  - Idle prefetch (QA R2-16, optional `idle`): chunks more than `prefetchNearRows` beyond the
+ *    visible rows are sampled and meshed in the browser's idle time (several jobs per idle period
+ *    while it has room, one when it timed out), so the first sampling of a new band of the world
+ *    (a layer's fault lines, a room) and the mesh build of a chunk scrolling in stay out of the
+ *    frame. Closer chunks still get the in-frame jobs above, so a chunk is never late on screen.
  */
 import { BufferAttribute, BufferGeometry, Mesh, Sphere, Vector3, type Material, type Object3D } from 'three';
 import { FIELD_COLS } from '../core/field';
+import type { IdleDeadlineLike, IdleScheduler } from './idle';
 import { ChunkGrid, ContentList, MeshBuffers, meshChunk, type CellSampler, type MeshOptions } from './mesher';
 
 export interface ChunkRange {
@@ -76,7 +82,14 @@ export interface ChunkManagerOptions {
   mesh: MeshOptions;
   /** Rows sampled per frame for chunks that are not on screen yet (default 6 = 3 frames per chunk). */
   sliceRows?: number;
+  /** requestIdleCallback-like scheduler for the prefetch of far chunks (QA R2-16); null/absent = frames only. */
+  idle?: IdleScheduler | null;
+  /** With `idle`: chunks within this many rows beyond the visible rows still get in-frame jobs (default 1 screen). */
+  prefetchNearRows?: number;
 }
+
+/** An idle period needs this much room left (ms) for another chunk job. */
+const IDLE_ROOM_MS = 3;
 
 function copyF32(dst: Float32Array, src: Float32Array, n: number): void {
   for (let i = 0; i < n; i++) dst[i] = src[i];
@@ -105,6 +118,11 @@ export class ChunkManager {
   lastBuilds = 0;
   /** Bumps whenever the set of content records may have changed (chunk built or released). */
   contentVersion = 0;
+  /** Chunk jobs done in idle time (QA R2-16; tests / stats). */
+  idleJobs = 0;
+  private idleQueued = false;
+  private lastCenter = 0;
+  private lastScreenRows = 1;
 
   constructor(
     private readonly parent: Object3D,
@@ -113,6 +131,60 @@ export class ChunkManager {
     opts: ChunkManagerOptions,
   ) {
     this.opts = opts;
+  }
+
+  /** Idle prefetch: as many chunk jobs as the idle period has room for (one if it timed out). */
+  private readonly idleRun = (d: IdleDeadlineLike): void => {
+    this.idleQueued = false;
+    const center = this.lastCenter;
+    const screenRows = this.lastScreenRows;
+    let n = 0;
+    for (;;) {
+      if (d.didTimeout ? n >= 1 : d.timeRemaining() < IDLE_ROOM_MS) break;
+      const c = this.nearestDirty(center, screenRows, false);
+      if (!c) break;
+      this.job(c, center, screenRows);
+      this.idleJobs++;
+      n++;
+    }
+    if (this.nearestDirty(center, screenRows, false)) this.kickIdle();
+  };
+
+  private kickIdle(): void {
+    const idle = this.opts.idle;
+    if (!idle || this.idleQueued) return;
+    this.idleQueued = true;
+    idle(this.idleRun);
+  }
+
+  /**
+   * In-frame jobs go to chunks near the view. With idle prefetch, a chunk more than
+   * prefetchNearRows beyond the visible rows waits for idle time instead.
+   */
+  private inFrame(c: Chunk, centerRow: number, screenRows: number): boolean {
+    if (!this.opts.idle) return true;
+    const near = this.opts.prefetchNearRows ?? screenRows;
+    const top = centerRow - screenRows * 0.5 - near;
+    const bottom = centerRow + screenRows * 0.5 + near;
+    return c.y0 <= bottom && c.y0 + this.opts.chunkRows - 1 >= top;
+  }
+
+  /** The dirty chunk nearest the camera (only in-frame candidates when `frameOnly`). */
+  private nearestDirty(centerRow: number, screenRows: number, frameOnly: boolean): Chunk | null {
+    const rows = this.opts.chunkRows;
+    let best: Chunk | null = null;
+    let bestD = Infinity;
+    for (let i = 0; i < this.active.length; i++) {
+      const c = this.active[i];
+      if (!c.dirty) continue;
+      if (frameOnly && !this.inFrame(c, centerRow, screenRows)) continue;
+      const d = Math.abs(c.y0 + rows * 0.5 - centerRow);
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    return best;
   }
 
   get count(): number {
@@ -165,24 +237,17 @@ export class ChunkManager {
       this.parent.add(c.mesh);
       this.active.push(c);
     }
-    // Build queue: nearest dirty chunk to the camera first.
+    // Build queue: nearest dirty chunk to the camera first (far chunks wait for idle time).
+    this.lastCenter = centerRow;
+    this.lastScreenRows = screenRows;
     let done = 0;
     while (done < this.opts.maxBuildsPerFrame) {
-      let best: Chunk | null = null;
-      let bestD = Infinity;
-      for (let i = 0; i < this.active.length; i++) {
-        const c = this.active[i];
-        if (!c.dirty) continue;
-        const d = Math.abs(c.y0 + rows * 0.5 - centerRow);
-        if (d < bestD) {
-          bestD = d;
-          best = c;
-        }
-      }
+      const best = this.nearestDirty(centerRow, screenRows, true);
       if (!best) break;
       this.job(best, centerRow, screenRows);
       done++;
     }
+    if (this.opts.idle && this.nearestDirty(centerRow, screenRows, false)) this.kickIdle();
     this.lastBuilds = done;
     return done;
   }
@@ -206,7 +271,8 @@ export class ChunkManager {
 
   /**
    * Re-sample the cells of columns [x0, x1] x rows [y0, y1] that existing chunks cover and dirty
-   * those chunks. For world changes that emit no event (P2 wall seams mined out as rivals pass).
+   * the chunks where something changed. For world changes that emit no event (P2 wall seams mined
+   * out as rivals pass); a crew crossing rows with no seam costs no rebuild (QA R2-16).
    */
   resampleRect(x0: number, x1: number, y0: number, y1: number): void {
     const rows = this.opts.chunkRows;
@@ -216,8 +282,9 @@ export class ChunkManager {
       const lo = Math.max(y0, c.y0 - 1);
       const hi = Math.min(y1, c.y0 + rows);
       if (lo > hi) continue;
-      for (let y = lo; y <= hi; y++) for (let x = x0; x <= x1; x++) c.grid.resampleCell(this.sampler, x, y, seed);
-      c.dirty = true;
+      let changed = false;
+      for (let y = lo; y <= hi; y++) for (let x = x0; x <= x1; x++) if (c.grid.resampleCellIfChanged(this.sampler, x, y, seed)) changed = true;
+      if (changed) c.dirty = true;
     }
   }
 

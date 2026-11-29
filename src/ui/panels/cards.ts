@@ -12,15 +12,20 @@
  * and swaps in a ready icon node (each icon's SVG is parsed once, ahead of time in idle frames, and
  * reused). 'find:found' and friends only queue: the card starts in the next ui.update, outside the
  * simulation step that found it, and nothing here reads layout.
+ *
+ * The Inspector's reaction rides on the card (QA R2-07, R2-08): Weird Find and Buried Room cards
+ * show his line for that find or room in a small quoted strip with his portrait, at the same
+ * moment as the card. The line is claimed from ctx.inspector.cardLine() when the card is queued
+ * (no repeats within a session); it never goes through the speech bubble and its 20 s gap.
  */
 import { FINDS } from '../../content/finds';
 import { FOSSIL_SETS } from '../../content/fossils';
 import { ROOM_DEFS } from '../../content/rooms';
 import { TextSlot, Vis, add, h, icon } from '../dom';
-import { ICON_BONE, ICON_CERT, ICON_COIN, ICON_NOTE, findIcon } from '../icons';
-import { t } from '../i18n';
+import { ICON_BONE, ICON_CERT, ICON_COIN, ICON_NOTE, PORTRAIT_INSPECTOR, findIcon } from '../icons';
+import { has, t } from '../i18n';
 import { groupInt } from '../logic/core';
-import { fmtCoins, tf, type Kit } from '../kit';
+import { fillLeftovers, fmtCoins, tf, type Kit } from '../kit';
 
 type CardKind = 'find' | 'room' | 'cert' | 'fossil';
 
@@ -32,11 +37,15 @@ interface CardItem {
   body: string;
   coins: string;
   stamp: string;
+  /** The Inspector's line for this card ('' = none). */
+  say: string;
   epic: boolean;
   dur: number;
 }
 
 const QUEUE_MAX = 6;
+/** Extra seconds a card stays up when it carries an Inspector line (one more sentence to read). */
+const SAY_EXTRA_S = 1.6;
 
 /** Every icon a card can show (find icons + note, certificate, bone), for idle pre-parsing. */
 function allCardIcons(): string[] {
@@ -66,6 +75,8 @@ export class Cards {
   private readonly coinsVis: Vis;
   private readonly stamp: TextSlot;
   private readonly stampVis: Vis;
+  private readonly say: TextSlot;
+  private readonly sayVis: Vis;
   private readonly queue: CardItem[] = [];
   private kind: CardKind | '' = '';
   private left = 0;
@@ -73,7 +84,7 @@ export class Cards {
   private cur: CardItem | null = null;
   private held = false;
 
-  constructor(kit: Kit) {
+  constructor(private readonly kit: Kit) {
     const doc = kit.doc;
     this.doc = doc;
     this.warm = allCardIcons();
@@ -88,7 +99,13 @@ export class Cards {
     const coinsTxt = h(doc, 'span');
     add(coins, icon(doc, ICON_COIN), coinsTxt);
     const stamp = h(doc, 'div', 'dh-certstamp');
-    add(this.el, this.iconBox, kicker, title, body, coins, stamp);
+    // The Inspector's reaction: his portrait, his name and the line (QA R2-07).
+    const say = h(doc, 'div', 'dh-card__say');
+    const sayTxt = h(doc, 'span', 'dh-card__sayline');
+    const sayBody = h(doc, 'div', 'dh-card__saybody');
+    add(sayBody, h(doc, 'span', 'dh-card__who', t('insp.name')), sayTxt);
+    add(say, icon(doc, PORTRAIT_INSPECTOR, 'dh-ico dh-card__face'), sayBody);
+    add(this.el, this.iconBox, kicker, title, body, coins, stamp, say);
     this.el.addEventListener('click', () => {
       kit.unlock();
       this.left = Math.min(this.left, 0.01);
@@ -103,6 +120,21 @@ export class Cards {
     this.coinsVis = new Vis(coins);
     this.stamp = new TextSlot(stamp);
     this.stampVis = new Vis(stamp);
+    this.say = new TextSlot(sayTxt);
+    this.sayVis = new Vis(say);
+    this.sayVis.set(false);
+  }
+
+  /** Claim the Inspector's line for a find or room card now (marked as said), as display text. */
+  private claimLine(kind: 'find' | 'room', id: number, duplicate = false): string {
+    const insp = this.kit.ctx.inspector;
+    let key: string | null = null;
+    try {
+      key = insp && typeof insp.cardLine === 'function' ? insp.cardLine(kind, id, duplicate) : null;
+    } catch {
+      key = null;
+    }
+    return key && has(key) ? fillLeftovers(t(key)) : '';
   }
 
   private push(it: CardItem): void {
@@ -128,6 +160,7 @@ export class Cards {
   showFind(id: number, duplicate: boolean, coins: number): void {
     const def = FINDS[id];
     const key = def ? def.key : 'find' + id;
+    const say = this.claimLine('find', id, duplicate);
     this.push({
       kind: 'find',
       icon: findIcon(def ? def.icon : 'generic'),
@@ -136,14 +169,16 @@ export class Cards {
       body: tf('find.' + key + '.desc', 'card.find.fallbackDesc'),
       coins: duplicate && coins > 0 ? t('card.duplicate', { coins: fmtCoins(coins) }) : '',
       stamp: '',
+      say,
       epic: !!def && def.tier >= 4,
-      dur: duplicate ? 2.8 : 4.4,
+      dur: (duplicate ? 2.8 : 4.4) + (say ? SAY_EXTRA_S : 0),
     });
   }
 
   showRoom(roomId: number): void {
     const def = ROOM_DEFS[roomId];
     const key = def ? def.key : 'room' + roomId;
+    const say = this.claimLine('room', roomId);
     this.push({
       kind: 'room',
       icon: ICON_NOTE,
@@ -152,8 +187,9 @@ export class Cards {
       body: tf('room.' + key + '.note', 'card.room.fallbackNote'),
       coins: '',
       stamp: '',
+      say,
       epic: false,
-      dur: 5,
+      dur: 5 + (say ? SAY_EXTRA_S : 0),
     });
   }
 
@@ -166,6 +202,7 @@ export class Cards {
       body: tf('cert.' + depth + '.body', 'card.cert.body'),
       coins: '',
       stamp: t('card.cert.stamp'),
+      say: '',
       epic: false,
       dur: 5.5,
     });
@@ -181,6 +218,7 @@ export class Cards {
       body: t('card.fossilSet.body'),
       coins: '',
       stamp: '',
+      say: '',
       epic: true,
       dur: 5,
     });
@@ -217,6 +255,8 @@ export class Cards {
     this.coinsVis.set(it.coins.length > 0);
     this.stamp.set(it.stamp);
     this.stampVis.set(it.stamp.length > 0);
+    this.say.set(it.say);
+    this.sayVis.set(it.say.length > 0);
     this.vis.set(true);
     this.left = it.dur;
   }

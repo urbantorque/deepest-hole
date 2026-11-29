@@ -125,3 +125,18 @@ Lanes append requests here; the lead applies them (SPEC §0.2 Phase 1). One entr
 - Change: `AdsApi.hiddenReason: 'disabled' | 'adblock' | 'error' | null`; `Platform.adsUnavailable?(): boolean`; `'ads:hiddenChanged'` gains `reason`.
 - Why: CrazyGames requires telling the player why rewarded ads are missing when an ad blocker is on (QA R1-19); Basic Launch must show no rewarded button from boot on the mock (R1-06).
 - Status: applied (Phase 4 wiring, e30c6cb)
+
+## Phase 4 round 2 (applied; all additive)
+- File: src/core/contracts.ts
+  - `Platform.sdkDeviceType?(): 'desktop' | 'tablet' | 'mobile' | null` and `Platform.isOfflineMode?(): boolean` (Lane A, QA R2-23 / R2-04).
+  - `GameplayApi.sdkHold?(reason)` / `sdkRelease?(reason)`: stop SDK gameplay without pausing the sim (Lane A, QA R2-05, ride Skip offer).
+  - `AdsApi.requestRewarded`: doc only, `onReward` may return `false` for "nothing granted" (Lane A, QA R2-26).
+  - `InspectorApi.cardLine?(kind, id, duplicate?): string | null` (Lane U, QA R2-07/R2-08: find and room lines inside the card).
+  - `RenderApi.frameTimings?: { readonly jsMs: number; readonly drawMs: number }` (Lane R, QA R2-16 perf split).
+- File: src/core/events.ts
+  - `'inspector:card': { key: string; kind: 'find' | 'room'; id: number }` (Lane U).
+- File: src/config/balance.ts
+  - `world.spawnVein.bandCols / sideFromRow / sideEveryByLayer`; `spawnVein.everyByLayer[Crystal]` 4 → 3 (Lane W, QA R2-01 / R2-17).
+  - `rivals.offlineLeadFrac / offlineLeadM / offlineNoiseM / offlineMaxPassers / overtakeBonusCrewCooldownS / paceAnchorLagS` (Lane R, QA R2-13 / R2-14; added in Lane W's file with the lead's leave, checked by Lane W's reviewer).
+- Why: see DECISIONS.md "Phase 4 round 2".
+- Status: applied (lanes, Phase 4 round 2; checked by the lead)

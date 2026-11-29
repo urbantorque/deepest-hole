@@ -95,7 +95,7 @@ export class Hub {
     sheet.setAttribute('aria-label', t('hub.title'));
     this.el.appendChild(sheet);
     this.el.addEventListener('click', (ev: Event) => {
-      if (ev.target === this.el) this.hooks.close();
+      if (ev.target === this.el && kit.busy?.() !== true) this.hooks.close();
     });
 
     // ---- header ----
@@ -106,7 +106,9 @@ export class Hub {
     add(this.coinPill, icon(doc, ICON_COIN), coinNum);
     this.coins = new NumSlot(coinNum, fmtCoins);
     this.coinBump = new Replay(this.coinPill, 'dh-bump');
-    const close = button(doc, 'dh-iconbtn dh-x', null, () => this.hooks.close(), kit.unlock);
+    const close = button(doc, 'dh-iconbtn dh-x', null, () => {
+      if (kit.busy?.() !== true) this.hooks.close();
+    }, kit.unlock);
     testid(close, 'hub-close');
     close.setAttribute('aria-label', t('ui.close'));
     close.appendChild(icon(doc, ICON_CLOSE));
@@ -259,9 +261,11 @@ export class Hub {
     this.vis.set(false);
   }
 
+  // Every hub action ignores presses while an ad is pending or playing (QA R2-06): the spinner
+  // blocks the pointer and the panel is inert, and this guards keyboard and scripted presses too.
   private sell(): void {
     const ctx = this.kit.ctx;
-    if (ctx.state.backpack.count <= 0) return;
+    if (this.kit.busy?.() === true || ctx.state.backpack.count <= 0) return;
     const gained = ctx.economy.sellAll();
     if (gained > 0) this.flyToPill(this.sellBtn, Math.min(10, 3 + Math.floor(Math.log10(gained + 1) * 2)));
     this.update10();
@@ -287,16 +291,20 @@ export class Hub {
 
   private watchBoost(): void {
     const ctx = this.kit.ctx;
-    if (this.boostMode() !== 'ready') return;
+    if (this.kit.busy?.() === true || this.boostMode() !== 'ready') return;
     ctx.ads.requestRewarded('oreBoost', () => {
+      // A late adFinished after the 120 s safety timeout, when the coin twin already started a
+      // boost, grants nothing: report it so no reward animation or cooldown follows (QA R2-26).
+      if (ctx.economy.oreBoostActive()) return false;
       ctx.economy.startOreBoost();
       this.kit.reward('oreBoost');
+      return true;
     });
   }
 
   private buyBoost(): void {
     const ctx = this.kit.ctx;
-    if (this.boostMode() !== 'ready') return;
+    if (this.kit.busy?.() === true || this.boostMode() !== 'ready') return;
     const cost = ctx.economy.oreBoostCoinCost();
     if (!ctx.economy.spend(cost)) {
       this.kit.toast('toast.notEnoughCoins', undefined, 'warn');
@@ -308,6 +316,7 @@ export class Hub {
 
   private rideDown(): void {
     const ctx = this.kit.ctx;
+    if (this.kit.busy?.() === true) return;
     this.hooks.close();
     ctx.player.rideDown();
   }
