@@ -1,0 +1,428 @@
+/**
+ * Lane D. The always-on HUD (SPEC §15):
+ *  - top-left: depth (large) + layer name, record depth, coins (count-up), status pills
+ *    (2x Ore timer, Worm Boost, Guard shield when pets.guardReady()).
+ *  - top-right: event chip ("Wendy arrives in 2:14" / live name + timer), sound toggle, lift
+ *    button (underground only; pulses when the backpack is full; "RIDE UP!" during a rumble),
+ *    and a Shop button at the surface when the hub is closed.
+ *  - bottom-centre: backpack bar (count/capacity, segments by rarity), heat bar in Magma, combo
+ *    counter in Crystal. Screen fx: warm edge glow with heat, red rumble vignette + prompt.
+ * DOM writes happen in update10() (<= BALANCE.perf.hudHz) and only for changed values.
+ */
+import type { Ctx } from '../core/context';
+import { LAYER, LAYER_KEYS, RARITY_COLORS, RARITY_COUNT } from '../core/ids';
+import { layerOfRow } from '../core/field';
+import { COOLDOWN } from '../core/state';
+import { Flag, NumSlot, Replay, TextSlot, VarSlot, Vis, add, button, h, hex, icon, testid } from './dom';
+import {
+  ICON_BACKPACK, ICON_BOOST, ICON_COIN, ICON_HEAT, ICON_LIFT, ICON_SHIELD, ICON_SHOP, ICON_SOUND_OFF, ICON_SOUND_ON, ICON_WORM,
+} from './icons';
+import { t } from './i18n';
+import { CountUp, groupInt } from './logic/core';
+import { fmtClock, fmtCoins, type Kit } from './kit';
+
+/** UI tints for the 4 crystal cluster colours (combo counter). */
+const CRYSTAL_CSS = ['#c86bff', '#5fd3ff', '#7ce37c', '#ff6fb0'];
+
+export interface HudHooks {
+  openShop(): void;
+  hubOpen(): boolean;
+}
+
+export class Hud {
+  readonly left: HTMLElement;
+  readonly right: HTMLElement;
+  readonly bc: HTMLElement;
+  /** Lift button wrapper: the "Backpack full" hint anchors inside it. */
+  readonly liftWrap: HTMLElement;
+  readonly liftBtn: HTMLButtonElement;
+  readonly coinsEl: HTMLElement;
+
+  private readonly ctx: Ctx;
+  private readonly depth: NumSlot;
+  private readonly layerTxt: TextSlot;
+  private lastLayer = -2;
+  private readonly record: NumSlot;
+  private readonly coins: NumSlot;
+  readonly coinCount = new CountUp(0.8);
+  private readonly coinBump: Replay;
+  private lastCoinShown = -1;
+  private bumpCooldown = 0;
+
+  private readonly boostVis: Vis;
+  private readonly boostTxt: TextSlot;
+  private lastBoostS = -1;
+  private readonly wormVis: Vis;
+  private readonly guardVis: Vis;
+
+  private readonly chip: HTMLElement;
+  private readonly chipTxt: TextSlot;
+  private readonly chipVis: Vis;
+  private readonly chipLive: Flag;
+  private chipKind = '';
+  private chipSecs = -1;
+  private chipWasLive = false;
+
+  private readonly soundBtn: HTMLButtonElement;
+  private readonly soundOn: HTMLElement;
+  private readonly soundOff: HTMLElement;
+  private soundShown: boolean | null = null;
+
+  private readonly liftVis: Vis;
+  private readonly liftFull: Flag;
+  private readonly liftRumble: Flag;
+  private readonly liftLabel: TextSlot;
+  private readonly shopVis: Vis;
+
+  private readonly packEl: HTMLElement;
+  private readonly packCount: TextSlot;
+  private lastCount = -1;
+  private lastCap = -1;
+  private readonly segs: HTMLElement[] = [];
+  private readonly segLast: number[] = [];
+  private readonly rest: HTMLElement;
+  private lastRest = -1;
+  private readonly packFull: Flag;
+  private readonly packBlink: Replay;
+
+  private readonly heatVis: Vis;
+  private readonly heatVar: VarSlot;
+  private readonly heatHot: Flag;
+  private readonly heatTxt: TextSlot;
+  private readonly fxHeatVar: VarSlot;
+  private readonly fxHeatHot: Flag;
+  private readonly comboVis: Vis;
+  private readonly comboMult: NumSlot;
+  private readonly comboVar: VarSlot;
+  private comboColor = -2;
+  private readonly comboEl: HTMLElement;
+  private readonly rumbleVis: Vis;
+  private readonly rumblePromptVis: Vis;
+
+  constructor(
+    private readonly kit: Kit,
+    parent: HTMLElement,
+    private readonly hooks: HudHooks,
+  ) {
+    const doc = kit.doc;
+    this.ctx = kit.ctx;
+
+    // ---- screen fx (under everything) ----
+    const fxHeat = h(doc, 'div', 'dh-fx dh-fx--heat');
+    const fxRumble = h(doc, 'div', 'dh-fx dh-fx--rumble dh-off');
+    const rumblePrompt = h(doc, 'div', 'dh-rumbleprompt dh-off', t('hud.rumble'));
+    rumblePrompt.setAttribute('role', 'alert');
+    add(parent, fxHeat, fxRumble, rumblePrompt);
+    this.fxHeatVar = new VarSlot(fxHeat, '--heat');
+    this.fxHeatHot = new Flag(fxHeat, 'is-hot');
+    this.rumbleVis = new Vis(fxRumble);
+    this.rumblePromptVis = new Vis(rumblePrompt);
+    this.rumbleVis.set(false);
+    this.rumblePromptVis.set(false);
+
+    // ---- top-left ----
+    this.left = h(doc, 'div', 'dh-left');
+    const stats = h(doc, 'div', 'dh-stats dh-plaque');
+    const depthEl = testid(h(doc, 'div', 'dh-depth dh-num'), 'hud-depth');
+    const depthNum = h(doc, 'span');
+    const depthUnit = h(doc, 'small', undefined, t('unit.m', { n: '' }));
+    add(depthEl, depthNum, depthUnit);
+    const layerEl = h(doc, 'div', 'dh-layername');
+    const recordEl = h(doc, 'div', 'dh-record dh-num');
+    this.coinsEl = testid(h(doc, 'div', 'dh-coins dh-num'), 'hud-coins');
+    this.coinsEl.setAttribute('aria-label', t('hud.coins'));
+    const coinNum = h(doc, 'span');
+    add(this.coinsEl, icon(doc, ICON_COIN), coinNum);
+    add(stats, depthEl, layerEl, recordEl, this.coinsEl);
+    this.depth = new NumSlot(depthNum, (n) => groupInt(n));
+    this.layerTxt = new TextSlot(layerEl);
+    this.record = new NumSlot(recordEl, (n) => t('hud.record', { depth: groupInt(n) }));
+    this.coins = new NumSlot(coinNum, fmtCoins);
+    this.coinBump = new Replay(this.coinsEl, 'dh-bump');
+
+    const status = h(doc, 'div', 'dh-status');
+    const boost = h(doc, 'span', 'dh-pill dh-pill--boost');
+    const boostTxt = h(doc, 'span');
+    add(boost, icon(doc, ICON_BOOST), boostTxt);
+    const worm = h(doc, 'span', 'dh-pill dh-pill--worm');
+    add(worm, icon(doc, ICON_WORM), h(doc, 'span', undefined, t('hud.worm')));
+    const guard = h(doc, 'span', 'dh-pill dh-pill--guard');
+    add(guard, icon(doc, ICON_SHIELD), h(doc, 'span', undefined, t('hud.guard')));
+    add(status, boost, worm, guard);
+    this.boostVis = new Vis(boost);
+    this.boostTxt = new TextSlot(boostTxt);
+    this.wormVis = new Vis(worm);
+    this.guardVis = new Vis(guard);
+    this.boostVis.set(false);
+    this.wormVis.set(false);
+    this.guardVis.set(false);
+    add(this.left, stats, status);
+    parent.appendChild(this.left);
+
+    // ---- top-right ----
+    this.right = h(doc, 'div', 'dh-right');
+    const row = h(doc, 'div', 'dh-right__row');
+    this.chip = testid(h(doc, 'div', 'dh-chip'), 'event-chip');
+    this.chip.setAttribute('role', 'status');
+    const chipTxt = h(doc, 'span');
+    this.chip.appendChild(chipTxt);
+    this.chipTxt = new TextSlot(chipTxt);
+    this.chipVis = new Vis(this.chip);
+    this.chipLive = new Flag(this.chip, 'is-live');
+    this.soundBtn = button(doc, 'dh-iconbtn', null, () => {
+      const a = this.ctx.audio;
+      a.setMuted(!a.muted);
+      this.soundShown = null;
+      this.refreshSound();
+    }, kit.unlock);
+    this.soundOn = icon(doc, ICON_SOUND_ON);
+    this.soundOff = icon(doc, ICON_SOUND_OFF);
+    add(this.soundBtn, this.soundOn, this.soundOff);
+    add(row, this.chip, this.soundBtn);
+
+    this.liftWrap = h(doc, 'div', 'dh-liftwrap');
+    this.liftBtn = button(doc, 'dh-btn--primary dh-lift', null, () => {
+      this.ctx.player.callLift();
+    }, kit.unlock);
+    testid(this.liftBtn, 'lift-button');
+    this.liftBtn.setAttribute('aria-label', t('hud.lift.aria'));
+    const liftLabel = h(doc, 'span', 'dh-lift__label');
+    add(this.liftBtn, icon(doc, ICON_LIFT), liftLabel, h(doc, 'span', 'dh-lift__key', t('hud.lift.key')));
+    this.liftLabel = new TextSlot(liftLabel);
+    this.liftWrap.appendChild(this.liftBtn);
+    this.liftVis = new Vis(this.liftWrap);
+    this.liftFull = new Flag(this.liftBtn, 'is-full');
+    this.liftRumble = new Flag(this.liftBtn, 'is-rumble');
+
+    const shop = button(doc, 'dh-btn--primary', null, () => this.hooks.openShop(), kit.unlock);
+    add(shop, icon(doc, ICON_SHOP), h(doc, 'span', undefined, t('hud.shop')));
+    this.shopVis = new Vis(shop);
+    this.shopVis.set(false);
+    add(this.right, row, this.liftWrap, shop);
+    parent.appendChild(this.right);
+
+    // ---- bottom-centre ----
+    this.bc = h(doc, 'div', 'dh-bc');
+    const combo = h(doc, 'div', 'dh-combo');
+    const comboMult = h(doc, 'span', 'dh-combo__mult');
+    const comboBar = h(doc, 'span', 'dh-combo__bar');
+    const comboFill = h(doc, 'i', 'dh-combo__fill');
+    comboBar.appendChild(comboFill);
+    add(combo, h(doc, 'span', undefined, t('hud.combo')), comboMult, comboBar);
+    this.comboEl = combo;
+    this.comboVis = new Vis(combo);
+    this.comboMult = new NumSlot(comboMult, (n) => t('hud.combo.mult', { mult: n }));
+    this.comboVar = new VarSlot(combo, '--ct');
+    this.comboVis.set(false);
+
+    const heat = h(doc, 'div', 'dh-heat dh-plaque');
+    const heatBar = h(doc, 'div', 'dh-heat__bar');
+    const heatFill = h(doc, 'div', 'dh-heat__fill');
+    heatBar.appendChild(heatFill);
+    const heatTxt = h(doc, 'span', 'dh-heat__txt');
+    add(heat, icon(doc, ICON_HEAT), heatBar, heatTxt);
+    this.heatVis = new Vis(heat);
+    this.heatVar = new VarSlot(heat, '--heat');
+    this.heatHot = new Flag(heat, 'is-hot');
+    this.heatTxt = new TextSlot(heatTxt);
+    this.heatVis.set(false);
+
+    this.packEl = testid(h(doc, 'div', 'dh-pack dh-plaque'), 'hud-backpack');
+    const packLabel = h(doc, 'span', 'dh-pack__label', t('hud.backpack'));
+    const packCount = h(doc, 'span', 'dh-pack__count');
+    const bar = h(doc, 'div', 'dh-pack__bar');
+    for (let r = 0; r < RARITY_COUNT; r++) {
+      const s = h(doc, 'span', 'dh-pack__seg');
+      s.style.setProperty('background', hex(RARITY_COLORS[r]));
+      bar.appendChild(s);
+      this.segs.push(s);
+      this.segLast.push(-1);
+    }
+    this.rest = h(doc, 'span', 'dh-pack__rest');
+    bar.appendChild(this.rest);
+    add(this.packEl, icon(doc, ICON_BACKPACK), packLabel, packCount, bar);
+    this.packCount = new TextSlot(packCount);
+    this.packFull = new Flag(this.packEl, 'is-full');
+    this.packBlink = new Replay(this.packEl, 'is-blink');
+    add(this.bc, combo, heat, this.packEl);
+    parent.appendChild(this.bc);
+  }
+
+  /** Bottom-centre column (ride overlay and mechanic hint are inserted above the bars). */
+  insertAboveBars(el: HTMLElement): void {
+    this.bc.insertBefore(el, this.bc.firstChild);
+  }
+
+  blinkBackpack(): void {
+    this.packBlink.play();
+  }
+
+  /** Per render frame: animations that must be smooth (coin count-up). No DOM writes. */
+  frame(dt: number): void {
+    this.coinCount.setTarget(this.ctx.state.coins);
+    this.coinCount.update(dt);
+    if (this.bumpCooldown > 0) this.bumpCooldown -= dt;
+  }
+
+  private refreshSound(): void {
+    const muted = this.ctx.audio.muted || this.ctx.platform.platformMuted();
+    if (muted === this.soundShown) return;
+    this.soundShown = muted;
+    this.soundOn.classList.toggle('dh-gone', muted);
+    this.soundOff.classList.toggle('dh-gone', !muted);
+    this.soundBtn.setAttribute('aria-pressed', muted ? 'true' : 'false');
+    const label = this.ctx.platform.platformMuted() ? t('hud.sound.platform') : muted ? t('hud.sound.off') : t('hud.sound.on');
+    this.soundBtn.setAttribute('aria-label', label);
+    this.soundBtn.setAttribute('title', label);
+  }
+
+  /** <= 10 Hz: every HUD text and class. */
+  update10(): void {
+    const ctx = this.ctx;
+    const st = ctx.state;
+    const p = ctx.player;
+    const now = ctx.clock.now();
+    const atSurface = p.atSurface;
+    const riding = p.lift.state !== 'none';
+
+    this.depth.set(Math.floor(p.depth()));
+    const layer: number = atSurface ? -1 : layerOfRow(p.y);
+    if (layer !== this.lastLayer) {
+      this.lastLayer = layer;
+      this.layerTxt.set(layer < 0 ? t('hud.surface') : t('layer.' + (LAYER_KEYS[layer] ?? 'topsoil')));
+    }
+    this.record.set(Math.floor(st.recordDepth));
+    const shown = this.coinCount.display();
+    if (this.coins.set(shown)) {
+      if (shown > this.lastCoinShown && this.lastCoinShown >= 0 && this.bumpCooldown <= 0) {
+        this.coinBump.play();
+        this.bumpCooldown = 0.3;
+      }
+      this.lastCoinShown = shown;
+    }
+
+    // status pills
+    const boostOn = ctx.economy.oreBoostActive();
+    this.boostVis.set(boostOn);
+    if (boostOn) {
+      const secs = Math.max(0, Math.ceil(((st.cooldowns[COOLDOWN.oreBoostUntil] ?? now) - now) / 1000));
+      if (secs !== this.lastBoostS) {
+        this.lastBoostS = secs;
+        this.boostTxt.set(t('hud.boost', { time: fmtClock(secs) }));
+      }
+    }
+    this.wormVis.set(!atSurface && ctx.mechanics.wormBoostLeft() > 0);
+    this.guardVis.set(ctx.pets.guardReady());
+
+    this.updateChip(now);
+    this.refreshSound();
+
+    // lift + shop
+    const underground = !atSurface && !riding && p.y >= 0 && p.mode !== 'autoWalk';
+    this.liftVis.set(underground);
+    const cap = ctx.economy.backpackCapacity();
+    const full = cap > 0 && st.backpack.count >= cap;
+    const rumble = ctx.hazard.state === 'warning';
+    this.liftFull.set(full && !rumble);
+    this.liftRumble.set(rumble);
+    this.liftLabel.set(rumble ? t('hud.lift.rideUp') : t('hud.lift'));
+    this.shopVis.set(
+      atSurface && !riding && p.mode !== 'autoWalk' && !this.hooks.hubOpen() && (st.stats.trips > 0 || st.coins > 0 || st.backpack.count > 0 || st.totalEarned > 0),
+    );
+    this.rumbleVis.set(rumble && !atSurface);
+    this.rumblePromptVis.set(rumble && !atSurface && !riding);
+
+    // backpack
+    const count = st.backpack.count;
+    if (count !== this.lastCount || cap !== this.lastCap) {
+      this.lastCount = count;
+      this.lastCap = cap;
+      this.packCount.set(full ? t('hud.backpack.full') + ' ' + t('hud.backpack.count', { count, cap }) : t('hud.backpack.count', { count, cap }));
+      const by = st.backpack.byRarity;
+      let used = 0;
+      for (let r = 0; r < RARITY_COUNT; r++) {
+        const v = Math.max(0, by[r] | 0);
+        used += v;
+        if (v !== this.segLast[r]) {
+          this.segLast[r] = v;
+          this.segs[r].style.setProperty('flex-grow', String(v));
+        }
+      }
+      const rest = Math.max(0, cap - Math.max(used, count));
+      if (rest !== this.lastRest) {
+        this.lastRest = rest;
+        this.rest.style.setProperty('flex-grow', String(rest));
+      }
+    }
+    this.packFull.set(full);
+
+    // heat (Magma) and combo (Crystal)
+    const inMagma = !atSurface && p.y >= 0 && layerOfRow(p.y) === LAYER.Magma;
+    const heat = ctx.mechanics.heat01();
+    const heatQ = Math.round(Math.max(0, Math.min(1, heat)) * 50) / 50;
+    this.heatVis.set(inMagma || heatQ > 0.02);
+    this.heatVar.set(heatQ);
+    const slowed = ctx.mechanics.heatSlowed();
+    this.heatHot.set(slowed);
+    this.heatTxt.set(slowed ? t('hud.heat.slowed') : t('hud.heat'));
+    this.fxHeatVar.set(atSurface ? 0 : heatQ);
+    this.fxHeatHot.set(slowed && !atSurface);
+
+    const combo = ctx.mechanics.combo();
+    const comboOn = !atSurface && combo.mult > 1 && combo.timeLeft > 0;
+    this.comboVis.set(comboOn);
+    if (comboOn) {
+      this.comboMult.set(combo.mult);
+      const win = ctx.balance.mechanics.crystal.comboWindowS;
+      this.comboVar.set(Math.round(Math.max(0, Math.min(1, combo.timeLeft / win)) * 40) / 40);
+      if (combo.color !== this.comboColor) {
+        this.comboColor = combo.color;
+        this.comboEl.style.setProperty('--cc', CRYSTAL_CSS[((combo.color % 4) + 4) % 4] ?? CRYSTAL_CSS[0]);
+      }
+    }
+  }
+
+  private updateChip(now: number): void {
+    const ev = this.ctx.events;
+    const a = ev.active();
+    let live = false;
+    let kind = '';
+    let secs = 0;
+    if (a) {
+      live = true;
+      kind = a.kind;
+      secs = Math.max(0, Math.ceil((a.endsAt - now) / 1000));
+    } else {
+      const n = ev.next();
+      kind = n.kind;
+      secs = Math.ceil((n.startsAt - now) / 1000);
+    }
+    const visible = live || secs > 0;
+    this.chipVis.set(visible);
+    if (!visible) return;
+    if (live === this.chipWasLive && kind === this.chipKind && secs === this.chipSecs) return;
+    if (kind !== this.chipKind) {
+      if (this.chipKind) this.chip.classList.remove('k-' + this.chipKind);
+      this.chip.classList.add('k-' + kind);
+    }
+    this.chipWasLive = live;
+    this.chipKind = kind;
+    this.chipSecs = secs;
+    this.chipLive.set(live);
+    const name = t('event.' + kind);
+    this.chipTxt.set(live ? t('event.chip.live', { name, time: fmtClock(secs) }) : t('event.chip.next', { name, time: fmtClock(secs) }));
+  }
+
+  /** Screen point of the coin counter for flying coins. Read only from one-off event handlers. */
+  coinTarget(out: { x: number; y: number }): void {
+    const el = this.coinsEl as HTMLElement & { getBoundingClientRect?: () => DOMRect };
+    if (typeof el.getBoundingClientRect === 'function') {
+      const r = el.getBoundingClientRect();
+      out.x = r.left + Math.min(r.width, 28) * 0.5;
+      out.y = r.top + r.height * 0.5;
+    } else {
+      out.x = 40;
+      out.y = 90;
+    }
+  }
+}

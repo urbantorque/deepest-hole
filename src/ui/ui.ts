@@ -1,12 +1,602 @@
 /**
- * Lane D. UiApi: DOM HUD, panels, hints, toasts, popups, board (SPEC §15).
- * STUB (Phase 0): replace with the real implementation. Contract: src/core/contracts.ts UiApi.
+ * Lane D. UiApi: the DOM overlay on top of the canvas (SPEC §15). Composes the HUD, board,
+ * Inspector bubble, hints, toasts/banners, world pops, cards, ride overlay, return card, grade
+ * stamp, and the full panels (hub, cave-in, hatch), and wires them to the bus.
+ *
+ * Contract notes (ARCHITECTURE §3-§5):
+ *  - The factory only reads ctx; DOM is built and bus listeners are attached in init(root).
+ *  - Full panels pair gameplay.block('panel:<id>') / unblock exactly once (logic/core PanelStack)
+ *    and emit 'ui:panel'. Cards, toasts, the return card and the ride overlay never block.
+ *  - Grade flow: 'grade:stamped' + 'surface:arrived' (either order) -> stamp ~1.6 s ->
+ *    exactly one 'grade:done' -> Lane E (midgame if eligible) -> 'surface:ready' -> hub opens.
+ *    If 'surface:ready' never comes (and no ad is running) the hub opens after 2.5 s anyway.
+ *  - update(dt) runs every render frame: timers only; DOM text/classes are written at
+ *    <= BALANCE.perf.hudHz and only when values change; no layout reads in the frame path.
  */
 import type { Ctx } from '../core/context';
 import type { UiApi } from '../core/contracts';
-import { noopUi } from '../core/testing';
+import { LAYER_KEYS, RARITY_KEYS, type PanelId, type RewardedPlacement } from '../core/ids';
+import { emptyCell } from '../core/contracts';
+import { isDiggable } from '../core/field';
+import { FOSSIL_SETS } from '../content/fossils';
+import { Board } from './board';
+import { InspectorBubble } from './bubble';
+import { Vis, add, h, testid } from './dom';
+import { HintViews } from './hints';
+import { Hub, type TabId } from './hub';
+import { Hud } from './hud';
+import { t } from './i18n';
+import { displayName, fillLeftovers, fmtClock, fmtCoins, tf, type Kit, type Params, type Tone } from './kit';
+import { GradeFlow, PanelStack, RecordBanner, Throttle } from './logic/core';
+import { Ftue, HintBook, type FtueInput } from './logic/ftue';
+import { CaveInPanel } from './panels/caveIn';
+import { Cards } from './panels/cards';
+import { GradeStamp } from './panels/grade';
+import { HatchOverlay } from './panels/hatch';
+import { ReturnCard } from './panels/returnCard';
+import { RideOverlay } from './panels/ride';
+import { Popups } from './popups';
+import { injectStyles } from './styles';
+import { Banners, MechHint, RewardBurst, Toasts } from './toasts';
+import { TouchControls } from './touch';
 
-export function createUi(ctx: Ctx): UiApi {
-  void ctx;
-  return noopUi(); // STUB
+export interface UiInternals {
+  readonly ftue: Ftue;
+  readonly book: HintBook;
+  readonly panels: PanelStack;
+  readonly grade: GradeFlow;
+  readonly hub: () => Hub | null;
+  readonly returnCard: () => ReturnCard | null;
+  /** Number of throttled DOM passes so far (tests: HUD rate). */
+  readonly ticks: () => number;
+}
+
+export type UiImpl = UiApi & { readonly internals: UiInternals };
+
+interface Views {
+  root: HTMLElement;
+  hud: Hud;
+  board: Board;
+  bubble: InspectorBubble;
+  toasts: Toasts;
+  banners: Banners;
+  reward: RewardBurst;
+  mech: MechHint;
+  pops: Popups;
+  hints: HintViews;
+  touch: TouchControls;
+  ride: RideOverlay;
+  returnCard: ReturnCard;
+  cards: Cards;
+  stamp: GradeStamp;
+  cavein: CaveInPanel;
+  hatch: HatchOverlay;
+  hub: Hub;
+  busy: Vis;
+}
+
+const EPIC_TOAST_GAP_S = 2.5;
+
+export function createUi(ctx: Ctx): UiImpl {
+  const throttle = new Throttle(ctx.balance.perf.hudHz);
+  const book = new HintBook(
+    () => ctx.state.hints,
+    (shown, id) => ctx.bus.emit(shown ? 'hint:show' : 'hint:hide', { id }),
+  );
+  const ftue = new Ftue(book);
+  const grade = new GradeFlow(1.6, 2.5);
+  const record = new RecordBanner(10);
+  const panels = new PanelStack(
+    () => ctx.gameplay,
+    (panel, open) => ctx.bus.emit('ui:panel', { panel, open }),
+  );
+
+  let v: Views | null = null;
+  let capture = false;
+  let adBusy = false;
+  let touchMode = false;
+  let uiTime = 0;
+  let tickCount = 0;
+  let acc10 = 0;
+  let readyFallback = -1;
+  let stampShown = false;
+  let lastEpicToast = -99;
+  let lastLostPop = -99;
+  let lastPhasePop = -99;
+  const lastReward: Record<string, number> = {};
+  const cell = emptyCell();
+  const pt = { x: 0, y: 0 };
+  const probe: FtueInput = {
+    panelOpen: false, hubOpen: false, riding: false, atSurface: true, inVoid: false, backpackFull: false, oreBeside: false,
+    coins: 0, dirtEggPrice: 0, blocksBroken: 0,
+  };
+
+  const isTouch = (): boolean => {
+    if (ctx.input && ctx.input.isTouch) return true;
+    const dev = ctx.platform ? ctx.platform.deviceType() : 'desktop';
+    return dev === 'mobile' || dev === 'tablet';
+  };
+
+  const kit: Kit = {
+    ctx,
+    get doc(): Document {
+      if (!v) throw new Error('ui not initialised');
+      return v.root.ownerDocument as Document;
+    },
+    unlock(): void {
+      try {
+        ctx.audio.unlock();
+      } catch {
+        /* audio may not be ready yet */
+      }
+    },
+    isTouch,
+    toast(key: string, params?: Params, tone: Tone = 'info'): void {
+      if (v) v.toasts.show(fillLeftovers(t(key, params)), tone);
+    },
+    reward(placement: RewardedPlacement): void {
+      if (!v) return;
+      const last = lastReward[placement] ?? -99;
+      if (uiTime - last < 1.2) return;
+      lastReward[placement] = uiTime;
+      v.reward.play(t('reward.' + placement));
+    },
+  };
+
+  // ---- panels -----------------------------------------------------------------------------
+
+  function openHub(tab?: TabId): void {
+    if (!v) return;
+    if (panels.isOpen('hub') && v.hub.open) {
+      // Already open (e.g. the fallback opened it and surface:ready came late): only switch tab.
+      if (tab) v.hub.select(tab);
+      return;
+    }
+    const first = !book.seen('pickaxe');
+    panels.openPanel('hub');
+    v.hub.show(first ? 'tools' : tab);
+  }
+
+  /** Coin counter position for flying coins: read once per 2 s at most (event handlers only). */
+  let coinTargetAt = -99;
+  const coinPt = { x: 0, y: 0 };
+  function coinTarget(): { x: number; y: number } {
+    if (v && (uiTime - coinTargetAt > 2 || coinTargetAt < 0)) {
+      coinTargetAt = uiTime;
+      v.hud.coinTarget(coinPt);
+    }
+    return coinPt;
+  }
+
+  function centerOf(el: HTMLElement, out: { x: number; y: number }): boolean {
+    const e = el as HTMLElement & { getBoundingClientRect?: () => DOMRect };
+    if (typeof e.getBoundingClientRect !== 'function') return false;
+    const r = e.getBoundingClientRect();
+    out.x = r.left + r.width * 0.5;
+    out.y = r.top + r.height * 0.5;
+    return r.width > 0 || r.height > 0;
+  }
+
+  function closeHub(): void {
+    if (!v) return;
+    v.hub.hide();
+    panels.closePanel('hub');
+  }
+
+  function openCaveIn(value: number): void {
+    if (!v) return;
+    panels.openPanel('caveIn');
+    v.cavein.open(value);
+  }
+
+  function closeCaveIn(): void {
+    if (!v) return;
+    v.cavein.close();
+    panels.closePanel('caveIn');
+  }
+
+  // ---- helpers ----------------------------------------------------------------------------
+
+  function oreBeside(): boolean {
+    const p = ctx.player;
+    if (p.atSurface || p.y < 0) return false;
+    for (let dx = -1; dx <= 1; dx += 2) {
+      const x = p.x + dx;
+      if (!isDiggable(x, p.y)) continue;
+      ctx.world.getCell(x, p.y, cell);
+      if (cell.solid && cell.ore >= 0) return true;
+    }
+    return false;
+  }
+
+  function fillProbe(): FtueInput {
+    const p = ctx.player;
+    const st = ctx.state;
+    const cap = ctx.economy.backpackCapacity();
+    probe.panelOpen = panels.any() || adBusy;
+    probe.hubOpen = panels.isOpen('hub');
+    probe.riding = p.lift.state !== 'none';
+    probe.atSurface = p.atSurface;
+    probe.inVoid = !p.atSurface && p.y >= ctx.balance.layers[6].startDepth;
+    probe.backpackFull = cap > 0 && st.backpack.count >= cap;
+    probe.oreBeside = book.seen('dig') && !book.seen('sideways') ? oreBeside() : false;
+    probe.coins = st.coins;
+    probe.dirtEggPrice = probe.hubOpen && !book.seen('egg') ? ctx.pets.eggPrice('dirt') : 0;
+    probe.blocksBroken = st.stats.blocksBroken;
+    return probe;
+  }
+
+  function applyScreenClasses(root: HTMLElement): void {
+    const win = root.ownerDocument ? root.ownerDocument.defaultView : null;
+    const w = win && typeof win.innerWidth === 'number' ? win.innerWidth : 1280;
+    const hgt = win && typeof win.innerHeight === 'number' ? win.innerHeight : 720;
+    root.classList.toggle('is-short', hgt < 560);
+    root.classList.toggle('is-narrow', w < 720);
+  }
+
+  function setTouchMode(on: boolean): void {
+    if (!v || on === touchMode) return;
+    touchMode = on;
+    v.root.classList.toggle('is-touch', on);
+    if (on) v.hud.liftWrap.setAttribute('data-testid', 'touch-lift');
+    else v.hud.liftWrap.removeAttribute('data-testid');
+  }
+
+  // ---- bus wiring (attached in init) ---------------------------------------------------------
+
+  function wire(): void {
+    const bus = ctx.bus;
+
+    bus.on('inspector:say', (p) => {
+      if (!v) return;
+      const cur = ctx.inspector.current();
+      const params = cur && cur.key === p.key ? cur.params : undefined;
+      v.bubble.say(p.key, params, ctx.player.atSurface);
+    });
+
+    bus.on('grade:stamped', (p) => {
+      if (!v) return;
+      const verdict = fillLeftovers(t(p.verdictKey));
+      if (grade.onStamped(p.grade, p.verdictKey)) v.stamp.show(p.grade, verdict);
+      else v.stamp.setText(p.grade, verdict);
+      stampShown = true;
+    });
+    bus.on('surface:arrived', () => grade.onArrived());
+    bus.on('surface:ready', () => {
+      readyFallback = -1;
+      if (ctx.player.atSurface) openHub();
+    });
+    bus.on('surface:left', () => {
+      closeHub();
+      record.startTrip(ctx.state.recordDepth);
+    });
+    bus.on('lift:rideStart', () => {
+      if (v) v.ride.onRideStart();
+    });
+    bus.on('lift:called', () => ftue.onLiftCalled());
+
+    bus.on('layer:entered', (p) => {
+      if (!v || !p.first || p.layer <= 0) return;
+      const name = t('layer.' + LAYER_KEYS[p.layer]).toUpperCase();
+      v.banners.show(t('banner.layer', { layer: name, depth: ctx.balance.layers[p.layer].startDepth }), '');
+    });
+    bus.on('depth:record', (p) => {
+      if (v && record.onRecord(p.depth)) v.banners.show(t('banner.record'), t('banner.recordSub', { depth: Math.floor(p.depth) }), true);
+    });
+    bus.on('mechanic:first', (p) => {
+      if (v && book.claim('mech.' + p.mechanic)) v.mech.show(t('hint.mech.' + p.mechanic));
+    });
+
+    // juice
+    bus.on('ore:collected', (p) => {
+      if (!v) return;
+      v.pops.queueOre(p.x, p.y, p.rarity, p.mutation, p.goldRush, p.value);
+      if (p.rarity >= 3 && (p.rarity >= 4 || uiTime - lastEpicToast > EPIC_TOAST_GAP_S)) {
+        lastEpicToast = uiTime;
+        kit.toast('toast.epicOre', { rarity: t('rarity.' + RARITY_KEYS[p.rarity]) }, 'epic');
+      }
+    });
+    bus.on('block:broken', (p) => {
+      if (!v) return;
+      v.pops.noteSource(p.x, p.y, p.ore);
+      if (p.cause === 'dig') ftue.onDig(p.y === ctx.player.y && p.x !== ctx.player.x);
+    });
+    bus.on('ore:pulled', (p) => {
+      if (v) v.pops.noteSource(p.x, p.y, p.rarity);
+    });
+    bus.on('ore:lost', (p) => {
+      if (!v || uiTime - lastLostPop < 0.5) return;
+      lastLostPop = uiTime;
+      v.pops.spawnCell(p.x, p.y, t('pop.full'), '', 'is-warn');
+      v.hud.blinkBackpack();
+    });
+    bus.on('backpack:full', () => {
+      if (v) v.hud.blinkBackpack();
+    });
+    bus.on('pot:burst', (p) => {
+      if (!v) return;
+      v.pops.spawnCell(p.x, p.y, t('pop.value', { v: fmtCoins(p.coins) }), '', 'is-coin', true);
+      const to = coinTarget();
+      v.pops.flyCoinsFromCell(p.x, p.y, to.x, to.y, 7);
+    });
+    bus.on('fault:chain', (p) => {
+      if (v && p.cells > 1) v.pops.spawnPlayer(t('pop.chain', { n: p.cells }), '', 'is-info', true);
+    });
+    bus.on('gas:blast', (p) => {
+      if (v) v.pops.spawnCell(p.x, p.y, t('pop.poof'), '', 'is-good', true);
+    });
+    bus.on('worm:boost', (p) => {
+      if (v) v.pops.spawnCell(p.x, p.y, t('pop.worm'), '', 'is-good', true);
+    });
+    bus.on('combo', (p) => {
+      if (v && p.mult > 1) v.pops.spawnPlayer(t('pop.combo', { mult: p.mult }), '', 'is-crystal', true);
+    });
+    bus.on('phase:blocked', (p) => {
+      if (!v || uiTime - lastPhasePop < 0.7) return;
+      lastPhasePop = uiTime;
+      v.pops.spawnCell(p.x, p.y, t('pop.phased'), '', 'is-info');
+    });
+    bus.on('void:float', () => ftue.onFloat());
+
+    // hazard
+    bus.on('rumble:escaped', () => kit.toast('toast.escaped', undefined, 'good'));
+    bus.on('cavein', (p) => {
+      if (p.guard) {
+        const pet = ctx.pets.equippedPets().find((q) => ctx.pets.species(q.species).ability === 'guard');
+        const name = pet ? t('pet.' + ctx.pets.species(pet.species).key) : t('toast.guardFallback');
+        kit.toast('toast.guard', { pet: name }, 'good');
+        return;
+      }
+      openCaveIn(p.backpackValue);
+    });
+    bus.on('cavein:resolved', () => closeCaveIn());
+
+    // pets, eggs, offline
+    bus.on('hatch:start', (p) => {
+      if (v) v.hatch.noteEgg(p.kind);
+    });
+    bus.on('pet:hatched', (p) => {
+      if (v) v.hatch.enqueue(p.species, p.rarity);
+    });
+    bus.on('egg:found', () => kit.toast('toast.fossilEgg', undefined, 'epic'));
+    bus.on('offline:earnings', (p) => {
+      if (v) v.returnCard.open(p.coins, p.passedBy);
+    });
+    bus.on('block:hit', () => {
+      if (v && v.returnCard.active) v.returnCard.onDig();
+    });
+
+    // discoveries
+    bus.on('find:found', (p) => {
+      if (v) v.cards.showFind(p.id, p.duplicate, p.coins);
+    });
+    bus.on('fossil:found', (p) => {
+      if (p.duplicate) {
+        if (p.coins > 0) kit.toast('toast.fossilDup', { coins: fmtCoins(p.coins) }, 'good');
+        return;
+      }
+      const def = FOSSIL_SETS[p.set];
+      const have = ctx.state.fossils[p.set] ?? [];
+      let n = 0;
+      for (const x of have) if (x) n++;
+      const setName = def ? tf('fossil.' + def.key + '.name', 'card.fossil.fallbackName') : t('card.fossil.fallbackName');
+      kit.toast('toast.fossil', { set: setName, n: Math.max(1, n) }, 'epic');
+    });
+    bus.on('fossil:setComplete', (p) => {
+      if (v) v.cards.showFossilSet(p.set);
+    });
+    bus.on('room:discovered', (p) => {
+      if (v) v.cards.showRoom(p.roomId);
+    });
+    bus.on('room:chest', (p) => {
+      if (p.coins > 0) kit.toast('toast.chest', { coins: fmtCoins(p.coins) }, 'good');
+    });
+    bus.on('certificate', (p) => {
+      if (v) v.cards.showCert(p.depth);
+    });
+
+    // rivals and events
+    bus.on('rival:overtake', (p) => {
+      const crew = displayName(ctx.rivals.nameOf(p.crewId));
+      if (p.byPlayer) kit.toast('toast.overtook', { crew, bonus: fmtCoins(p.bonus) }, 'good');
+      else kit.toast('toast.overtaken', { crew }, 'warn');
+    });
+    bus.on('event:start', (p) => {
+      if (v) v.banners.show(t('banner.event.' + p.kind), t('banner.event.' + p.kind + '.sub'));
+    });
+    bus.on('oreBoost:changed', (p) => {
+      if (p.active) kit.toast('toast.oreBoost', { time: fmtClock(Math.max(0, (p.until - ctx.clock.now()) / 1000)) }, 'good');
+      else kit.toast('toast.oreBoostEnd');
+    });
+    bus.on('reward:granted', (p) => kit.reward(p.placement));
+    bus.on('toast', (p) => kit.toast(p.key, p.params, p.tone ?? 'info'));
+
+    // Gerald and rebirth
+    bus.on('gerald:seen', () => {
+      if (v) v.banners.show(t('banner.gerald'), t('banner.gerald.sub'));
+      kit.toast('toast.gerald', undefined, 'epic');
+    });
+    bus.on('rebirth:request', () => {
+      closeHub();
+    });
+    bus.on('rebirth:done', (p) => {
+      if (v) v.banners.show(t('banner.field', { n: p.fieldNumber }), t('banner.field.sub'));
+      kit.toast('toast.rebirth', { field: p.fieldNumber, pct: Math.round(p.rebirths * ctx.balance.rebirth.valueBonusPerRebirth * 100) }, 'epic');
+      record.startTrip(ctx.state.recordDepth);
+      if (v) v.hud.coinCount.snap(ctx.state.coins);
+    });
+  }
+
+  // ---- per-frame + throttled passes --------------------------------------------------------
+
+  function tick10(dt: number): void {
+    if (!v) return;
+    tickCount++;
+    setTouchMode(isTouch());
+    const any = panels.any();
+    v.hud.update10();
+    v.board.update();
+    v.ride.update10();
+    v.returnCard.update10();
+    v.hub.update10();
+    if (panels.isOpen('caveIn')) v.cavein.update10();
+    v.bubble.setSurface(ctx.player.atSurface);
+    ftue.update(dt, fillProbe());
+    v.hints.update10(any || adBusy);
+    v.touch.update10(touchMode, any || adBusy);
+  }
+
+  const api: UiImpl = {
+    init(root: HTMLElement): void {
+      if (v) return;
+      const doc = root.ownerDocument as Document;
+      injectStyles(doc);
+      root.classList.add('dh-ui');
+      applyScreenClasses(root);
+      const parts = { root } as Views;
+      v = parts;
+      // Build order = paint order inside each z-layer.
+      parts.pops = new Popups(ctx, doc, root, ctx.balance.perf.maxPopups);
+      parts.hud = new Hud(kit, root, { openShop: () => openHub(), hubOpen: () => panels.isOpen('hub') });
+      parts.board = new Board(ctx, doc, parts.hud.left, isTouch() && (doc.defaultView?.innerHeight ?? 720) < 520, kit.unlock);
+      parts.mech = new MechHint(doc);
+      parts.ride = new RideOverlay(kit);
+      parts.hud.insertAboveBars(parts.mech.el);
+      parts.hud.insertAboveBars(parts.ride.el);
+      parts.bubble = new InspectorBubble(doc, root, ctx.balance.inspector.bubbleS);
+      parts.banners = new Banners(doc, root);
+      const cardsCol = h(doc, 'div', 'dh-cards');
+      root.appendChild(cardsCol);
+      parts.returnCard = new ReturnCard(kit, (_coins, from) => {
+        if (!v || !centerOf(from, pt)) return;
+        const fx = pt.x;
+        const fy = pt.y;
+        const to = coinTarget();
+        v.pops.flyCoins(fx, fy, to.x, to.y, 8);
+      });
+      parts.cards = new Cards(kit);
+      add(cardsCol, parts.returnCard.el, parts.cards.el);
+      parts.touch = new TouchControls(ctx, doc, root, kit.unlock, () => ftue.onFloat());
+      parts.hints = new HintViews(ctx, doc, root, parts.hud.liftWrap, ftue, () => touchMode);
+      parts.touch.floatBtn.appendChild(parts.hints.floatEl);
+      parts.stamp = new GradeStamp(doc, root);
+      parts.hub = new Hub(kit, { close: closeHub, coinCount: parts.hud.coinCount, ftue, pops: parts.pops });
+      parts.cavein = new CaveInPanel(kit);
+      parts.hatch = new HatchOverlay(
+        kit,
+        () => panels.openPanel('hatch'),
+        () => panels.closePanel('hatch'),
+      );
+      root.appendChild(parts.hub.el);
+      root.appendChild(parts.cavein.el);
+      root.appendChild(parts.hatch.el);
+      parts.toasts = new Toasts(doc, root);
+      parts.reward = new RewardBurst(doc, root);
+      const busy = testid(h(doc, 'div', 'dh-busy dh-off'), 'ad-busy');
+      busy.setAttribute('role', 'alert');
+      busy.setAttribute('aria-busy', 'true');
+      add(busy, h(doc, 'div', 'dh-spinner'), h(doc, 'div', undefined, t('ads.wait')));
+      root.appendChild(busy);
+      parts.busy = new Vis(busy);
+      parts.busy.set(adBusy);
+
+      parts.hud.coinCount.snap(ctx.state.coins);
+      record.startTrip(ctx.state.recordDepth);
+      setTouchMode(isTouch());
+      if (capture) root.classList.add('is-capture');
+
+      const win = doc.defaultView;
+      if (win) {
+        win.addEventListener('keydown', (e: Event) => {
+          const k = e as KeyboardEvent;
+          if (k.key !== 'Escape' && k.code !== 'Escape') return;
+          if (!v) return;
+          if (v.hatch.open) v.hatch.skip();
+          else if (panels.isOpen('hub')) closeHub();
+        });
+        win.addEventListener('resize', () => {
+          if (v) applyScreenClasses(v.root);
+          coinTargetAt = -99;
+        });
+      }
+      wire();
+      tick10(0);
+    },
+
+    update(dt: number): void {
+      if (!v) return;
+      const d = dt > 0 && Number.isFinite(dt) ? Math.min(dt, 0.25) : 0;
+      uiTime += d;
+      acc10 += d;
+      v.hud.frame(d);
+      v.toasts.update(d);
+      v.banners.update(d);
+      v.mech.update(d);
+      v.bubble.update(d);
+      v.cards.update(d);
+      v.returnCard.update(d);
+      v.hatch.update(d);
+      if (grade.update(d)) {
+        v.stamp.hide();
+        stampShown = false;
+        readyFallback = 2.5; // set before emitting: 'surface:ready' may arrive synchronously
+        ctx.bus.emit('grade:done', {});
+      } else if (stampShown && !grade.stamping) {
+        v.stamp.hide();
+        stampShown = false;
+      }
+      v.pops.flush();
+      if (readyFallback > 0 && !ctx.ads.busy) {
+        readyFallback -= d;
+        if (readyFallback <= 0) {
+          readyFallback = -1;
+          if (ctx.player.atSurface && ctx.player.lift.state === 'none') openHub();
+        }
+      }
+      if (throttle.tick(d)) {
+        const a = acc10;
+        acc10 = 0;
+        tick10(a);
+      }
+    },
+
+    openPanel(panel: PanelId): void {
+      if (panel === 'hub') openHub();
+      else if (panel === 'rebirth') openHub('rebirth');
+      else if (panel === 'museumCard') openHub('museum');
+      else if (panel === 'caveIn') openCaveIn(ctx.state.backpack.value);
+    },
+
+    closePanel(panel: PanelId): void {
+      if (panel === 'hub' || panel === 'rebirth' || panel === 'museumCard') closeHub();
+      else if (panel === 'caveIn') closeCaveIn();
+    },
+
+    isFullPanelOpen(): boolean {
+      return panels.any();
+    },
+
+    setAdBusy(on: boolean): void {
+      adBusy = on;
+      if (!v) return;
+      v.busy.set(on);
+      if (on) v.touch.releaseAll();
+    },
+
+    setCaptureMode(on: boolean): void {
+      capture = on;
+      if (v) v.root.classList.toggle('is-capture', on);
+    },
+
+    internals: {
+      ftue,
+      book,
+      panels,
+      grade,
+      hub: () => (v ? v.hub : null),
+      returnCard: () => (v ? v.returnCard : null),
+      ticks: () => tickCount,
+    },
+  };
+  return api;
 }

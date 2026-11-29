@@ -1,0 +1,301 @@
+/**
+ * Lane D. Pure UI logic (no DOM): throttling, count-ups, panel/gameplay pairing, rewarded-button
+ * pairing, grade stamp flow, NEW DEPTH RECORD gating, return-card auto-collect.
+ * Everything here is unit-tested in tests/d-*.test.ts.
+ */
+import type { PanelId, RewardedPlacement } from '../../core/ids';
+
+// ---------------------------------------------------------------------------------------------
+// Throttle (SPEC §15/§18: HUD text updates at <= 10 Hz)
+// ---------------------------------------------------------------------------------------------
+
+export class Throttle {
+  readonly period: number;
+  private acc: number;
+  constructor(hz: number) {
+    this.period = 1 / Math.max(0.001, hz);
+    this.acc = this.period; // first call ticks immediately
+  }
+  /** Advance by dt seconds; true at most once per period (backlog is dropped, never bursts). */
+  tick(dt: number): boolean {
+    if (dt > 0 && Number.isFinite(dt)) this.acc += dt;
+    if (this.acc < this.period - 1e-7) return false; // epsilon: 6 frames at 60 Hz is one period
+    this.acc -= this.period;
+    if (this.acc >= this.period) this.acc = 0;
+    return true;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Count-up (SPEC §14 coin count-up on sell)
+// ---------------------------------------------------------------------------------------------
+
+export class CountUp {
+  value = 0;
+  private from = 0;
+  private to = 0;
+  private t = 1;
+  constructor(private readonly durS = 0.7) {}
+  snap(v: number): void {
+    this.value = this.from = this.to = v;
+    this.t = 1;
+  }
+  /** Increases animate; decreases (spending) snap so the player never sees money they lack. */
+  setTarget(v: number): void {
+    if (v === this.to) return;
+    if (v < this.value) {
+      this.snap(v);
+      return;
+    }
+    this.from = this.value;
+    this.to = v;
+    this.t = 0;
+  }
+  get target(): number {
+    return this.to;
+  }
+  get animating(): boolean {
+    return this.t < 1;
+  }
+  update(dt: number): void {
+    if (this.t >= 1) return;
+    this.t = Math.min(1, this.t + (dt > 0 ? dt : 0) / this.durS);
+    const k = 1 - (1 - this.t) * (1 - this.t) * (1 - this.t);
+    this.value = this.t >= 1 ? this.to : this.from + (this.to - this.from) * k;
+  }
+  display(): number {
+    return Math.floor(this.value);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Full panels <-> gameplay gate (SPEC §16: gameplayStop when a full panel opens)
+// ---------------------------------------------------------------------------------------------
+
+export interface BlockGate {
+  block(reason: string): void;
+  unblock(reason: string): void;
+}
+
+/** Full panels stop gameplay. Cards (find/room/certificate) are non-blocking and never listed here. */
+export const FULL_PANELS: readonly PanelId[] = ['hub', 'caveIn', 'hatch'];
+
+export function isFullPanel(p: PanelId): boolean {
+  return p === 'hub' || p === 'caveIn' || p === 'hatch';
+}
+
+/**
+ * Tracks open full panels. Opening calls gate.block('panel:<id>') exactly once; closing calls
+ * gate.unblock exactly once; repeated open/close calls are ignored.
+ */
+export class PanelStack {
+  private readonly open = new Set<PanelId>();
+  constructor(
+    private readonly gate: () => BlockGate,
+    private readonly onChange?: (panel: PanelId, open: boolean) => void,
+  ) {}
+  isOpen(p: PanelId): boolean {
+    return this.open.has(p);
+  }
+  any(): boolean {
+    return this.open.size > 0;
+  }
+  openPanel(p: PanelId): boolean {
+    if (!isFullPanel(p) || this.open.has(p)) return false;
+    this.open.add(p);
+    this.gate().block('panel:' + p);
+    if (this.onChange) this.onChange(p, true);
+    return true;
+  }
+  closePanel(p: PanelId): boolean {
+    if (!this.open.has(p)) return false;
+    this.open.delete(p);
+    this.gate().unblock('panel:' + p);
+    if (this.onChange) this.onChange(p, false);
+    return true;
+  }
+  closeAll(): void {
+    for (const p of FULL_PANELS) this.closePanel(p);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Rewarded pairing (SPEC §16: video icon + identical coin/decline twin, no dead buttons)
+// ---------------------------------------------------------------------------------------------
+
+export interface AdsView {
+  rewardedVisible(placement: RewardedPlacement): boolean;
+  readonly adsHidden: boolean;
+}
+
+export interface PairState {
+  /** Show the ▶ rewarded button. */
+  ad: boolean;
+  /** Show its coin / decline twin (identical size and style). */
+  alt: boolean;
+  /** Show the short inline "video rewards resting" notice next to the coin option. */
+  notice: boolean;
+}
+
+export function newPair(): PairState {
+  return { ad: false, alt: false, notice: false };
+}
+
+/** Placements whose twin is a coin (or plain collect) option that works without any ad. */
+export function hasCoinAlternative(p: RewardedPlacement): boolean {
+  return p !== 'skipRide';
+}
+
+/**
+ * offerOpen = the offer exists right now (not active / on its own cooldown, ride > 6 s, ...).
+ * Invariants (tested): ad => alt; coin placements always keep their alt while the offer is open;
+ * the notice only appears beside a coin alternative and only while ads are hidden.
+ */
+export function pairState(ads: AdsView, placement: RewardedPlacement, offerOpen: boolean, out: PairState): PairState {
+  if (!offerOpen) {
+    out.ad = false;
+    out.alt = false;
+    out.notice = false;
+    return out;
+  }
+  const coinAlt = hasCoinAlternative(placement);
+  const vis = !!ads.rewardedVisible(placement);
+  out.ad = vis;
+  out.alt = coinAlt ? true : vis;
+  out.notice = coinAlt && !!ads.adsHidden && !vis;
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Hole Grade stamp (ARCHITECTURE §5: grade:stamped -> D stamp ~1.6 s -> grade:done)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Exactly one grade:done per surface:arrived, whatever order 'grade:stamped' and
+ * 'surface:arrived' are delivered in (Lane F's listener usually runs before ours, so the stamp
+ * often arrives first). If no stamp comes at all, a fallback releases the hub anyway.
+ */
+export class GradeFlow {
+  phase: 'idle' | 'waiting' | 'stamping' = 'idle';
+  grade = '';
+  verdictKey = '';
+  private t = 0;
+  private owed = 0;
+  constructor(
+    readonly stampS = 1.6,
+    readonly fallbackS = 2.5,
+  ) {}
+  onArrived(): void {
+    this.owed = 1;
+    if (this.phase === 'idle') {
+      this.phase = 'waiting';
+      this.t = 0;
+    }
+  }
+  /** Returns true when a new stamp animation should start (false if one is already showing). */
+  onStamped(grade: string, verdictKey: string): boolean {
+    this.grade = grade;
+    this.verdictKey = verdictKey;
+    if (this.phase === 'stamping') return false;
+    this.phase = 'stamping';
+    this.t = 0;
+    return true;
+  }
+  get stamping(): boolean {
+    return this.phase === 'stamping';
+  }
+  /** Seconds into the current stamp (for the DOM). */
+  get elapsed(): number {
+    return this.t;
+  }
+  /** Advance; returns true exactly when grade:done must be emitted. */
+  update(dt: number): boolean {
+    if (this.phase === 'idle') return false;
+    this.t += dt > 0 ? dt : 0;
+    const limit = this.phase === 'stamping' ? this.stampS : this.fallbackS;
+    if (this.t < limit) return false;
+    this.phase = 'idle';
+    this.t = 0;
+    if (this.owed > 0) {
+      this.owed = 0;
+      return true;
+    }
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// NEW DEPTH RECORD: at most once per trip, when the trip first beats the previous record
+// ---------------------------------------------------------------------------------------------
+
+export class RecordBanner {
+  private base = 0;
+  private shown = false;
+  constructor(private readonly minBase = 10) {}
+  startTrip(record: number): void {
+    this.base = record;
+    this.shown = false;
+  }
+  onRecord(depth: number): boolean {
+    if (this.shown || this.base < this.minBase || !(depth > this.base)) return false;
+    this.shown = true;
+    return true;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Return card (SPEC §7): [Collect] / [▶ x2], auto-collect after 15 s or on the first dig
+// ---------------------------------------------------------------------------------------------
+
+export class ReturnCardLogic {
+  active = false;
+  coins = 0;
+  passedBy: string[] = [];
+  private t = 0;
+  private collected = false;
+  constructor(readonly autoS = 15) {}
+  open(coins: number, passedBy: readonly string[]): void {
+    this.active = true;
+    this.collected = false;
+    this.coins = Math.max(0, Math.floor(coins));
+    this.passedBy = passedBy.slice();
+    this.t = 0;
+  }
+  get timeLeft(): number {
+    return Math.max(0, this.autoS - this.t);
+  }
+  /** Advance; returns true when the card auto-collects now. Paused while an ad is pending. */
+  update(dt: number, adBusy: boolean): boolean {
+    if (!this.active || this.collected || adBusy) return false;
+    this.t += dt > 0 ? dt : 0;
+    return this.t >= this.autoS;
+  }
+  /** The player started digging: auto-collect (once). */
+  onDig(): boolean {
+    return this.active && !this.collected;
+  }
+  /** Take the payout exactly once. Returns null if already collected. */
+  collect(doubled: boolean): { coins: number; doubled: boolean } | null {
+    if (!this.active || this.collected) return null;
+    this.collected = true;
+    this.active = false;
+    return { coins: doubled ? this.coins * 2 : this.coins, doubled };
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Formatting helpers
+// ---------------------------------------------------------------------------------------------
+
+/** 12345 -> "12,345" (depths: exact metres read better than 12.3K). */
+export function groupInt(n: number): string {
+  const v = Math.floor(Math.abs(n));
+  const s = String(v);
+  if (v < 1000) return n < 0 ? '-' + s : s;
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    if (i > 0 && (s.length - i) % 3 === 0) out += ',';
+    out += s[i];
+  }
+  return n < 0 ? '-' + out : out;
+}

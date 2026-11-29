@@ -1,0 +1,379 @@
+/**
+ * Lane D. Surface hub (SPEC §15): a full panel (gameplay.block('panel:hub') while open) that opens
+ * on 'surface:ready'. Left column: the big "SELL ALL +1.2K" button (coins count up), the 2x Ore
+ * rewarded offer (data-ad="oreBoost") with its same-size coin twin (data-ad-alt="oreBoost"), and
+ * "Ride down". Right: tabs Tools, Upgrades, Eggs, Pets, Museum, Rebirth.
+ * First visit: the shop opens on Tools with the Pickaxe highlighted (SPEC §13).
+ */
+import { COOLDOWN } from '../core/state';
+import { Flag, NumSlot, Replay, TextSlot, Vis, add, button, h, icon, testid } from './dom';
+import {
+  ICON_BOOST, ICON_CLOSE, ICON_COIN, ICON_DOWN, ICON_MUSEUM, ICON_PAW, ICON_PICK, ICON_REBIRTH, ICON_UPGRADE, ICON_VIDEO, eggIcon,
+} from './icons';
+import { t } from './i18n';
+import { newPair, pairState, type CountUp } from './logic/core';
+import type { Ftue } from './logic/ftue';
+import { fmtClock, fmtCoins, type Kit } from './kit';
+import type { Popups } from './popups';
+import { ToolsTab, UpgradesTab } from './panels/shopTabs';
+import { EggsTab, PetsTab } from './panels/petTabs';
+import { MuseumTab } from './panels/museumTab';
+import { RebirthTab } from './panels/rebirthTab';
+
+export type TabId = 'tools' | 'upgrades' | 'eggs' | 'pets' | 'museum' | 'rebirth';
+export const TAB_IDS: readonly TabId[] = ['tools', 'upgrades', 'eggs', 'pets', 'museum', 'rebirth'];
+
+export interface HubTab {
+  readonly root: HTMLElement;
+  /** <= 10 Hz while visible. Cheap: compare-and-write only. */
+  refresh(): void;
+  onShow?(): void;
+}
+
+export interface HubHooks {
+  close(): void;
+  /** Shared with the HUD so both coin counters count up together. */
+  coinCount: CountUp;
+  ftue: Ftue;
+  pops: Popups;
+}
+
+const TAB_ICON: Record<TabId, string> = {
+  tools: ICON_PICK,
+  upgrades: ICON_UPGRADE,
+  eggs: eggIcon('dirt'),
+  pets: ICON_PAW,
+  museum: ICON_MUSEUM,
+  rebirth: ICON_REBIRTH,
+};
+
+export class Hub {
+  readonly el: HTMLElement;
+  private readonly vis: Vis;
+  private readonly coins: NumSlot;
+  private readonly coinPill: HTMLElement;
+  private readonly coinBump: Replay;
+  private readonly sellBtn: HTMLButtonElement;
+  private readonly sellTxt: TextSlot;
+  private lastSellValue = -1;
+  private lastSellCount = -1;
+  private readonly packTxt: TextSlot;
+  private readonly worthTxt: NumSlot;
+  private lastPackCount = -1;
+  private lastPackCap = -1;
+  private readonly offerStatus: TextSlot;
+  private readonly offerStatusVis: Vis;
+  private readonly offerNotice: Vis;
+  private readonly adVis: Vis;
+  private readonly altVis: Vis;
+  private readonly altCost: NumSlot;
+  private readonly altPoor: Flag;
+  private readonly pairEl: HTMLElement;
+  private readonly pair = newPair();
+  private lastOfferSecs = -1;
+  private lastOfferMode = '';
+  private readonly rideTxt: TextSlot;
+  private readonly tabs = new Map<TabId, { btn: HTMLElement; tab: HubTab | null; hint: Vis; selected: Flag; glow: Flag }>();
+  private current: TabId = 'tools';
+  private readonly pane: HTMLElement;
+  readonly tools: ToolsTab;
+  private isOpen = false;
+  private readonly pt = { x: 0, y: 0 };
+
+  constructor(
+    private readonly kit: Kit,
+    private readonly hooks: HubHooks,
+  ) {
+    const doc = kit.doc;
+    const ctx = kit.ctx;
+    this.el = h(doc, 'div', 'dh-modal dh-off');
+    const sheet = testid(h(doc, 'div', 'dh-sheet dh-hub'), 'hub');
+    sheet.setAttribute('role', 'dialog');
+    sheet.setAttribute('aria-modal', 'true');
+    sheet.setAttribute('aria-label', t('hub.title'));
+    this.el.appendChild(sheet);
+    this.el.addEventListener('click', (ev: Event) => {
+      if (ev.target === this.el) this.hooks.close();
+    });
+
+    // ---- header ----
+    const head = h(doc, 'div', 'dh-hub__head');
+    const title = h(doc, 'h2', 'dh-h1', t('hub.title'));
+    this.coinPill = h(doc, 'div', 'dh-hub__coins dh-num');
+    const coinNum = h(doc, 'span');
+    add(this.coinPill, icon(doc, ICON_COIN), coinNum);
+    this.coins = new NumSlot(coinNum, fmtCoins);
+    this.coinBump = new Replay(this.coinPill, 'dh-bump');
+    const close = button(doc, 'dh-iconbtn dh-x', null, () => this.hooks.close(), kit.unlock);
+    testid(close, 'hub-close');
+    close.setAttribute('aria-label', t('ui.close'));
+    close.appendChild(icon(doc, ICON_CLOSE));
+    add(head, title, this.coinPill, close);
+
+    // ---- side: sell, 2x ore, ride down ----
+    const side = h(doc, 'div', 'dh-hub__side');
+    const sellbox = h(doc, 'div', 'dh-sellbox');
+    const r1 = h(doc, 'div', 'dh-sellbox__row');
+    const packTxt = h(doc, 'b', 'dh-num');
+    add(r1, h(doc, 'span', undefined, t('hub.backpack')), packTxt);
+    const r2 = h(doc, 'div', 'dh-sellbox__row');
+    const worth = h(doc, 'b', 'dh-num');
+    add(r2, h(doc, 'span', undefined, t('hub.worth')), worth);
+    this.sellBtn = button(doc, 'dh-btn--primary dh-sell', null, () => this.sell(), kit.unlock);
+    testid(this.sellBtn, 'sell-all');
+    const sellTxt = h(doc, 'span');
+    add(this.sellBtn, icon(doc, ICON_COIN), sellTxt);
+    add(sellbox, r1, r2, this.sellBtn);
+    this.packTxt = new TextSlot(packTxt);
+    this.worthTxt = new NumSlot(worth, fmtCoins);
+    this.sellTxt = new TextSlot(sellTxt);
+
+    const offer = h(doc, 'div', 'dh-offer');
+    const otitle = h(doc, 'div', 'dh-offer__title');
+    add(otitle, icon(doc, ICON_BOOST), h(doc, 'span', undefined, t('offer.oreBoost.title')));
+    const ostatus = h(doc, 'div', 'dh-offer__status');
+    const onotice = h(doc, 'div', 'dh-notice', t('ads.hiddenNotice'));
+    this.pairEl = h(doc, 'div', 'dh-pair');
+    const ad = button(doc, '', null, () => this.watchBoost(), kit.unlock);
+    ad.setAttribute('data-ad', 'oreBoost');
+    add(ad, icon(doc, ICON_VIDEO), h(doc, 'span', undefined, t('ads.watch')));
+    const alt = button(doc, '', null, () => this.buyBoost(), kit.unlock);
+    alt.setAttribute('data-ad-alt', 'oreBoost');
+    const altTxt = h(doc, 'span');
+    add(alt, icon(doc, ICON_COIN), altTxt);
+    add(this.pairEl, ad, alt);
+    add(offer, otitle, ostatus, onotice, this.pairEl);
+    this.offerStatus = new TextSlot(ostatus);
+    this.offerStatusVis = new Vis(ostatus);
+    this.offerNotice = new Vis(onotice);
+    this.adVis = new Vis(ad);
+    this.altVis = new Vis(alt);
+    this.altCost = new NumSlot(altTxt, fmtCoins);
+    this.altPoor = new Flag(alt, 'is-poor');
+
+    const ride = button(doc, 'dh-btn--dark dh-ridedown', null, () => this.rideDown(), kit.unlock);
+    testid(ride, 'ride-down');
+    const rideTxt = h(doc, 'span');
+    add(ride, rideTxt, icon(doc, ICON_DOWN));
+    this.rideTxt = new TextSlot(rideTxt);
+    add(side, sellbox, offer, ride);
+
+    // ---- main: tabs ----
+    const main = h(doc, 'div', 'dh-hub__main');
+    const tabsEl = h(doc, 'div', 'dh-tabs');
+    tabsEl.setAttribute('role', 'tablist');
+    this.pane = h(doc, 'div', 'dh-pane');
+    this.pane.setAttribute('role', 'tabpanel');
+    for (const id of TAB_IDS) {
+      const b = doc.createElement('button');
+      b.type = 'button';
+      b.className = 'dh-tab';
+      b.setAttribute('role', 'tab');
+      testid(b, 'shop-tab-' + id);
+      const lbl = h(doc, 'span', 'dh-tab__label', t('hub.tab.' + id));
+      const tip = h(doc, 'span', 'dh-tabhint', id === 'eggs' ? t('hint.egg') : '');
+      add(b, icon(doc, TAB_ICON[id]), lbl, tip);
+      b.setAttribute('aria-label', t('hub.tab.' + id));
+      b.addEventListener('click', (ev: Event) => {
+        kit.unlock();
+        this.select(id);
+        if ((ev as MouseEvent).detail > 0 && typeof b.blur === 'function') b.blur();
+      });
+      tabsEl.appendChild(b);
+      const hint = new Vis(tip);
+      hint.set(false);
+      this.tabs.set(id, { btn: b, tab: null, hint, selected: new Flag(b, 'is-selected'), glow: new Flag(b, 'is-hint') });
+    }
+    add(main, tabsEl, this.pane);
+    add(sheet, head, side, main);
+
+    this.tools = new ToolsTab(kit, () => hooks.ftue.isActive('pickaxe'), () => hooks.ftue.onToolBought());
+    // Build every tab up front (all shop-buy-* / journal-entry-* hooks exist from the start).
+    for (const id of TAB_IDS) this.tab(id);
+    this.vis = new Vis(this.el);
+    this.vis.set(false);
+    void ctx;
+  }
+
+  private tab(id: TabId): HubTab {
+    const slot = this.tabs.get(id)!;
+    if (!slot.tab) {
+      const kit = this.kit;
+      slot.tab =
+        id === 'tools'
+          ? this.tools
+          : id === 'upgrades'
+            ? new UpgradesTab(kit)
+            : id === 'eggs'
+              ? new EggsTab(kit)
+              : id === 'pets'
+                ? new PetsTab(kit)
+                : id === 'museum'
+                  ? new MuseumTab(kit)
+                  : new RebirthTab(kit, () => this.hooks.close());
+      slot.tab.root.classList.add('dh-gone');
+      this.pane.appendChild(slot.tab.root);
+    }
+    return slot.tab;
+  }
+
+  select(id: TabId): void {
+    this.current = id;
+    for (const tid of TAB_IDS) {
+      const slot = this.tabs.get(tid)!;
+      const on = tid === id;
+      slot.btn.setAttribute('aria-selected', on ? 'true' : 'false');
+      slot.selected.set(on);
+      if (slot.tab) slot.tab.root.classList.toggle('dh-gone', !on);
+    }
+    const tab = this.tab(id);
+    tab.root.classList.remove('dh-gone');
+    this.pane.scrollTop = 0;
+    if (id === 'eggs') this.hooks.ftue.onEggsTab();
+    if (tab.onShow) tab.onShow();
+    tab.refresh();
+  }
+
+  get currentTab(): TabId {
+    return this.current;
+  }
+
+  get open(): boolean {
+    return this.isOpen;
+  }
+
+  show(tab?: TabId): void {
+    this.isOpen = true;
+    this.vis.set(true);
+    this.lastSellValue = -1;
+    this.lastOfferMode = '';
+    this.select(tab ?? this.current);
+    this.update10();
+  }
+
+  hide(): void {
+    this.isOpen = false;
+    this.vis.set(false);
+  }
+
+  private sell(): void {
+    const ctx = this.kit.ctx;
+    if (ctx.state.backpack.count <= 0) return;
+    const gained = ctx.economy.sellAll();
+    if (gained > 0) this.flyToPill(this.sellBtn, Math.min(10, 3 + Math.floor(Math.log10(gained + 1) * 2)));
+    this.update10();
+  }
+
+  /** Coins fly from an element to the coin pill (rects read once, inside this click handler). */
+  flyToPill(from: HTMLElement, count: number): void {
+    const a = rectCenter(from, this.pt);
+    if (!a) return;
+    const fx = this.pt.x;
+    const fy = this.pt.y;
+    if (!rectCenter(this.coinPill, this.pt)) return;
+    this.hooks.pops.flyCoins(fx, fy, this.pt.x - 20, this.pt.y, count);
+    this.coinBump.play();
+  }
+
+  private boostMode(): 'active' | 'cooldown' | 'ready' {
+    const ctx = this.kit.ctx;
+    if (ctx.economy.oreBoostActive()) return 'active';
+    const readyAt = ctx.state.cooldowns[COOLDOWN.oreBoostReadyAt] ?? 0;
+    return ctx.clock.now() < readyAt ? 'cooldown' : 'ready';
+  }
+
+  private watchBoost(): void {
+    const ctx = this.kit.ctx;
+    if (this.boostMode() !== 'ready') return;
+    ctx.ads.requestRewarded('oreBoost', () => {
+      ctx.economy.startOreBoost();
+      this.kit.reward('oreBoost');
+    });
+  }
+
+  private buyBoost(): void {
+    const ctx = this.kit.ctx;
+    if (this.boostMode() !== 'ready') return;
+    const cost = ctx.economy.oreBoostCoinCost();
+    if (!ctx.economy.spend(cost)) {
+      this.kit.toast('toast.notEnoughCoins', undefined, 'warn');
+      return;
+    }
+    ctx.economy.startOreBoost();
+    this.update10();
+  }
+
+  private rideDown(): void {
+    const ctx = this.kit.ctx;
+    this.hooks.close();
+    ctx.player.rideDown();
+  }
+
+  update10(): void {
+    if (!this.isOpen) return;
+    const ctx = this.kit.ctx;
+    const st = ctx.state;
+    this.coins.set(this.hooks.coinCount.display());
+
+    const count = st.backpack.count;
+    const value = Math.floor(st.backpack.value);
+    if (value !== this.lastSellValue || count !== this.lastSellCount) {
+      this.lastSellValue = value;
+      this.lastSellCount = count;
+      this.sellTxt.set(count > 0 ? t('hub.sellAll', { value: fmtCoins(value) }) : t('hub.sellEmpty'));
+      this.sellBtn.disabled = count <= 0;
+    }
+    const cap = ctx.economy.backpackCapacity();
+    if (count !== this.lastPackCount || cap !== this.lastPackCap) {
+      this.lastPackCount = count;
+      this.lastPackCap = cap;
+      this.packTxt.set(t('hud.backpack.count', { count, cap }));
+    }
+    this.worthTxt.set(value);
+
+    // 2x Ore offer
+    const mode = this.boostMode();
+    const now = ctx.clock.now();
+    pairState(ctx.ads, 'oreBoost', mode === 'ready' && !ctx.ads.busy, this.pair);
+    this.adVis.set(this.pair.ad);
+    this.altVis.set(this.pair.alt);
+    this.pairEl.classList.toggle('dh-gone', !this.pair.ad && !this.pair.alt);
+    this.offerNotice.set(this.pair.notice);
+    if (mode === 'ready') {
+      const cost = ctx.economy.oreBoostCoinCost();
+      this.altCost.set(cost);
+      this.altPoor.set(st.coins < cost);
+      this.offerStatusVis.set(false);
+      this.lastOfferMode = mode;
+    } else {
+      const until = mode === 'active' ? st.cooldowns[COOLDOWN.oreBoostUntil] ?? now : st.cooldowns[COOLDOWN.oreBoostReadyAt] ?? now;
+      const secs = Math.max(0, Math.ceil((until - now) / 1000));
+      if (secs !== this.lastOfferSecs || mode !== this.lastOfferMode) {
+        this.lastOfferSecs = secs;
+        this.lastOfferMode = mode;
+        this.offerStatus.set(t(mode === 'active' ? 'offer.oreBoost.active' : 'offer.oreBoost.cooldown', { time: fmtClock(secs) }));
+      }
+      this.offerStatusVis.set(true);
+    }
+
+    this.rideTxt.set(st.player.returnY >= 0 ? t('hub.rideDown') : t('hub.digDown'));
+
+    // tab hint (egg)
+    const eggHint = this.hooks.ftue.isActive('egg');
+    const eggSlot = this.tabs.get('eggs')!;
+    eggSlot.hint.set(eggHint);
+    eggSlot.glow.set(eggHint);
+
+    const slot = this.tabs.get(this.current);
+    if (slot && slot.tab) slot.tab.refresh();
+  }
+}
+
+function rectCenter(el: HTMLElement, out: { x: number; y: number }): boolean {
+  const e = el as HTMLElement & { getBoundingClientRect?: () => DOMRect };
+  if (typeof e.getBoundingClientRect !== 'function') return false;
+  const r = e.getBoundingClientRect();
+  out.x = r.left + r.width * 0.5;
+  out.y = r.top + r.height * 0.5;
+  return r.width > 0 || r.height > 0;
+}
