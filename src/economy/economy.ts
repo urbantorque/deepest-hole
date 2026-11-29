@@ -287,7 +287,7 @@ export function createEconomy(ctx: Ctx): EconomyApi {
   ctx.bus.on('block:broken', (c) => {
     if (c.cause === 'wendy' || c.cause === 'debug') return;
     const s = ctx.state;
-    s.stats.blocksBroken += 1;
+    // stats.blocksBroken is counted once, in world.breakCell.
     if (c.special === SPECIAL.FossilEgg) {
       s.eggs.push({ id: s.nextId++, kind: 'fossil' });
       ctx.bus.emit('egg:found', { x: c.x, y: c.y, kind: 'fossil' });

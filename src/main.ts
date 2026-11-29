@@ -9,32 +9,12 @@
  */
 import { BALANCE } from './config/balance';
 import type { Ctx } from './core/context';
-import { EventBus } from './core/events';
 import { SPAWN_X, depthOfRow, rowOfDepth } from './core/field';
 import type { EventKind } from './core/ids';
 import { FixedLoop } from './core/loop';
-import { Rng } from './core/rng';
-import { createInitialState } from './core/state';
 import { GameClock } from './core/time';
-import { createSave } from './core/save';
+import { createGame } from './game';
 import { createPlatform } from './platform/platform';
-import { createAds } from './platform/ads';
-import { createGameplay } from './platform/gameplay';
-import { createWorld } from './world/world';
-import { createRender } from './render/renderer';
-import { createPlayer } from './player/controller';
-import { createHazard } from './player/hazard';
-import { createInput } from './input/input';
-import { createMechanics } from './mechanics/mechanics';
-import { createEconomy } from './economy/economy';
-import { createPets } from './pets/pets';
-import { createRivals } from './rivals/rivals';
-import { createEvents } from './events/events';
-import { createInspector } from './characters/inspector';
-import { createCharacters } from './characters/characters';
-import { createMuseum } from './museum/museum';
-import { createUi } from './ui/ui';
-import { createAudio } from './audio/audio';
 import { setLocale } from './ui/i18n';
 
 /** Per-frame JS timings for the e2e perf probe (ring buffer, no allocation per frame). */
@@ -66,41 +46,15 @@ async function boot(): Promise<void> {
   setLocale(platform.locale());
 
   const clock = new GameClock();
-  const bus = new EventBus();
   const params = new URLSearchParams(location.search);
-  const ctx = {
-    state: createInitialState(clock.now()),
-    bus,
-    clock,
-    balance: BALANCE,
-    rng: new Rng((clock.now() & 0x7fffffff) ^ 0x51ed),
-    flags: { debug: platform.environment !== 'crazygames', capture: params.get('capture') === '1', paused: false },
+  const game = createGame({
     platform,
-  } as unknown as Ctx;
-
-  // ?capture=1 (cover art) never reads or writes the player's save.
-  ctx.save = ctx.flags.capture ? { load: () => null, save() {}, lastBytes: 0, update() {} } : createSave(ctx);
-  const loaded = ctx.save.load();
-  const lastSeen = loaded ? loaded.lastSeen : clock.now();
-  if (loaded) ctx.state = loaded;
-
-  ctx.gameplay = createGameplay(ctx);
-  ctx.ads = createAds(ctx);
-  ctx.world = createWorld(ctx);
-  ctx.render = createRender(ctx);
-  ctx.input = createInput(ctx);
-  ctx.economy = createEconomy(ctx);
-  ctx.pets = createPets(ctx);
-  ctx.mechanics = createMechanics(ctx);
-  ctx.hazard = createHazard(ctx);
-  ctx.player = createPlayer(ctx);
-  ctx.rivals = createRivals(ctx);
-  ctx.events = createEvents(ctx);
-  ctx.inspector = createInspector(ctx);
-  ctx.characters = createCharacters(ctx);
-  ctx.museum = createMuseum(ctx);
-  ctx.audio = createAudio(ctx);
-  ctx.ui = createUi(ctx);
+    clock,
+    capture: params.get('capture') === '1',
+    debug: platform.environment !== 'crazygames',
+  });
+  const ctx = game.ctx;
+  const bus = ctx.bus;
 
   const canvas = document.getElementById('game') as HTMLCanvasElement;
   const uiRoot = document.getElementById('ui') as HTMLElement;
@@ -123,41 +77,16 @@ async function boot(): Promise<void> {
     .then((u) => ctx.rivals.setPlayerIdentity(u))
     .catch(() => ctx.rivals.setPlayerIdentity(null));
 
-  // Offline earnings + rivals catching up (SPEC §7, §17: offline = clamp(now - lastSeen, 0, cap)).
-  if (loaded) {
-    const rawAwayS = (clock.now() - lastSeen) / 1000;
-    const awayS = Math.max(0, rawAwayS);
-    const cappedS = Math.min(awayS, ctx.economy.offlineCapS());
-    const passedBy = awayS > 0 ? ctx.rivals.advanceOffline(awayS) : [];
-    if (awayS >= BALANCE.offline.minAwayS) {
-      const coins = Math.floor(ctx.economy.offlineEarnings(cappedS));
-      if (coins > 0 || passedBy.length > 0) {
-        // Emit after the UI has built its DOM.
-        setTimeout(() => bus.emit('offline:earnings', { coins, awayS, cappedS, passedBy }), 0);
-      }
-    }
-  }
+  // Offline earnings + rivals catching up; emitted after the UI has built its DOM.
+  const offline = game.computeOffline();
+  if (offline) setTimeout(() => bus.emit('offline:earnings', offline), 0);
 
   const probe = new PerfProbe();
   let sampleCb: ((v: number) => void) | null = null;
 
   const loop = new FixedLoop({
     step(dt) {
-      if (ctx.flags.paused) return;
-      clock.advance(dt);
-      ctx.state.playTimeS += dt;
-      if (ctx.state.sessionCount <= 1) ctx.state.firstSessionPlayS += dt;
-      ctx.input.update();
-      ctx.events.update(dt);
-      ctx.player.update(dt);
-      ctx.mechanics.update(dt);
-      ctx.pets.update(dt);
-      ctx.economy.update(dt);
-      ctx.hazard.update(dt);
-      ctx.rivals.update(dt);
-      ctx.inspector.update(dt);
-      ctx.museum.update(dt);
-      ctx.save.update(dt);
+      game.step(dt);
     },
     render(alpha, frameMs) {
       const paused = !ctx.gameplay.active;
