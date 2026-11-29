@@ -303,6 +303,8 @@ export function createAds(ctx: Ctx, opts: AdsOptions = {}): AdsImpl {
     if (busy) return false;
     if (!(ctx.clock.sessionS() > B.midgameMinSessionS)) return false;
     if (fullTrips < 1) return false;
+    // The player already headed back down during the stamp: never interrupt that with an ad.
+    if (leftSurface) return false;
     const trip = ctx.state.trip;
     if (!trip || trip.reviveOffered || trip.rewardedWatched) return false;
     if (cinematicActive()) return false;

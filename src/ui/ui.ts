@@ -261,12 +261,16 @@ export function createUi(ctx: Ctx): UiImpl {
       else v.stamp.setText(p.grade, verdict);
       stampShown = true;
     });
-    bus.on('surface:arrived', () => grade.onArrived());
+    bus.on('surface:arrived', () => {
+      leftSinceArrival = false;
+      grade.onArrived();
+    });
     bus.on('surface:ready', () => {
       readyFallback = -1;
-      if (ctx.player.atSurface) openHub();
+      if (ctx.player.atSurface && !leftSinceArrival) openHub();
     });
     bus.on('surface:left', () => {
+      leftSinceArrival = true;
       closeHub();
       record.startTrip(ctx.state.recordDepth);
     });
@@ -430,6 +434,8 @@ export function createUi(ctx: Ctx): UiImpl {
   // ---- per-frame + throttled passes --------------------------------------------------------
 
   let panelClass = false;
+  /** The miner left the lawn again since the last arrival (don't pop the hub over them). */
+  let leftSinceArrival = false;
   let cinematic = false;
   function tick10(dt: number): void {
     if (!v) return;
@@ -577,7 +583,7 @@ export function createUi(ctx: Ctx): UiImpl {
         readyFallback -= d;
         if (readyFallback <= 0) {
           readyFallback = -1;
-          if (ctx.player.atSurface && ctx.player.lift.state === 'none') openHub();
+          if (ctx.player.atSurface && ctx.player.lift.state === 'none' && !leftSinceArrival) openHub();
         }
       }
       if (throttle.tick(d)) {

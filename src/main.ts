@@ -92,6 +92,7 @@ async function boot(): Promise<void> {
       const paused = !ctx.gameplay.active;
       if (paused !== ctx.flags.paused) {
         ctx.flags.paused = paused;
+        loop.simPaused = paused;
         ctx.input.setEnabled(!paused);
         bus.emit('game:paused', { paused, reason: paused ? 'blocked' : 'resumed' });
       }

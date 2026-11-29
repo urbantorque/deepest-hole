@@ -156,7 +156,12 @@ export function createHazard(ctx: Ctx): HazardImpl {
         resolve(true, 'coins');
         return;
       }
-      if (via === 'none') ctx.economy.clearBackpack();
+      if (via === 'none') {
+        // Ore let go in the rubble no longer counts toward this trip's Hole Grade.
+        const st = ctx.state;
+        st.trip.oreValue = Math.max(0, st.trip.oreValue - st.backpack.value);
+        ctx.economy.clearBackpack();
+      }
       ctx.player.setFrozen(false);
       resolve(via === 'ad', via);
     },
