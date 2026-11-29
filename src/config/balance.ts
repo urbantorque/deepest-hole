@@ -17,9 +17,15 @@ export const BALANCE = {
     oreChance: 0.08,
     /** Wall columns: 2x hardness and more ore (SPEC §2). */
     wallHpMult: 2,
-    wallOreMult: 2.25,
+    wallOreMult: 2.3,
     /** P2 wall seams (SPEC §8): one ore row per band through every wall (Lane A). */
     seams: { startRow: 30, everyM: 40, jitterRows: 20 },
+    /**
+     * Spawn-column vein (QA R1-01): below the FTUE rows, x = SPAWN_X holds one guaranteed ore per
+     * window of `everyByLayer[layer]` rows (0 = none), on top of the normal roll, so a player who
+     * holds Space keeps filling the backpack. Index = layer (Topsoil rows are the FTUE list).
+     */
+    spawnVein: { everyByLayer: [3, 2, 3, 4, 4, 2, 4] },
   },
 
   /** SPEC §3 table. startDepth in metres (= row index of the first row of the layer). */
@@ -91,10 +97,10 @@ export const BALANCE = {
       { id: 'pickaxe', power: 3, cost: 6 },
       { id: 'ironDrill', power: 8, cost: 3_200 },
       { id: 'steelDrill', power: 20, cost: 38_000 },
-      { id: 'diamondDrill', power: 50, cost: 500_000 },
-      { id: 'plasmaDrill', power: 130, cost: 6_000_000 },
-      { id: 'laser', power: 350, cost: 80_000_000 },
-      { id: 'voidLaser', power: 900, cost: 800_000_000 },
+      { id: 'diamondDrill', power: 50, cost: 800_000 },
+      { id: 'plasmaDrill', power: 130, cost: 4_400_000 },
+      { id: 'laser', power: 350, cost: 30_000_000 },
+      { id: 'voidLaser', power: 900, cost: 250_000_000 },
     ],
     levelsPerTier: 5,
     /** Additive: level L gives power x (1 + levelPowerBonus x L). */
@@ -109,13 +115,13 @@ export const BALANCE = {
 
   /** SPEC §4 upgrades. cost(level) = base * growth^level. value(level) per kind below. */
   upgrades: {
-    backpack: { base: 150, growth: 3.2, max: 30, start: 10, earlyStep: 5, earlyLevels: 1, lateStepFrac: 0.05 },
+    backpack: { base: 150, growth: 3.2, max: 30, start: 10, earlyStep: 5, earlyLevels: 1, lateStepFrac: 0.06 },
     liftSpeed: { base: 60, growth: 2.3, max: 25, start: 5, step: 1 },
     lamp: { base: 40, growth: 1.75, max: 7, start: 3, step: 1, cap: 10 },
     /** Luck = chance (0..1) that a collected ore is bumped one rarity tier (DECISIONS: Lane C). */
     luck: { base: 150, growth: 1.35, max: 40, step: 0.0075 },
-    supports: { base: 100, growth: 1.35, max: 40, step: 0.015, cap: 0.6 },
-    cooling: { base: 2_000_000, growth: 1.6, max: 15, step: 0.06, cap: 0.85, unlockDepth: 600 },
+    supports: { base: 90, growth: 1.35, max: 40, step: 0.015, cap: 0.6 },
+    cooling: { base: 200_000, growth: 1.6, max: 15, step: 0.06, cap: 0.85, unlockDepth: 600 },
     nightShift: { base: 5_000, growth: 12, max: 2, capsHours: [2, 4, 8] },
     petSlots: { base: 2_500, growth: 8, max: 2, start: 3, cap: 5 },
   },
@@ -130,7 +136,7 @@ export const BALANCE = {
     fault: { linesPer100Cells: 0.9, minLen: 4, maxLen: 8, rippleMs: 50 },
     gas: { chance: 0.02, fuseS: 1, radius: 1, shoveRange: 2 },
     crystal: { chance: 0.06, colours: 4, comboWindowS: 4, maxMult: 5, lampBonus: 2, nearRadius: 1 },
-    heat: { gainPerDigS: 0.035, drainPerS: 0.25, surfaceDrainPerS: 1, slowMult: 0.5, coolBelow: 0.35, frostDrainRange: 2 },
+    heat: { gainPerDigS: 0.029, drainPerS: 0.25, surfaceDrainPerS: 1, slowMult: 0.5, coolBelow: 0.35, frostDrainRange: 2 },
     frost: { everyM: 15 },
     /** First-seen scan (rows of the lamp window per step) and proximity re-check period. */
     scan: { firstRowsPerStep: 3, proximityS: 0.1 },
@@ -149,7 +155,7 @@ export const BALANCE = {
   rumble: {
     minDepth: 30,
     minFill: 0.5,
-    baseChancePerBreak: 0.015,
+    baseChancePerBreak: 0.019,
     layerChanceMult: [0, 1, 1.2, 1.4, 1.6, 1.8, 2],
     firstSessionGraceS: 300,
     minIntervalS: 240,
@@ -160,10 +166,10 @@ export const BALANCE = {
   /** SPEC §7. */
   pets: {
     eggs: {
-      dirt: { price: 300, unlockDepth: 0 },
-      stone: { price: 6_000, unlockDepth: 75 },
-      crystal: { price: 2_500_000, unlockDepth: 375 },
-      void: { price: 900_000_000, unlockDepth: 1000 },
+      dirt: { price: 450, unlockDepth: 0 },
+      stone: { price: 3_000, unlockDepth: 75 },
+      crystal: { price: 100_000, unlockDepth: 375 },
+      void: { price: 2_500_000, unlockDepth: 1000 },
       fossil: { price: 0, unlockDepth: 0 },
     },
     /** Common 60 / Uncommon 25 / Rare 10 / Epic 4 / Legendary 1. Fossil eggs: no Commons. */
@@ -189,7 +195,7 @@ export const BALANCE = {
       /** + lampBonus x strength blocks of lamp radius. */
       glow: { lampBonus: 0.6 },
       /** Per Magnet pet: pulls one ore within `radius` of a break, then waits cooldownS / (0.5 + 0.5 x strength). */
-      magnet: { radius: 2, maxPullPerBreak: 1, cooldownS: 90 },
+      magnet: { radius: 2, maxPullPerBreak: 1, cooldownS: 85 },
       guard: { cooldownS: 600 },
       /** + capacityBonusFrac x strength of base backpack capacity; sack wiggle at most every sackEveryS. */
       hauler: { capacityBonusFrac: 0.12, sackEveryS: 1.5 },
@@ -224,6 +230,13 @@ export const BALANCE = {
     },
     noiseRate: 0.6,
     offlineRate: 0.5,
+    /**
+     * Offline cap relative to YOUR hole (QA R1-24): while you are away a crew advances at most
+     * as far as you would have dug in that time (expected curve x its skill), and never past
+     * your depth x (1 + offlineMaxLeadFrac) + offlineMaxLeadM. Crews already deeper keep their depth.
+     */
+    offlineMaxLeadFrac: 0.25,
+    offlineMaxLeadM: 12,
     nemesisMinLeadM: 1.5,
     nemesisMaxLeadM: 4,
     nemesisLeadPeriodS: 150,
@@ -297,7 +310,7 @@ export const BALANCE = {
     commonOreRow: 2,
     wormRow: 4,
     duckRow: 6,
-    spawnColumnOreRows: [2, 5, 8, 10, 12, 14, 16, 18, 21, 24],
+    spawnColumnOreRows: [2, 5, 9, 13, 17, 19, 21, 22, 23, 24],
     denseRows: 10,
     denseOreChance: 0.08,
     topsoilOreChance: 0.08,

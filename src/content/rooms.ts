@@ -10,7 +10,11 @@
  *   'E' fossil egg block, 'F' fossil piece block (set/piece from `fossil`).
  * Decorations (hut, lantern, rowboat, scrawled note) are rendered by Lane F from `props`, at
  * template-relative cell positions, behind the cut plane; they never affect cells.
- * Rooms are centred in the 9-column diggable area: x0 = DIG_MIN_X + 1.
+ * Rooms are centred in the 9-column diggable area: x0 = DIG_MIN_X + 1, so template column 3 is the
+ * spawn column (x = SPAWN_X = 25) a player falls down while holding Space.
+ * Loot goes in that column (QA R1-03): the player breaks the ceiling, falls through the room and
+ * lands ON the chest / egg (and the Dino Nest's fossil hangs from the ceiling right below the hole
+ * they dig in), so holding Space alone digs every room's loot. Never put loot off column 3.
  * `p1` rooms ship in P1; the rest are P2 (not placed unless `enabled`).
  * Every room has a 'note' prop (SPEC §10.3: each room has a scrawled note); its text is
  * `room.<key>.note`. Props sit inside the footprint, never on a shell ('#') cell.
@@ -40,11 +44,11 @@ export const ROOM_DEFS: readonly RoomDef[] = [
     layer: LAYER.Clay,
     w: 7,
     h: 5,
-    template: ['#######', '#.....#', '#.....#', '#....C#', '#######'],
+    template: ['#######', '#.....#', '#.....#', '#..C..#', '#######'],
     props: [
       { kind: 'hut', cx: 2, cy: 2 },
       { kind: 'lantern', cx: 4, cy: 1 },
-      { kind: 'note', cx: 3, cy: 3 },
+      { kind: 'note', cx: 5, cy: 3 },
     ],
     loot: { coinsOre: 40, epicOre: 0, fossilEgg: false },
     p1: true,
@@ -56,9 +60,9 @@ export const ROOM_DEFS: readonly RoomDef[] = [
     layer: LAYER.Stone,
     w: 7,
     h: 5,
-    template: ['#######', '#.....#', '#.....#', '#.E.F.#', '#######'],
+    template: ['#######', '#..F..#', '#.....#', '#..E..#', '#######'],
     props: [
-      { kind: 'nest', cx: 2, cy: 3 },
+      { kind: 'nest', cx: 3, cy: 3 },
       { kind: 'bones', cx: 5, cy: 2 },
       { kind: 'note', cx: 1, cy: 3 },
     ],
@@ -73,7 +77,7 @@ export const ROOM_DEFS: readonly RoomDef[] = [
     layer: LAYER.Basalt,
     w: 7,
     h: 5,
-    template: ['#######', '#.....#', '#.....#', '#C....#', '#######'],
+    template: ['#######', '#.....#', '#.....#', '#..C..#', '#######'],
     props: [
       { kind: 'rowboat', cx: 3, cy: 3 },
       { kind: 'note', cx: 5, cy: 3 },

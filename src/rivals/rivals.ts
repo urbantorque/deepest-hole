@@ -8,8 +8,9 @@
  *    with the fixed step at a smoothly noisy rate (holes never get shallower) and, after rebirth,
  *    faster by (1 + rebirth bonus) so Field #N crews match the new multiplier.
  *  - The nemesis (lane 2 or 4, adjacent to yours) tracks YOUR hole depth 5–15% ahead (nemesis.ts).
- *  - Offline: crews advance for min(away, offline cap) x offlineRate; advanceOffline() returns the
- *    names of crews that passed you.
+ *  - Offline: crews advance for min(away, offline cap) x offlineRate, but by at most your own
+ *    expected progress in that time (x skill) and never past your depth x (1 + offlineMaxLeadFrac)
+ *    + offlineMaxLeadM (QA R1-24); advanceOffline() returns the names of crews that passed you.
  *  - Overtakes compare whole metres (as the board shows them): 'rival:overtake' (+ a small coin
  *    bonus when you pass a crew), rate-limited per crew and globally so the toasts stay readable.
  *  - Player hole depth = state.fieldMaxDepth (riding up to sell never drops you down the board).
@@ -163,6 +164,7 @@ export function createRivals(ctx: Ctx, opts: { render?: boolean } = {}): RivalsI
   /** Seconds of rival simulation this session (noise, lead drift, overtake spacing). */
   let simS = 0;
   const offBefore = new Float64Array(N);
+  const offStart = new Float64Array(N);
   let bound: RivalState | null = null;
   const names: string[] = new Array<string>(N).fill('');
   let userName = '';
@@ -385,8 +387,27 @@ export function createRivals(ctx: Ctx, opts: { render?: boolean } = {}): RivalsI
       }
       const eff = Math.min(awayS, cap) * T.offlineRate;
       const p = playerDepth();
-      for (let i = 0; i < N; i++) offBefore[i] = Math.floor(r.depths[i]);
+      for (let i = 0; i < N; i++) {
+        offBefore[i] = Math.floor(r.depths[i]);
+        offStart[i] = r.depths[i];
+      }
       advanceCrews(r, eff * fieldMult(), false, 0);
+      // QA R1-24: the race must still look winnable on return. A crew gains at most what YOU
+      // would have dug in that time (your expected progress x its skill), and never ends up past
+      // the lead cap over your hole; crews already deeper keep their depth.
+      const tauP = expectedTime(p);
+      const yourGain = expectedDepth(tauP + eff * fieldMult()) - expectedDepth(tauP);
+      const leadCap = p * (1 + B.offlineMaxLeadFrac) + B.offlineMaxLeadM;
+      for (let i = 0; i < N; i++) {
+        if (i === r.nemesis) continue;
+        const s = r.skills[i] > 0 ? r.skills[i] : 1;
+        const limit = Math.min(offStart[i] + yourGain * s, Math.max(offStart[i], leadCap));
+        if (r.depths[i] > limit) {
+          r.depths[i] = limit;
+          // Keep the crew's play clock on its (clamped) depth so online play continues smoothly.
+          tau[i] = expectedTime(limit / s);
+        }
+      }
       const nem = r.nemesis;
       r.depths[nem] = nemesisStep(r.depths[nem], p, nemesisLead(simS, leadPhase, tuning), eff, tuning);
       // "Passed you while you were away" compares where they were and are (as the board shows it),

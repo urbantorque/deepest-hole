@@ -7,7 +7,7 @@
  */
 import type { Balance } from '../config/balance';
 import { DIG_MAX_X, SPAWN_X } from '../core/field';
-import { blockHpAt, expectedOreValueAt, oreChanceAt } from './ores';
+import { blockHpAt, expectedOreValueAt, oreChanceAt, shaftOreChanceAt } from './ores';
 
 export interface RateInputs {
   power: number;
@@ -51,6 +51,8 @@ export function tripRate(b: Balance, inp: RateInputs, out: RateResult): RateResu
   const row = Math.max(0, inp.row);
   const reach = Math.max(0, Math.min(MAX_REACH, Math.floor(inp.reach)));
   const pLane = oreChanceAt(b, row);
+  // The shaft column carries the spawn-column vein (QA R1-01).
+  const pShaft = shaftOreChanceAt(b, row);
   const pWall = Math.min(1, pLane * b.world.wallOreMult);
   const tLane = breakSeconds(b, blockHpAt(b, row, false), inp.power, inp.speedMult);
   const tWall = breakSeconds(b, blockHpAt(b, row, true), inp.power, inp.speedMult);
@@ -67,7 +69,7 @@ export function tripRate(b: Balance, inp: RateInputs, out: RateResult): RateResu
     sideBreakS += pReach * (d >= WALL_FROM ? tWall : tLane);
     sideOre += d >= WALL_FROM ? pWall : pLane;
   }
-  const orePerRow = pLane + 2 * sideOre;
+  const orePerRow = pShaft + 2 * sideOre;
   const secondsPerRow = tLane + 1 / b.movement.fallCellsPerS + 2 * sideBreakS + (4 * sideCells) / b.movement.walkCellsPerS;
   const rows = inp.capacity / Math.max(1e-6, orePerRow);
   const ride = Math.min(b.lift.maxRideS, (row + 1) / Math.max(0.1, inp.liftSpeed));

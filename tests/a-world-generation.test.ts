@@ -3,7 +3,7 @@ import { emptyCell } from '../src/core/contracts';
 import { DIG_MAX_X, DIG_MIN_X, FIELD_COLS, SPAWN_X, fieldSeed, isDiggable, isEdgeX, isWallX, layerOfRow, layerStartRow } from '../src/core/field';
 import { LAYER, RARITY, SPECIAL } from '../src/core/ids';
 import { BALANCE } from '../src/config/balance';
-import { CLUSTER_TILE, NO_SPECIAL_ROWS, SEAM, blockHp, generateCell, isSeamRow } from '../src/world/generation';
+import { CLUSTER_TILE, NO_SPECIAL_ROWS, SEAM, blockHp, generateCell, isSeamRow, isSpawnVeinRow } from '../src/world/generation';
 import { computePlacement } from '../src/world/placement';
 
 const c = emptyCell();
@@ -61,6 +61,16 @@ describe('A world generation: FTUE guarantees (SPEC §13)', () => {
     }
   });
 
+  it('the FTUE column ramps up: fewer guaranteed ores early, 10 by the last Topsoil row', () => {
+    const rows = BALANCE.ftue.spawnColumnOreRows;
+    expect(rows.length).toBeGreaterThanOrEqual(10);
+    expect(Math.max(...rows)).toBeLessThan(layerStartRow(LAYER.Clay));
+    // The early half of Topsoil holds fewer guaranteed ores than the late half (a player who also
+    // grabs neighbouring gems still sells after ~45 s, SPEC §4).
+    const mid = layerStartRow(LAYER.Clay) / 2;
+    expect(rows.filter((r) => r < mid).length).toBeLessThan(rows.filter((r) => r >= mid).length);
+  });
+
   it('first 10 rows of the diggable area are ore-dense (onboarding)', () => {
     let ore = 0;
     let n = 0;
@@ -75,6 +85,108 @@ describe('A world generation: FTUE guarantees (SPEC §13)', () => {
         }
     // At least the configured dense chance (lane cells; walls are richer still).
     expect(ore / n).toBeGreaterThan(BALANCE.ftue.denseOreChance * 0.8);
+  });
+});
+
+describe('A world generation: spawn-column vein (QA R1-01)', () => {
+  const placedOrRoom = (seed: number, x: number, y: number): boolean => {
+    generateCell(seed, x, y, c);
+    return c.roomId >= 0 || c.findId >= 0 || c.fossilSet >= 0 || c.special === SPECIAL.FossilEgg || c.special === SPECIAL.Frost || !c.solid;
+  };
+
+  for (const field of [1, 2, 3]) {
+    it(`field ${field}: every vein window below the FTUE rows holds a guaranteed ore`, () => {
+      const seed = fieldSeed(field);
+      const every = BALANCE.world.spawnVein.everyByLayer;
+      const ftueLast = Math.max(...BALANCE.ftue.spawnColumnOreRows, BALANCE.ftue.duckRow, BALANCE.ftue.wormRow);
+      let windows = 0;
+      for (let layer = LAYER.Clay; layer <= LAYER.Void; layer++) {
+        const w = every[layer];
+        expect(w, `layer ${layer} has a vein`).toBeGreaterThan(0);
+        const y0 = layerStartRow(layer);
+        const y1 = layer + 1 < BALANCE.layers.length ? layerStartRow(layer + 1) : y0 + 300;
+        for (let a = y0; a + w <= y1; a += w) {
+          if (a <= ftueLast) continue;
+          let blocked = false;
+          let ore = 0;
+          let vein = 0;
+          for (let y = a; y < a + w; y++) {
+            if (placedOrRoom(seed, SPAWN_X, y)) blocked = true;
+            if (generateCell(seed, SPAWN_X, y, c).ore >= 0) ore++;
+            if (isSpawnVeinRow(seed, y)) vein++;
+          }
+          expect(vein, `one vein row per window at ${a}`).toBe(1);
+          if (blocked) continue; // a room / find / egg / cavern took that cell: they pay more anyway
+          windows++;
+          expect(ore, `ore in window ${a}..${a + w - 1}`).toBeGreaterThanOrEqual(1);
+        }
+      }
+      expect(windows).toBeGreaterThan(200);
+    });
+  }
+
+  it('the real field-1 shaft refills a 10-slot backpack within a short stretch from anywhere in Clay and Stone', () => {
+    // QA R1-01: x = 25 had 0 ore in rows 40-74, so a hold-Space player's second trip came back empty.
+    let worst = 0;
+    for (let start = layerStartRow(LAYER.Clay); start < layerStartRow(LAYER.Basalt); start += 3) {
+      let ore = 0;
+      let y = start;
+      while (ore < 10 && y < start + 200) {
+        if (generateCell(S1, SPAWN_X, y, c).ore >= 0) ore++;
+        y++;
+      }
+      worst = Math.max(worst, y - start);
+    }
+    // Rooms (5 rows) and placed finds sit in the way sometimes; 10 ore never takes more than ~35 rows.
+    expect(worst).toBeLessThanOrEqual(36);
+    let clay = 0;
+    for (let y = 45; y < 75; y++) if (generateCell(S1, SPAWN_X, y, c).ore >= 0) clay++;
+    expect(clay / 30).toBeGreaterThan(0.35);
+  });
+
+  it('the vein wins over random no-ore mechanic blocks but keeps fault lines and crystals', () => {
+    let faultVein = 0;
+    for (let y = layerStartRow(LAYER.Clay); y < 1300; y++) {
+      if (!isSpawnVeinRow(S1, y)) continue;
+      generateCell(S1, SPAWN_X, y, c);
+      if (c.roomId >= 0 || c.findId >= 0 || c.fossilSet >= 0 || !c.solid) continue;
+      if (c.special === SPECIAL.FossilEgg || c.special === SPECIAL.Frost) continue;
+      expect(c.ore, `vein ore at ${y}`).toBeGreaterThanOrEqual(0);
+      expect([SPECIAL.None, SPECIAL.Fault, SPECIAL.Crystal]).toContain(c.special);
+      if (c.special === SPECIAL.Fault) faultVein++;
+    }
+    // Stone's fault lines cross the shaft now and then; a vein cell on one stays a fault (with ore).
+    expect(faultVein).toBeGreaterThan(0);
+    // Neighbouring columns ignore the vein: their ore rate on vein rows is the plain lane rate.
+    let n = 0;
+    let ore = 0;
+    for (let f = 1; f <= 4; f++)
+      for (let y = layerStartRow(LAYER.Stone); y < layerStartRow(LAYER.Crystal); y++) {
+        if (!isSpawnVeinRow(fieldSeed(f), y)) continue;
+        for (const x of [SPAWN_X - 1, SPAWN_X + 1]) {
+          generateCell(fieldSeed(f), x, y, c);
+          if (c.special !== SPECIAL.None && c.special !== SPECIAL.Fault) continue;
+          n++;
+          if (c.ore >= 0) ore++;
+        }
+      }
+    expect(ore / n).toBeLessThan(BALANCE.world.oreChance * 1.6);
+  });
+
+  it('outside the spawn column the lane keeps ~8% ore and the field stays close to SPEC §4', () => {
+    let n = 0;
+    let ore = 0;
+    for (let y = layerStartRow(LAYER.Clay); y < layerStartRow(LAYER.Crystal); y++)
+      for (const x of cols()) {
+        if (isWallX(x)) continue;
+        generateCell(S1, x, y, c);
+        if (c.special !== SPECIAL.None && c.special !== SPECIAL.Fault) continue;
+        n++;
+        if (c.ore >= 0) ore++;
+      }
+    // Lane cells (spawn column included, 1 of 40 lane columns): still about 8%.
+    expect(ore / n).toBeGreaterThan(BALANCE.world.oreChance * 0.9);
+    expect(ore / n).toBeLessThan(BALANCE.world.oreChance * 1.3);
   });
 });
 
@@ -150,6 +262,7 @@ describe('A world generation: densities roughly match balance', () => {
           generateCell(seed, x, y, c);
           if (c.special !== SPECIAL.None && c.special !== SPECIAL.Fault) continue;
           if (isSeamRow(seed, y)) continue; // P2 seams are guaranteed ore, tested separately
+          if (x === SPAWN_X) continue; // the spawn-column vein is richer on purpose, tested separately
           if (isWallX(x)) {
             wn++;
             if (c.ore >= 0) wore++;

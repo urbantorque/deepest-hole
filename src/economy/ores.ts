@@ -103,3 +103,17 @@ export function oreChanceAt(b: Balance, row: number): number {
   if (row < b.layers[1].startDepth) return b.ftue.topsoilOreChance;
   return b.world.oreChance;
 }
+
+/**
+ * Expected ore chance of a spawn-column (shaft) cell at row y: one guaranteed vein ore per window
+ * of `world.spawnVein.everyByLayer[layer]` rows plus the normal roll for the other rows
+ * (src/world/generation.ts, QA R1-01). In Topsoil: the FTUE rows' guaranteed ore (BALANCE.ftue).
+ */
+export function shaftOreChanceAt(b: Balance, row: number): number {
+  const top = b.layers[1].startDepth;
+  if (row < top) return Math.max(oreChanceAt(b, row), b.ftue.spawnColumnOreRows.length / top);
+  const p = oreChanceAt(b, row);
+  const w = b.world.spawnVein.everyByLayer[layerOfRow(row)] | 0;
+  if (w <= 0) return p;
+  return 1 / w + (1 - 1 / w) * p;
+}

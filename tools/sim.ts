@@ -1,11 +1,29 @@
 /**
  * Lane C. Pacing sim (SPEC §4 "Pacing targets", §20.3). Run: `npm run sim`
  * (= node tools/run-ts.mjs tools/sim.ts). Options: `--set path=value` (BALANCE override, repeatable),
- * `--seed N`, `--hours H`, `--verbose` (trip log), `--tune N` (deterministic hill-climb over the
- * cost curves; prints the best `--set` list, which is then copied into src/config/balance.ts).
+ * `--seed N`, `--hours H`, `--profile greedy|holdSpace|column` (one profile only), `--verbose`
+ * (trip log), `--tune N` (deterministic hill-climb over BALANCE knobs for both checked profiles;
+ * prints the best `--set` list, which is then copied into src/config/balance.ts).
  *
- * A greedy simulated player plays the REAL economy and pets code (createEconomy / createPets run
- * against SimWorld, which implements WorldApi), with BALANCE as the only source of numbers.
+ * Simulated players play the REAL world, economy and pets code: createWorld (src/world, i.e.
+ * generateCell(fieldSeed(1), x, y, out) plus the real placement of rooms, finds, fossils, eggs and
+ * fault lines: the one field every player digs), createEconomy and createPets, with BALANCE as the
+ * only source of numbers.
+ *
+ *  Checks: the SPEC §4 milestone table, plus every Buried Room's loot dug out once its room is
+ *  passed (QA R1-03) and every buyable egg past the Dirt Egg earned within 10 min of its unlock
+ *  depth (QA R1-30). Void-era prices are printed against the run's Void earnings per minute.
+ *
+ *  Profiles (`main()` is ok only if both checked profiles pass every check):
+ *   - greedy:    the SPEC §4 greedy player (pattern below).
+ *   - holdSpace: holds Space down the spawn column and digs sideways only to ADJACENT visible gems
+ *                (ore, finds, eggs, fossils, chests, castings, a frost geode when hot), the play
+ *                style the game teaches (QA R1-01). Same shop policy, with the rate model told it
+ *                only reaches 1 cell sideways. Its depth rows are deadlines only (it skips the
+ *                walls, so it is always deeper sooner than the greedy curve SPEC §4 describes).
+ *   - column:    pure hold Space, never sideways, with the e2e hold-Space test's shop (tools, then
+ *                one backpack / lift / lamp level per visit) and its short surface visits
+ *                (e2e/game.spec.ts). Printed for information; tests/c-sim.test.ts checks its sells.
  *
  *  Player pattern (documented greedy pattern):
  *   1. Dig a 1-wide shaft down the lane centre (x = 25). In every row the player lands in, look left
@@ -29,34 +47,34 @@
  *
  *  §3.1 mechanics at their expected rates, matching Lane B's DECISIONS: worms (+50% dig speed 5 s),
  *  pots (10 x the expected ore value of the layer), fault lines (0.9 lines/100 cells, 4-8 long, the
- *  whole line crumbles and pays its ore), gas pockets (2%, 3x3 blast clamped to the diggable area +
- *  0.3 s shove), crystal clusters (6%, 2x2 same-colour clusters, combo x1..x5 within 4 s via
- *  mechanics.onCrystalBroken), Magma heat (gain while digging x heatGainMult, half speed at full; no
+ *  whole line crumbles and pays its ore; real lines from src/world/faults.ts), gas pockets (2%, 3x3
+ *  blast clamped to the diggable area + 0.3 s shove), crystal clusters (real generation, combo
+ *  x1..x5 within 4 s via mechanics.onCrystalBroken), Magma heat (gain while digging x heatGainMult, half speed at full; no
  *  passive cooling, only frost geodes every 15 m and the surface reset it), Void (fall x0.3, phase
  *  blocks wait, ore drift pulls shaft-wall ore every 0.6 s, HP +10%/50 m). Global events rotate every
  *  5 min (90 s live): Gold Rush x2, Crystal Rain, Wendy's 2-row tunnel 5-15 m below with Rare
  *  castings. Rumbles: baseChancePerBreak x layerChanceMult x (fill / minFill) x (1 - supports), not
  *  in the first 5 min, at most one per 4 min. Weird Find cards 2.5 s, room discoveries 3 s.
  *  Pet abilities run for real through pets.update / the bus (Digger, Magnet, Sniffer, Guard...).
- *  World content is generated here from BALANCE (ore chance, wall ore mult, rarity weights, FTUE
- *  rows, specials) plus src/content/{rooms,finds}.ts, not from Lane A's generateCell (in flux during
- *  Phase 1; see CUT_CORNERS_LANES.md). Gameplay rolls are re-seeded from the cell position before
- *  each ore, so the run is deterministic and a small tuning change does not reshuffle every jackpot.
+ *  Wendy's tunnel goes through world.breakCell(…, 'wendy') with castings at x 23/25/27 like
+ *  src/events/wendy.ts. Rival seams are not mined out (no rivals are simulated). Gameplay rolls
+ *  are re-seeded from the cell position before each ore, so the run is deterministic and a small
+ *  tuning change does not reshuffle every jackpot. `--seed` changes those rolls and Wendy's
+ *  depths, never the world (every player digs the same field).
  */
 import { BALANCE } from '../src/config/balance';
-import { FINDS } from '../src/content/finds';
 import { ROOM_DEFS } from '../src/content/rooms';
-import { emptyCell, type CellInfo, type EconomyApi, type FindPlacement, type MechanicsApi, type PetsApi, type PlayerApi, type RoomPlacement, type WorldApi, type EventsApi } from '../src/core/contracts';
+import { emptyCell, type CellInfo, type EconomyApi, type MechanicsApi, type PetsApi, type PlayerApi, type WorldApi, type EventsApi } from '../src/core/contracts';
 import type { Ctx } from '../src/core/context';
 import { EventBus } from '../src/core/events';
-import { DIG_MAX_X, DIG_MIN_X, SPAWN_X, SURFACE_Y, depthOfRow, isDiggable, isWallX, layerOfRow } from '../src/core/field';
+import { DIG_MAX_X, DIG_MIN_X, PLAYER_X0, PLAYER_X1, SPAWN_X, SURFACE_Y, depthOfRow, layerOfRow } from '../src/core/field';
 import { EVENT_KINDS, LAYER, RARITY, SPECIAL, type BreakCause, type EggKind, type EventKind, type LayerId, type RarityId, type UpgradeKind } from '../src/core/ids';
-import { Rng, hash01, hash4, weightedPick } from '../src/core/rng';
+import { Rng, hash01, hash4 } from '../src/core/rng';
 import { createInitialState, newTrip } from '../src/core/state';
 import { TestClock } from '../src/core/time';
 import { formatNumber } from '../src/core/format';
 import { createEconomy } from '../src/economy/economy';
-import { blockHpAt, expectedOreValueAt, oreChanceAt, rarityWeightsAt } from '../src/economy/ores';
+import { expectedOreValueAt } from '../src/economy/ores';
 import { MAX_REACH, newRateResult, tripRate, type RateInputs } from '../src/economy/rate';
 import { SHOP_KINDS, nextCost, type ShopKind } from '../src/economy/shop';
 import { toolPower, upgradeValue } from '../src/economy/upgrades';
@@ -64,6 +82,7 @@ import { haulerCapacity, petStrengthOf } from '../src/pets/abilities';
 import { BUYABLE_EGGS } from '../src/pets/eggs';
 import { createPets } from '../src/pets/pets';
 import { SPECIES } from '../src/pets/species';
+import { createWorld } from '../src/world/world';
 
 // =====================================================================================
 // Targets (SPEC §4)
@@ -85,6 +104,30 @@ const TARGETS: readonly Target[] = [
   { key: 'd1000', label: '1000 m (Gerald)', min: 3 * 3600, max: 5 * 3600 },
   { key: 'maxGap', label: 'Max gap between purchases (1st hour)', min: 0, max: 240 },
 ];
+const DEPTH_KEYS = ['d75', 'd175', 'd375', 'd1000'];
+/** Depths whose first-reach time (and earnings so far) the sim records: milestones + egg unlocks. */
+const WATCH_DEPTHS: readonly number[] = [...new Set([75, 175, 375, 1000, ...BUYABLE_EGGS.map((k) => BALANCE.pets.eggs[k].unlockDepth)])].filter((m) => m > 0).sort((a, b) => a - b);
+
+/**
+ * Checks per profile. The greedy player gets every SPEC §4 window. The hold-Space player gets the
+ * same loop targets (first sell, first upgrade, first egg, purchase gaps) and the depth targets as
+ * DEADLINES only: it skips the walls, so it always reaches each depth sooner than the greedy
+ * player (SPEC §4 defines the depth windows for the greedy pattern; DECISIONS.md, Phase 4).
+ */
+function targetsFor(profile: SimProfile): Target[] {
+  if (profile === 'greedy') return TARGETS.slice();
+  return TARGETS.map((t) => (DEPTH_KEYS.includes(t.key) ? { ...t, label: `${t.label}, by`, min: 0 } : t));
+}
+
+/** Every room's loot must be dug out by every profile that passes the room (QA R1-03). */
+const ROOM_LOOT_LABEL: Record<string, string> = {
+  chest: 'chest opened',
+  egg: 'Fossil Egg dug out',
+  fossil: 'fossil piece dug out',
+};
+
+/** Buyable eggs past the Dirt Egg: their base price is earned within this long after unlock (QA R1-30). */
+const EGG_AFFORD_MAX_S = 10 * 60;
 
 export interface MilestoneRow {
   key: string;
@@ -93,6 +136,8 @@ export interface MilestoneRow {
   min: number;
   max: number;
   pass: boolean;
+  /** Target column text when it is not a time window. */
+  targetText?: string;
 }
 
 export interface SimResult {
@@ -110,6 +155,11 @@ export interface SimResult {
   secPerBlock: number;
   /** Share of all broken blocks broken by Digger pets. */
   petBreakShare: number;
+  profile: SimProfile;
+  /** Sell times (s). */
+  sellTimes: number[];
+  /** Coins earned in total. */
+  totalEarned: number;
 }
 
 export interface SimOptions {
@@ -119,13 +169,21 @@ export interface SimOptions {
   /** Extra minutes simulated in the Void after reaching 1000 m (exercise §3.1 Void). */
   voidMinutes?: number;
   verbose?: boolean;
+  /** Player profile (default greedy). */
+  profile?: SimProfile;
 }
 
 // =====================================================================================
-// Sim world: implements WorldApi over BALANCE-driven seeded generation
+// Sim world: the REAL field-1 world (createWorld over generateCell(fieldSeed(1), x, y, out))
 // =====================================================================================
 
-const COLS = DIG_MAX_X - DIG_MIN_X + 1;
+/** Rows the sim may dig (the Void below Gerald is endless; no run gets near this). */
+const WORLD_ROWS = 1400;
+
+/** Simulated player profiles (see the header). */
+export type SimProfile = 'greedy' | 'holdSpace' | 'column';
+/** Profiles whose checks gate `npm run sim` (column is printed for information). */
+export const CHECKED_PROFILES: readonly SimProfile[] = ['greedy', 'holdSpace'];
 
 /** Player-behaviour assumptions of the greedy sim (not game tunables). */
 const POLICY = {
@@ -141,330 +199,9 @@ const POLICY = {
   roomS: 3,
   /** Relative value a player puts on comfort upgrades the rate model cannot see (big lamp, Night Shift). */
   comfortGain: 0.015,
+  /** Column profile (e2e mirror): seconds per surface visit (stamp, sell, buy, ride down clicks). */
+  e2eSurfaceS: 4,
 };
-const CAVERN_TOP = BALANCE.gerald.cavernTopRow;
-const CAVERN_END = CAVERN_TOP + BALANCE.gerald.cavernRows;
-
-interface FaultLine {
-  cells: number[];
-}
-
-class SimWorld implements WorldApi {
-  readonly fieldNumber = 1;
-  private dug: Uint16Array;
-  private taken: Uint16Array;
-  private faultAt = new Map<number, number>();
-  private lines: FaultLine[] = [];
-  private pickups = new Map<number, number>();
-  private findAt = new Map<number, number>();
-  private tmp = emptyCell();
-  private rw: number[] = [];
-  private roomRows: { def: (typeof ROOM_DEFS)[number]; x0: number; y0: number }[] = [];
-
-  constructor(
-    private readonly bus: EventBus,
-    readonly seed: number,
-    readonly rows: number,
-  ) {
-    this.dug = new Uint16Array(rows + 32);
-    this.taken = new Uint16Array(rows + 32);
-    for (const def of ROOM_DEFS) if (def.p1 && def.enabled) this.roomRows.push({ def, x0: DIG_MIN_X + 1, y0: def.depth });
-    // Weird Finds: one deterministic cell inside each find's depth band (the duck is pinned by FTUE).
-    for (let i = 1; i < FINDS.length; i++) {
-      const f = FINDS[i];
-      const row = f.minDepth + (hash4(seed, i, 0, 801) % Math.max(1, f.maxDepth - f.minDepth + 1));
-      this.findAt.set(this.key(DIG_MIN_X + (hash4(seed, i, 1, 802) % COLS), row), i);
-    }
-    this.buildFaultLines();
-  }
-
-  private key(x: number, y: number): number {
-    return y * 64 + x;
-  }
-
-  /** Fault lines in Stone: per row, chance linesPer100Cells/100 x 9 columns that a 4-8 long line starts. */
-  private buildFaultLines(): void {
-    const f = BALANCE.mechanics.fault;
-    const start = BALANCE.layers[LAYER.Stone].startDepth;
-    const end = BALANCE.layers[LAYER.Basalt].startDepth;
-    for (let y = start; y < end; y++) {
-      if (hash01(this.seed, 7, y, 301) >= (f.linesPer100Cells / 100) * COLS) continue;
-      const len = f.minLen + (hash4(this.seed, 8, y, 302) % (f.maxLen - f.minLen + 1));
-      const dirRoll = hash4(this.seed, 9, y, 303) % 3; // 0 horizontal, 1 diag right, 2 diag left
-      const id = this.lines.length;
-      const line: FaultLine = { cells: [] };
-      let x = DIG_MIN_X + (hash4(this.seed, 10, y, 304) % COLS);
-      let yy = y;
-      const dx = dirRoll === 2 ? -1 : 1;
-      if (dirRoll === 0) x = Math.max(DIG_MIN_X, Math.min(DIG_MAX_X - len + 1, x));
-      for (let i = 0; i < len; i++) {
-        if (x < DIG_MIN_X || x > DIG_MAX_X || yy >= end) break;
-        if (!this.faultAt.has(this.key(x, yy))) {
-          this.faultAt.set(this.key(x, yy), id);
-          line.cells.push(x, yy);
-        }
-        x += dx;
-        if (dirRoll !== 0) yy += 1;
-      }
-      this.lines.push(line);
-    }
-  }
-
-  private rollRarity(x: number, y: number): number {
-    return weightedPick(rarityWeightsAt(BALANCE, y, this.rw), hash01(this.seed, x, y, 12));
-  }
-
-  /** Generated content (ignores dug/taken). */
-  private gen(x: number, y: number, out: CellInfo): void {
-    const b = BALANCE;
-    out.x = x;
-    out.y = y;
-    out.special = SPECIAL.None;
-    out.ore = -1;
-    out.crystalColor = -1;
-    out.faultId = -1;
-    out.findId = -1;
-    out.fossilSet = -1;
-    out.fossilPiece = -1;
-    out.roomId = -1;
-    out.tint = 0;
-    out.diggable = isDiggable(x, y);
-    out.wall = isWallX(x);
-    out.layer = layerOfRow(Math.max(0, y));
-    out.solid = y >= 0;
-    if (y < 0) {
-      out.hp = 0;
-      return;
-    }
-    if (y >= CAVERN_TOP && y < CAVERN_END) {
-      out.solid = false;
-      out.hp = 0;
-      return;
-    }
-    out.hp = blockHpAt(b, y, out.wall);
-    // Buried Rooms
-    for (let i = 0; i < this.roomRows.length; i++) {
-      const r = this.roomRows[i];
-      if (y < r.y0 || y >= r.y0 + r.def.h || x < r.x0 || x >= r.x0 + r.def.w) continue;
-      const ch = r.def.template[y - r.y0][x - r.x0];
-      out.roomId = i;
-      if (ch === '.') {
-        out.solid = false;
-        out.hp = 0;
-      } else if (ch === 'C') {
-        out.special = SPECIAL.Chest;
-        out.hp = 1;
-      } else if (ch === 'E') out.special = SPECIAL.FossilEgg;
-      else if (ch === 'F') {
-        out.special = SPECIAL.FossilPiece;
-        out.fossilSet = r.def.fossil?.set ?? 0;
-        out.fossilPiece = r.def.fossil?.piece ?? 0;
-      } else out.special = SPECIAL.RoomWall;
-      return;
-    }
-    // FTUE spawn column guarantees (SPEC §13)
-    if (x === SPAWN_X) {
-      if (y === b.ftue.wormRow) {
-        out.special = SPECIAL.Worm;
-        return;
-      }
-      if (y === b.ftue.duckRow) {
-        out.special = SPECIAL.Find;
-        out.findId = 0;
-        return;
-      }
-      if (b.ftue.spawnColumnOreRows.includes(y)) {
-        out.ore = y === b.ftue.commonOreRow ? RARITY.Common : this.rollRarity(x, y);
-        return;
-      }
-    }
-    // Fossil eggs ~1 per 60 m, fossil pieces in their set's layer.
-    const egg = b.pets.fossilEggEveryM;
-    if (y % egg === egg >> 1 && x === DIG_MIN_X + (hash4(this.seed, 1, y, 401) % COLS)) {
-      out.special = SPECIAL.FossilEgg;
-      return;
-    }
-    const find = this.findAt.get(this.key(x, y));
-    if (find !== undefined) {
-      out.special = SPECIAL.Find;
-      out.findId = find;
-      return;
-    }
-    const piece = this.fossilPieceAt(x, y);
-    if (piece >= 0) {
-      out.special = SPECIAL.FossilPiece;
-      out.fossilSet = piece >> 3;
-      out.fossilPiece = piece & 7;
-      return;
-    }
-    const m = b.mechanics;
-    const u = hash01(this.seed, x, y, 13);
-    let crystal = false;
-    switch (out.layer) {
-      case LAYER.Topsoil:
-        if (u < m.worm.chance) out.special = SPECIAL.Worm;
-        break;
-      case LAYER.Clay:
-        if (u < m.pot.chance) out.special = SPECIAL.Pot;
-        break;
-      case LAYER.Stone: {
-        const id = this.faultAt.get(this.key(x, y));
-        if (id !== undefined) {
-          out.special = SPECIAL.Fault;
-          out.faultId = id;
-        }
-        break;
-      }
-      case LAYER.Basalt:
-        if (u < m.gas.chance) out.special = SPECIAL.Gas;
-        break;
-      case LAYER.Crystal: {
-        // 2x2 clusters of one colour; cluster density so ~crystal.chance of cells are crystal.
-        const kx = x >> 1;
-        const ky = y >> 1;
-        const fill = 0.75;
-        if (hash01(this.seed, kx, ky, 501) < m.crystal.chance / fill && hash01(this.seed, x, y, 502) < fill) {
-          out.special = SPECIAL.Crystal;
-          out.crystalColor = hash4(this.seed, kx, ky, 503) % m.crystal.colours;
-          crystal = true;
-        }
-        break;
-      }
-      case LAYER.Magma: {
-        const start = b.layers[LAYER.Magma].startDepth;
-        const every = m.frost.everyM;
-        if ((y - start) % every === every >> 1 && x === DIG_MIN_X + (hash4(this.seed, 2, y, 601) % COLS)) {
-          out.special = SPECIAL.Frost;
-          return;
-        }
-        break;
-      }
-      case LAYER.Void:
-        if (u < m.void.phaseChance) out.special = SPECIAL.Phase;
-        break;
-    }
-    if (out.special === SPECIAL.Worm || out.special === SPECIAL.Pot || out.special === SPECIAL.Gas) return;
-    const p = crystal ? 1 : oreChanceAt(b, y) * (out.wall ? b.world.wallOreMult : 1);
-    if (hash01(this.seed, x, y, 11) < p) out.ore = this.rollRarity(x, y);
-  }
-
-  /** Fossil piece placement: set s (Stone..Magma), piece p at an evenly spread row of its layer. Encoded s<<3|p. */
-  private fossilPieceAt(x: number, y: number): number {
-    const layer = layerOfRow(y);
-    if (layer < LAYER.Stone || layer > LAYER.Magma) return -1;
-    const set = layer - LAYER.Stone;
-    const start = BALANCE.layers[layer].startDepth;
-    const span = BALANCE.layers[layer + 1].startDepth - start;
-    for (let p = set === 0 ? 1 : 0; p < 5; p++) {
-      const row = start + Math.floor(((p + 0.5) * span) / 5) + (hash4(this.seed, set, p, 701) % 5);
-      if (row === y && x === DIG_MIN_X + (hash4(this.seed, set, p, 702) % COLS)) return (set << 3) | p;
-    }
-    return -1;
-  }
-
-  getCell(x: number, y: number, out: CellInfo): CellInfo {
-    this.gen(x, y, out);
-    if (y >= 0 && y < this.rows && x >= DIG_MIN_X && x <= DIG_MAX_X) {
-      const bit = 1 << (x - DIG_MIN_X);
-      if (this.dug[y] & bit) {
-        out.solid = false;
-        out.hp = 0;
-        out.ore = -1;
-        out.special = SPECIAL.None;
-      } else if (this.taken[y] & bit) out.ore = -1;
-    }
-    return out;
-  }
-  isSolid(x: number, y: number): boolean {
-    if (y < 0) return false;
-    if (!isDiggable(x, y)) return true;
-    return this.getCell(x, y, this.tmp).solid;
-  }
-  hpAt(x: number, y: number): number {
-    return this.getCell(x, y, this.tmp).hp;
-  }
-  isDug(x: number, y: number): boolean {
-    return y >= 0 && (this.dug[y] & (1 << (x - DIG_MIN_X))) !== 0;
-  }
-  /** Mark open without any event (Wendy's tunnel). */
-  clear(x: number, y: number): void {
-    if (isDiggable(x, y) && y < this.rows) this.dug[y] |= 1 << (x - DIG_MIN_X);
-  }
-  breakCell(x: number, y: number, cause: BreakCause): boolean {
-    if (!isDiggable(x, y) || y >= this.rows) return false;
-    const c = this.getCell(x, y, emptyCell());
-    if (!c.solid || c.special === SPECIAL.Bedrock) return false;
-    this.dug[y] |= 1 << (x - DIG_MIN_X);
-    this.bus.emit('block:broken', {
-      x, y, layer: c.layer, wall: c.wall, special: c.special, ore: c.ore, crystalColor: c.crystalColor,
-      faultId: c.faultId, findId: c.findId, fossilSet: c.fossilSet, fossilPiece: c.fossilPiece, roomId: c.roomId, cause,
-    });
-    return true;
-  }
-  pullOre(x: number, y: number, cause: 'void' | 'magnet'): number {
-    const c = this.getCell(x, y, this.tmp);
-    if (!c.solid || c.ore < 0 || !c.diggable) return -1;
-    this.taken[y] |= 1 << (x - DIG_MIN_X);
-    const r = c.ore as RarityId;
-    this.bus.emit('ore:pulled', { x, y, rarity: r, cause });
-    return r;
-  }
-  faultLineCells(faultId: number, out: number[]): number {
-    out.length = 0;
-    const l = this.lines[faultId];
-    if (l) for (const v of l.cells) out.push(v);
-    return out.length / 2;
-  }
-  findNearest(x: number, y: number, radius: number, filter: 'rarePlus' | 'ore' | 'crystal', out: { x: number; y: number }): boolean {
-    let best = Infinity;
-    const r = Math.ceil(radius);
-    const c = this.tmp;
-    for (let yy = Math.max(0, y - r); yy <= y + r; yy++) {
-      for (let xx = DIG_MIN_X; xx <= DIG_MAX_X; xx++) {
-        const d2 = (xx - x) * (xx - x) + (yy - y) * (yy - y);
-        if (d2 > radius * radius || d2 >= best) continue;
-        this.getCell(xx, yy, c);
-        if (!c.solid) continue;
-        const ok =
-          filter === 'ore' ? c.ore >= 0 : filter === 'crystal' ? c.special === SPECIAL.Crystal : c.ore >= RARITY.Rare || c.special === SPECIAL.Find || c.special === SPECIAL.FossilPiece || c.special === SPECIAL.FossilEgg;
-        if (ok) {
-          best = d2;
-          out.x = xx;
-          out.y = yy;
-        }
-      }
-    }
-    return best < Infinity;
-  }
-  rooms(): readonly RoomPlacement[] {
-    return [];
-  }
-  finds(): readonly FindPlacement[] {
-    return [];
-  }
-  fossilCells(): readonly { set: number; piece: number; x: number; y: number }[] {
-    return [];
-  }
-  fossilEggCells(): readonly { x: number; y: number }[] {
-    return [];
-  }
-  addPickup(x: number, y: number, rarity: RarityId): void {
-    this.pickups.set(this.key(x, y), rarity);
-  }
-  takePickup(x: number, y: number): number {
-    const k = this.key(x, y);
-    const r = this.pickups.get(k);
-    if (r === undefined) return -1;
-    this.pickups.delete(k);
-    return r;
-  }
-  hasPickup(x: number, y: number): boolean {
-    return this.pickups.has(this.key(x, y));
-  }
-  reset(): void {
-    /* single field */
-  }
-}
 
 // =====================================================================================
 // The simulated session
@@ -492,7 +229,8 @@ class Sim {
   readonly bus = new EventBus();
   readonly clock = new TestClock(1_750_000_000_000);
   readonly ctx: Ctx;
-  readonly world: SimWorld;
+  readonly world: WorldApi;
+  readonly profile: SimProfile;
   readonly eco: EconomyApi;
   readonly pets: PetsApi;
   readonly player: SimPlayer = { x: SPAWN_X, y: SURFACE_Y, facing: 1, mode: 'idle', atSurface: true };
@@ -510,7 +248,6 @@ class Sim {
   driftTokens = 0;
   lastSlot = -1;
   readonly eventOffsetS: number;
-  wendyCastings = new Set<number>();
   rowDone = new Uint8Array(4096);
   faultTmp: number[] = [];
 
@@ -524,15 +261,22 @@ class Sim {
   rumbles = 0;
   layerEntry: (number | null)[] = [0, null, null, null, null, null, null];
   layerCoins = [0, 0, 0, 0, 0, 0, 0];
+  sellTimes: number[] = [];
+  /** totalEarned right after each sell (same order as sellTimes). */
+  sellEarned: number[] = [];
+  /** 'roomId:chest' / 'roomId:egg' / 'roomId:fossil' -> time the loot was dug out. */
+  roomLoot = new Map<string, number>();
+  /** totalEarned when a depth (milestone or egg unlock) was first reached. */
+  earnedAtDepth = new Map<number, number>();
   log: string[] = [];
   verbose: boolean;
   lastTripCoins = 0;
 
-  constructor(seed: number, verbose: boolean) {
+  constructor(seed: number, verbose: boolean, profile: SimProfile) {
     this.verbose = verbose;
+    this.profile = profile;
     this.decide = new Rng(seed ^ 0x5eed);
     this.eventOffsetS = 137;
-    this.world = new SimWorld(this.bus, seed, 1400);
     const sim = this;
     const mechanics: MechanicsApi = {
       update() {},
@@ -568,12 +312,14 @@ class Sim {
       balance: BALANCE,
       rng: new Rng(seed),
       flags: { debug: false, capture: false, paused: false },
-      world: this.world,
       mechanics,
       events,
       player: this.player as unknown as PlayerApi,
     } as unknown as Ctx;
     this.ctx = ctx;
+    // The real world (field 1 = fieldSeed(1), the field every player digs first).
+    this.world = createWorld(ctx);
+    ctx.world = this.world;
     // Position-keyed rolls: reseed the gameplay Rng from the cell before each ore roll so one extra
     // or missing roll does not reshuffle every later jackpot (stable, tunable runs). Subscribed
     // before the economy so it runs first.
@@ -585,11 +331,25 @@ class Sim {
     this.pets = createPets(ctx);
     ctx.pets = this.pets;
     this.bus.on('block:broken', (c) => {
+      if (c.cause === 'wendy' || c.cause === 'debug') return;
       this.breaksBy[c.cause] = (this.breaksBy[c.cause] ?? 0) + 1;
       if (c.ore >= 0) this.oreBy[c.cause] = (this.oreBy[c.cause] ?? 0) + 1;
       this.onBroken(c);
     });
     this.bus.on('ore:pulled', (p) => (this.oreBy[p.cause] = (this.oreBy[p.cause] ?? 0) + 1));
+    // Lane F marks the room in the game; the sim spends the discovery moment.
+    this.bus.on('room:discovered', (r) => {
+      if (this.state.rooms[r.roomId]) return;
+      this.state.rooms[r.roomId] = true;
+      this.elapse(POLICY.roomS, 'surface');
+    });
+  }
+
+  /** Wendy's castings waiting at (x, y) (state.pickups, a short list). */
+  hasPickup(x: number, y: number): boolean {
+    const l = this.state.pickups;
+    for (let i = 0; i < l.length; i++) if (l[i].x === x && l[i].y === y) return true;
+    return false;
   }
 
   // ---- events (global clock, SPEC §9: 5-min slots, first 90 s live, rotating) -------------
@@ -696,19 +456,18 @@ class Sim {
         break;
       case SPECIAL.FossilPiece:
         if (c.fossilSet >= 0 && c.fossilPiece >= 0) this.state.fossils[c.fossilSet][c.fossilPiece] = true;
+        if (c.roomId >= 0 && !this.roomLoot.has(c.roomId + ':fossil')) this.roomLoot.set(c.roomId + ':fossil', this.t);
+        break;
+      case SPECIAL.FossilEgg:
+        if (c.roomId >= 0 && !this.roomLoot.has(c.roomId + ':egg')) this.roomLoot.set(c.roomId + ':egg', this.t);
         break;
       case SPECIAL.Find:
         this.elapse(POLICY.cardS, 'surface');
         break;
-      case SPECIAL.RoomWall:
-        if (c.roomId >= 0 && !this.state.rooms[c.roomId]) {
-          this.state.rooms[c.roomId] = true;
-          this.elapse(POLICY.roomS, 'surface');
-        }
-        break;
       case SPECIAL.Chest: {
         const def = ROOM_DEFS[c.roomId];
         if (def) {
+          if (!this.roomLoot.has(c.roomId + ':chest')) this.roomLoot.set(c.roomId + ':chest', this.t);
           if (def.loot.coinsOre > 0) this.eco.addCoins(def.loot.coinsOre * this.eco.oreValue(RARITY.Common, c.layer as LayerId, 0, false), 'chest', c.x, c.y);
           for (let i = 0; i < def.loot.epicOre; i++) {
             this.reseed(c.x + i, c.y, 0x55);
@@ -734,14 +493,29 @@ class Sim {
     }
   }
 
-  /** Wendy's 2-row tunnel 5..15 m below the current depth, Rare castings in the lane. */
+  /**
+   * Wendy's 2-row tunnel 5..15 m below the current depth (never above wendyMinRow, never through a
+   * room), cleared through world.breakCell(…, 'wendy') like src/events/wendy.ts, with Rare castings
+   * on the tunnel floor every wendyCastingStep columns of the player's lane.
+   */
   wendyPass(): void {
     const e = this.b.events;
-    const base = Math.max(0, this.player.y, this.state.player.returnY);
-    const top = base + e.wendyDepthOffset[0] + Math.floor(this.decide.next() * (e.wendyDepthOffset[1] - e.wendyDepthOffset[0] + 1));
-    for (let r = 0; r < e.wendyTunnelRows; r++) for (let x = DIG_MIN_X; x <= DIG_MAX_X; x++) this.world.clear(x, top + r);
-    const bottom = top + e.wendyTunnelRows - 1;
-    for (let x = DIG_MIN_X + 2; x <= DIG_MAX_X - 2; x += 1) this.world.addPickup(x, bottom, RARITY.Rare);
+    const rows = e.wendyTunnelRows;
+    const base = Math.max(0, this.player.y >= 0 ? this.player.y : this.state.player.returnY);
+    const span = e.wendyDepthOffset[1] - e.wendyDepthOffset[0] + 1;
+    const pick = Math.floor(this.decide.next() * span);
+    const rooms = this.world.rooms();
+    let top = -1;
+    for (let k = 0; k < span && top < 0; k++) {
+      const y = Math.max(e.wendyMinRow, base + e.wendyDepthOffset[0] + ((pick + k) % span));
+      let clash = false;
+      for (const r of rooms) if (y <= r.y0 + r.h - 1 && y + rows - 1 >= r.y0) clash = true;
+      if (!clash) top = y;
+    }
+    if (top < 0 || top + rows >= WORLD_ROWS) return;
+    for (let x = DIG_MIN_X; x <= DIG_MAX_X; x++) for (let r = 0; r < rows; r++) this.world.breakCell(x, top + r, 'wendy');
+    const floor = top + rows - 1;
+    for (let x = PLAYER_X0; x <= PLAYER_X1; x += Math.max(1, e.wendyCastingStep)) if (!this.world.isSolid(x, floor)) this.world.addPickup(x, floor, RARITY.Rare);
   }
 
   full(): boolean {
@@ -772,10 +546,12 @@ class Sim {
 
   isTarget(x: number, y: number, d: number, reach: number, sniff: boolean, c: CellInfo): boolean {
     this.world.getCell(x, y, c);
-    if (this.world.hasPickup(x, y)) return d <= reach;
+    if (this.hasPickup(x, y)) return d <= reach;
     if (!c.solid) return false;
     if (c.special === SPECIAL.FossilEgg || c.special === SPECIAL.FossilPiece || c.special === SPECIAL.Chest || c.special === SPECIAL.Find) return true;
     if (c.special === SPECIAL.Frost) return this.heat > 0.3;
+    // The hold-Space player only steps aside for gems and glowing things right next to the shaft.
+    if (this.profile !== 'greedy') return d <= reach && c.ore >= 0;
     // Visible beneficial specials: pots (coins), worms (boost), fault lines (chain), gas (blast).
     if (d <= reach && (c.special === SPECIAL.Pot || c.special === SPECIAL.Fault || c.special === SPECIAL.Gas)) return true;
     if (d <= reach && c.special === SPECIAL.Worm) return this.t >= this.boostUntil;
@@ -784,10 +560,15 @@ class Sim {
     return d <= reach || c.ore >= RARITY.Rare || (sniff && c.ore >= RARITY.Uncommon);
   }
 
+  /** Farthest sideways cell this profile ever digs to (greedy: the lane + walls; holdSpace: 1). */
+  sideReach(): number {
+    return this.profile === 'greedy' ? MAX_REACH : this.profile === 'holdSpace' ? 1 : 0;
+  }
+
   /** Sideways pass over the row the player stands in. */
   processRow(y: number): void {
     if (this.rowDone[y]) return;
-    const reach = Math.min(MAX_REACH, Math.floor(this.eco.lampRadius()));
+    const reach = Math.min(this.sideReach(), Math.floor(this.eco.lampRadius()));
     const sniff = this.pets.strength('sniffer') > 0;
     const inVoid = layerOfRow(y) === LAYER.Void;
     const c = emptyCell();
@@ -804,13 +585,14 @@ class Sim {
         }
       }
       let far = 0;
-      for (let d = 1; d <= MAX_REACH; d++) if (this.isTarget(SPAWN_X + side * d, y, d, reach, sniff, c)) far = d;
+      const maxD = this.sideReach();
+      for (let d = 1; d <= maxD; d++) if (this.isTarget(SPAWN_X + side * d, y, d, reach, sniff, c)) far = d;
       if (far === 0) continue;
       let walked = 0;
       for (let d = 1; d <= far; d++) {
         const x = SPAWN_X + side * d;
         this.dig(x, y);
-        if (this.world.hasPickup(x, y)) {
+        if (this.hasPickup(x, y)) {
           const r = this.world.takePickup(x, y);
           if (r >= 0) {
             this.reseed(x, y, 0x56);
@@ -834,7 +616,11 @@ class Sim {
     const s = this.state;
     if (d > s.fieldMaxDepth) s.fieldMaxDepth = d;
     if (d > s.recordDepth) s.recordDepth = d;
-    for (const m of [75, 175, 375, 1000]) if (d >= m && !this.depthAt.has(m)) this.depthAt.set(m, this.t);
+    for (const m of WATCH_DEPTHS)
+      if (d >= m && !this.depthAt.has(m)) {
+        this.depthAt.set(m, this.t);
+        this.earnedAtDepth.set(m, s.totalEarned);
+      }
     const L = layerOfRow(Math.max(0, this.player.y));
     if (this.layerEntry[L] === null) {
       this.layerEntry[L] = this.t;
@@ -859,7 +645,7 @@ class Sim {
       }
       if (this.depth() >= stopDepth) return;
       const below = p.y + 1;
-      if (below >= this.world.rows - 2) {
+      if (below >= WORLD_ROWS - 2) {
         this.worldEnd = true;
         return;
       }
@@ -871,10 +657,10 @@ class Sim {
       // Fall through every open cell below (rooms, blast holes, tunnels).
       const fall = this.b.movement.fallCellsPerS * (layerOfRow(Math.max(0, p.y)) === LAYER.Void ? this.b.mechanics.void.fallMult : 1);
       let rows = 0;
-      while (!this.world.isSolid(SPAWN_X, p.y + 1) && p.y + 1 < this.world.rows - 1) {
+      while (!this.world.isSolid(SPAWN_X, p.y + 1) && p.y + 1 < WORLD_ROWS - 1) {
         p.y += 1;
         rows++;
-        if (this.world.hasPickup(SPAWN_X, p.y)) {
+        if (this.hasPickup(SPAWN_X, p.y)) {
           const r = this.world.takePickup(SPAWN_X, p.y);
           if (r >= 0) {
             this.reseed(SPAWN_X, p.y, 0x56);
@@ -900,7 +686,7 @@ class Sim {
     r.capacity = this.eco.backpackCapacity();
     r.liftSpeed = this.eco.liftSpeed();
     r.row = Math.max(0, s.player.returnY, this.player.y);
-    r.reach = Math.min(MAX_REACH, this.eco.lampRadius());
+    r.reach = Math.min(this.sideReach(), this.eco.lampRadius());
     r.luck = this.eco.luck();
     r.valueMult = this.eco.permanentMult();
     r.overheadS = this.b.economy.surfaceOverheadS;
@@ -941,7 +727,7 @@ class Sim {
       case 'lamp': {
         // A player values the lamp for the ore it reveals (SPEC §4: outside the radius it is dark).
         const ore0 = tripRate(this.b, inp, this.rateOut).orePerRow;
-        inp.reach = Math.min(MAX_REACH, upgradeValue(this.b, 'lamp', s.upgrades.lamp + 1) + this.b.pets.abilities.glow.lampBonus * this.pets.strength('glow'));
+        inp.reach = Math.min(this.sideReach(), upgradeValue(this.b, 'lamp', s.upgrades.lamp + 1) + this.b.pets.abilities.glow.lampBonus * this.pets.strength('glow'));
         g = 0.6 * (tripRate(this.b, inp, this.rateOut).orePerRow / ore0 - 1);
         // Past the diggable width a bigger lamp still shows more of the world (glints, rooms).
         if (g <= 0) g = POLICY.comfortGain;
@@ -985,7 +771,7 @@ class Sim {
         g = this.rate(inp) / r0 - 1;
         break;
       case 'glow':
-        inp.reach = Math.min(MAX_REACH, inp.reach + this.b.pets.abilities.glow.lampBonus * strength);
+        inp.reach = Math.min(this.sideReach(), inp.reach + this.b.pets.abilities.glow.lampBonus * strength);
         g = this.rate(inp) / r0 - 1;
         break;
       case 'digger':
@@ -1067,6 +853,26 @@ class Sim {
   }
 
   boughtNames: string[] = [];
+  /**
+   * The e2e hold-Space test's shop (e2e/game.spec.ts): every visit, buy tools while possible, then
+   * one backpack, lift speed and lamp level each if affordable. No eggs.
+   */
+  shopLikeE2e(): number {
+    let n = 0;
+    this.boughtNames.length = 0;
+    const buy = (k: 'tool' | UpgradeKind): boolean => {
+      if (!this.eco.buy(k)) return false;
+      n++;
+      this.boughtNames.push(k);
+      if (this.firstUpgrade === null) this.firstUpgrade = this.t;
+      this.purchaseTimes.push(this.t);
+      return true;
+    };
+    for (let guard = 0; guard < 50 && buy('tool'); guard++);
+    for (const k of ['backpack', 'liftSpeed', 'lamp'] as const) buy(k);
+    return n;
+  }
+
   shop(): number {
     let bought = 0;
     this.boughtNames.length = 0;
@@ -1186,12 +992,17 @@ class Sim {
       p.y = SURFACE_Y;
       this.trips++;
       // Surface: walk to the stand + grade stamp + hub.
-      this.elapse(this.b.economy.surfaceOverheadS * 0.6, 'surface');
+      const surfaceS = this.profile === 'column' ? POLICY.e2eSurfaceS : this.b.economy.surfaceOverheadS;
+      this.elapse(surfaceS * 0.6, 'surface');
       const got = this.eco.sellAll();
       this.lastTripCoins = got;
+      if (got > 0) {
+        this.sellTimes.push(this.t);
+        this.sellEarned.push(s.totalEarned);
+      }
       if (got > 0 && this.firstSell === null) this.firstSell = this.t;
-      const n = this.shop();
-      this.elapse(this.b.economy.surfaceOverheadS * 0.4, 'surface');
+      const n = this.profile === 'column' ? this.shopLikeE2e() : this.shop();
+      this.elapse(surfaceS * 0.4, 'surface');
       if (this.verbose)
         this.log.push(`${fmt(this.t)} trip ${this.trips} depth ${depthOfRow(s.player.returnY)} m sold ${got} bought ${n} coins ${Math.floor(s.coins)} tool ${s.tool.tier}+${s.tool.level} bp ${this.eco.backpackCapacity()} pets ${s.pets.length} lamp ${s.upgrades.lamp} [${this.boughtNames.join(' ')}]`);
       if (this.depthAt.has(1000) && voidUntil === Infinity) voidUntil = this.t + voidMinutes * 60;
@@ -1203,8 +1014,15 @@ class Sim {
 // Entry points
 // =====================================================================================
 
+const PROFILE_TITLE: Record<SimProfile, string> = {
+  greedy: 'greedy player',
+  holdSpace: 'hold-Space player (digs down; sideways only to adjacent visible gems)',
+  column: 'pure hold-Space player (never sideways; information only)',
+};
+
 export function runSim(opts: SimOptions = {}): SimResult {
-  const sim = new Sim(opts.seed ?? 20261129, !!opts.verbose);
+  const profile = opts.profile ?? 'greedy';
+  const sim = new Sim(opts.seed ?? 20261129, !!opts.verbose, profile);
   sim.run((opts.maxHours ?? 6) * 3600, opts.voidMinutes ?? 10);
 
   // Max gap between purchases in the first hour: the longest stretch of minutes 0..60 without a
@@ -1240,19 +1058,66 @@ export function runSim(opts: SimOptions = {}): SimResult {
         return sim.depthAt.get(Number(k.slice(1))) ?? null;
     }
   };
-  const rows: MilestoneRow[] = TARGETS.map((tg) => {
+  const rows: MilestoneRow[] = targetsFor(profile).map((tg) => {
     const t = value(tg.key);
     return { key: tg.key, label: tg.label, t, min: tg.min, max: tg.max, pass: t !== null && t >= tg.min && t <= tg.max };
   });
+
+  // QA R1-03: the loot of every Buried Room the player passed was dug out (not fallen past).
+  const placed = sim.world.rooms();
+  for (const room of placed) {
+    const def = ROOM_DEFS[room.roomId];
+    if (!def) continue;
+    const kinds: string[] = [];
+    if (def.template.some((r) => r.includes('C'))) kinds.push('chest');
+    if (def.template.some((r) => r.includes('E'))) kinds.push('egg');
+    if (def.fossil && def.template.some((r) => r.includes('F'))) kinds.push('fossil');
+    const passed = s0FieldDepth(sim) >= room.y0 + room.h + 1;
+    for (const k of kinds) {
+      const t = sim.roomLoot.get(room.roomId + ':' + k) ?? null;
+      rows.push({ key: `room.${def.key}.${k}`, label: `${def.key}: ${ROOM_LOOT_LABEL[k]}`, t, min: 0, max: Infinity, pass: !passed || t !== null, targetText: 'when passed' });
+    }
+  }
+
+  // QA R1-30: each buyable egg past the Dirt Egg is earned within EGG_AFFORD_MAX_S of its unlock.
+  for (const kind of BUYABLE_EGGS) {
+    const e = BALANCE.pets.eggs[kind];
+    if (e.unlockDepth <= 0) continue;
+    const t0 = sim.depthAt.get(e.unlockDepth);
+    let t: number | null = null;
+    if (t0 !== undefined) {
+      const base = sim.earnedAtDepth.get(e.unlockDepth) ?? 0;
+      for (let i = 0; i < sim.sellTimes.length; i++)
+        if (sim.sellTimes[i] >= t0 && sim.sellEarned[i] - base >= e.price) {
+          t = sim.sellTimes[i] - t0;
+          break;
+        }
+    }
+    rows.push({ key: `egg.${kind}`, label: `${kind} egg (${formatNumber(e.price)}) earned after unlock`, t, min: 0, max: EGG_AFFORD_MAX_S, pass: t !== null && t <= EGG_AFFORD_MAX_S });
+  }
   const ok = !sim.aborted && rows.every((r) => r.pass);
 
   const lines: string[] = [];
-  lines.push('Deepest Hole pacing sim (greedy player, no ads)');
+  lines.push(`Deepest Hole pacing sim: ${PROFILE_TITLE[profile]} (no ads)`);
   lines.push('');
   lines.push('| Milestone | Time | Target | Result |');
   lines.push('|---|---|---|---|');
-  for (const r of rows) lines.push(`| ${r.label} | ${fmt(r.t)} | ${fmt(r.min)} – ${fmt(r.max)} | ${r.pass ? 'PASS' : 'FAIL'} |`);
+  for (const r of rows) lines.push(`| ${r.label} | ${fmt(r.t)} | ${r.targetText ?? `${fmt(r.min)} – ${fmt(r.max)}`} | ${r.pass ? 'PASS' : 'FAIL'} |`);
   lines.push('');
+  const sells3 = sim.sellTimes.filter((t) => t <= 180).length;
+  const sells10 = sim.sellTimes.filter((t) => t <= 600).length;
+  lines.push(`Sells by 3:00: ${sells3} · by 10:00: ${sells10}.`);
+  // QA R1-30: Void-era prices against what this run earns per minute in the Void.
+  const v0 = sim.depthAt.get(1000);
+  if (v0 !== undefined && sim.t > v0 + 60) {
+    const perMin = ((sim.state.totalEarned - (sim.earnedAtDepth.get(1000) ?? 0)) / (sim.t - v0)) * 60;
+    const tiers = BALANCE.tools.tiers;
+    const mins = (c: number) => (perMin > 0 ? (c / perMin).toFixed(0) : '—');
+    lines.push(
+      `Void earnings ${formatNumber(perMin)}/min: ${tiers[6].id} ${formatNumber(tiers[6].cost)} = ${mins(tiers[6].cost)} min, ` +
+        `${tiers[7].id} ${formatNumber(tiers[7].cost)} = ${mins(tiers[7].cost)} min, void egg ${formatNumber(BALANCE.pets.eggs.void.price)} = ${mins(BALANCE.pets.eggs.void.price)} min.`,
+    );
+  }
   const s = sim.state;
   const names = ['Topsoil', 'Clay', 'Stone', 'Basalt', 'Crystal', 'Magma', 'Void'];
   lines.push(`Longest purchase gap in the first hour starts at ${fmt(maxGapAt)}.`, '');
@@ -1287,7 +1152,15 @@ export function runSim(opts: SimOptions = {}): SimResult {
     finalDepth: s.fieldMaxDepth,
     secPerBlock: sim.timeBy.dig / Math.max(1, sim.blocksDug),
     petBreakShare: (sim.breaksBy.pet ?? 0) / Math.max(1, Object.values(sim.breaksBy).reduce((a, v) => a + v, 0)),
+    profile,
+    sellTimes: sim.sellTimes.slice(),
+    totalEarned: s.totalEarned,
   };
+}
+
+/** Deepest row the run reached (fieldMaxDepth is in metres = row + 1). */
+function s0FieldDepth(sim: Sim): number {
+  return sim.state.fieldMaxDepth - 1;
 }
 
 // =====================================================================================
@@ -1311,35 +1184,51 @@ const KNOBS: readonly Knob[] = [
   { path: 'tools.tiers.6.cost', min: 20_000_000, max: 5e9 },
   { path: 'tools.tiers.7.cost', min: 300_000_000, max: 1e11 },
   { path: 'tools.levelBaseFrac', min: 0.015, max: 0.1 },
-  { path: 'upgrades.backpack.base', min: 8, max: 60 },
-  { path: 'upgrades.backpack.growth', min: 1.55, max: 3.2 },
-  { path: 'upgrades.backpack.earlyLevels', min: 2, max: 8, int: true },
+  { path: 'upgrades.backpack.base', min: 20, max: 400 },
+  { path: 'upgrades.backpack.growth', min: 1.55, max: 4 },
+  { path: 'upgrades.backpack.earlyLevels', min: 1, max: 8, int: true },
   { path: 'upgrades.backpack.lateStepFrac', min: 0.04, max: 0.18 },
   { path: 'upgrades.liftSpeed.base', min: 15, max: 200 },
   { path: 'upgrades.liftSpeed.growth', min: 1.55, max: 2.8 },
   { path: 'upgrades.lamp.base', min: 30, max: 1000 },
-  { path: 'pets.eggs.dirt.price', min: 50, max: 200 },
+  { path: 'pets.eggs.dirt.price', min: 100, max: 1500 },
   { path: 'pets.eggs.stone.price', min: 1_000, max: 100_000 },
-  { path: 'pets.eggPriceGrowth', min: 1.4, max: 2.4 },
+  { path: 'pets.eggs.crystal.price', min: 30_000, max: 5_000_000 },
+  { path: 'pets.eggs.void.price', min: 500_000, max: 200_000_000 },
+  { path: 'pets.eggPriceGrowth', min: 1.2, max: 2.4 },
+  { path: 'world.spawnVein.everyByLayer.1', min: 2, max: 4, int: true },
+  { path: 'world.spawnVein.everyByLayer.2', min: 2, max: 5, int: true },
+  { path: 'world.spawnVein.everyByLayer.3', min: 2, max: 6, int: true },
+  { path: 'world.spawnVein.everyByLayer.4', min: 2, max: 7, int: true },
+  { path: 'world.spawnVein.everyByLayer.5', min: 2, max: 8, int: true },
+  { path: 'world.spawnVein.everyByLayer.6', min: 2, max: 8, int: true },
   { path: 'world.wallOreMult', min: 1.75, max: 2.5 },
-  { path: 'ftue.denseOreChance', min: 0.06, max: 0.16 },
-  { path: 'ftue.topsoilOreChance', min: 0.06, max: 0.14 },
+  { path: 'ftue.denseOreChance', min: 0.04, max: 0.16 },
+  { path: 'ftue.topsoilOreChance', min: 0.05, max: 0.14 },
   { path: 'rumble.baseChancePerBreak', min: 0.004, max: 0.025 },
   { path: 'upgrades.supports.base', min: 60, max: 2000 },
-  { path: 'upgrades.supports.growth', min: 1.6, max: 2.6 },
+  { path: 'upgrades.supports.growth', min: 1.2, max: 2.6 },
   { path: 'upgrades.liftSpeed.step', min: 0.75, max: 2 },
+  { path: 'upgrades.cooling.base', min: 50_000, max: 3_000_000 },
   { path: 'pets.abilities.digger.powerFrac', min: 0.02, max: 0.1 },
   { path: 'pets.abilities.magnet.cooldownS', min: 45, max: 150 },
   { path: 'mechanics.heat.gainPerDigS', min: 0.02, max: 0.06 },
   { path: 'upgrades.luck.base', min: 80, max: 2000 },
-  { path: 'upgrades.luck.growth', min: 1.6, max: 2.6 },
+  { path: 'upgrades.luck.growth', min: 1.2, max: 2.6 },
+  { path: 'upgrades.lamp.growth', min: 1.3, max: 2.6 },
 ];
 
 const TUNE_SEEDS = [20261129, 777, 4242];
-function tuneLoss(): { L: number; res: SimResult } {
-  const res = runSim({ seed: TUNE_SEEDS[0], maxHours: 5.6, voidMinutes: 0 });
-  let L = simLoss(res);
-  for (let i = 1; i < TUNE_SEEDS.length; i++) L += 0.5 * simLoss(runSim({ seed: TUNE_SEEDS[i], maxHours: 5.6, voidMinutes: 0 }));
+/** Loss over every checked profile: the canonical seed in full, two more seeds at half weight. */
+function tuneLoss(): { L: number; res: SimResult[] } {
+  const res: SimResult[] = [];
+  let L = 0;
+  for (const profile of CHECKED_PROFILES) {
+    const r = runSim({ seed: TUNE_SEEDS[0], maxHours: 5.6, voidMinutes: 10, profile });
+    res.push(r);
+    L += simLoss(r);
+    for (let i = 1; i < TUNE_SEEDS.length; i++) L += 0.5 * simLoss(runSim({ seed: TUNE_SEEDS[i], maxHours: 5.6, voidMinutes: 10, profile }));
+  }
   return { L, res };
 }
 
@@ -1359,6 +1248,10 @@ function setPath(path: string, v: number): void {
 export function simLoss(res: SimResult): number {
   let L = 0;
   for (const r of res.rows) {
+    if (r.max === Infinity) {
+      if (!r.pass) L += 40; // pass/fail checks (room loot)
+      continue;
+    }
     const lo = Math.max(r.min, 1);
     const mid = r.min > 0 ? Math.sqrt(lo * r.max) : r.max * 0.6;
     if (r.t === null) {
@@ -1389,6 +1282,11 @@ function tune(iterations: number, seed: number): void {
     for (let j = 0; j < n; j++) {
       const i = Math.floor(rng.next() * KNOBS.length);
       const k = KNOBS[i];
+      if (k.int) {
+        // Small integers: step by one.
+        cand[i] = Math.min(k.max, Math.max(k.min, Math.round(cand[i]) + (rng.next() < 0.5 ? -1 : 1)));
+        continue;
+      }
       const span = Math.log(k.max / k.min);
       const step = (rng.next() * 2 - 1) * span * (0.05 + 0.2 * rng.next());
       cand[i] = Math.min(k.max, Math.max(k.min, cand[i] * Math.exp(step)));
@@ -1399,12 +1297,17 @@ function tune(iterations: number, seed: number): void {
       bestL = L;
       best = cand;
       bestRes = res;
-      console.log(`it ${it}: loss ${L.toFixed(3)} ` + res.rows.map((r) => `${r.key}=${fmt(r.t)}`).join(' ') + ` s/blk ${res.secPerBlock.toFixed(2)} pet ${(res.petBreakShare * 100).toFixed(0)}%`);
+      console.log(
+        `it ${it}: loss ${L.toFixed(3)} ` +
+          res
+            .map((x) => `[${x.profile}] ` + x.rows.filter((r) => !r.pass || r.key.startsWith('d') || r.key.startsWith('first')).map((r) => `${r.key}=${fmt(r.t)}${r.pass ? '' : '!'}`).join(' ') + ` s/blk ${x.secPerBlock.toFixed(2)} pet ${(x.petBreakShare * 100).toFixed(0)}%`)
+            .join(' '),
+      );
     }
   }
   apply(best);
   console.log('\nbest overrides:\n' + KNOBS.map((k, i) => `--set ${k.path}=${k.int ? Math.round(best[i]) : Number(best[i].toPrecision(3))}`).join(' '));
-  console.log('\n' + bestRes.report);
+  console.log('\n' + bestRes.map((x) => x.report).join('\n\n'));
 }
 
 
@@ -1431,8 +1334,15 @@ export async function main(argv: readonly string[] = []): Promise<{ ok: boolean 
   }
   const hi = argv.indexOf('--hours');
   const si = argv.indexOf('--seed');
-  const res = runSim({ verbose: argv.includes('--verbose'), maxHours: hi >= 0 ? Number(argv[hi + 1]) : undefined, seed: si >= 0 ? Number(argv[si + 1]) : undefined });
-  console.log(res.report);
-  console.log(`\nsim ${res.ok ? 'OK' : 'FAILED'} (${Date.now() - t0} ms)`);
-  return { ok: res.ok };
+  const pi = argv.indexOf('--profile');
+  const base: SimOptions = { verbose: argv.includes('--verbose'), maxHours: hi >= 0 ? Number(argv[hi + 1]) : undefined, seed: si >= 0 ? Number(argv[si + 1]) : undefined };
+  const profiles: SimProfile[] = pi >= 0 ? [argv[pi + 1] as SimProfile] : ['greedy', 'holdSpace', 'column'];
+  let ok = true;
+  for (const profile of profiles) {
+    const res = runSim({ ...base, profile });
+    console.log(res.report + '\n');
+    if (CHECKED_PROFILES.includes(profile)) ok = ok && res.ok;
+  }
+  console.log(`sim ${ok ? 'OK' : 'FAILED'} (${Date.now() - t0} ms)`);
+  return { ok };
 }

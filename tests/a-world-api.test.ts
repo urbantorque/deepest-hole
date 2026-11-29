@@ -134,6 +134,26 @@ describe('A WorldApi: rooms', () => {
     expect(rooms.length).toBe(2);
   });
 
+  it('holding Space straight down the spawn column digs every room loot cell (QA R1-03)', () => {
+    const { world, broken, rooms } = setup();
+    const placed = getPlacement(fieldSeed(1)).roomLayouts;
+    for (const r of placed) {
+      // Dig down x = SPAWN_X through the whole footprint the way the player does: break the cell
+      // below while standing, fall through open cells.
+      for (let y = r.y0 - 1; y < r.y0 + r.h; y++) if (world.isSolid(SPAWN_X, y)) expect(world.breakCell(SPAWN_X, y, 'dig')).toBe(true);
+      const mine = broken.filter((b) => b.roomId === r.roomId);
+      const wants: number[] = [];
+      for (const row of r.def.template) {
+        if (row.includes('C')) wants.push(SPECIAL.Chest);
+        if (row.includes('E')) wants.push(SPECIAL.FossilEgg);
+        if (row.includes('F') && r.def.fossil) wants.push(SPECIAL.FossilPiece);
+      }
+      expect(wants.length, `${r.def.key} has loot`).toBeGreaterThan(0);
+      for (const sp of wants) expect(mine.some((b) => b.special === sp), `${r.def.key} loot ${sp}`).toBe(true);
+      expect(rooms.filter((d) => d.roomId === r.roomId).length).toBe(1);
+    }
+  });
+
   it('room interiors are air; the chest is solid with HP 1', () => {
     const { world } = setup();
     for (const r of getPlacement(fieldSeed(1)).roomLayouts) {

@@ -60,6 +60,24 @@ describe('A world placement: rooms (SPEC §10.3)', () => {
     }
   });
 
+  it('room loot (chest, egg, fossil) sits in the spawn column a hold-Space player falls down (QA R1-03)', () => {
+    const p = getPlacement(fieldSeed(1));
+    for (const def of ROOM_DEFS) {
+      const x0 = DIG_MIN_X + 1;
+      for (let ry = 0; ry < def.h; ry++)
+        for (let rx = 0; rx < def.w; rx++) {
+          const ch = def.template[ry][rx];
+          if (ch === 'C' || ch === 'E' || ch === 'F') expect(x0 + rx, `${def.key} ${ch} at column ${rx}`).toBe(SPAWN_X);
+        }
+    }
+    // The Dino Nest's fossil piece is the room cell (set 0 piece 0), not a loose point elsewhere.
+    const nest = p.roomLayouts.find((r) => r.def.key === 'dinoNest');
+    expect(nest).toBeDefined();
+    const piece = p.fossils.find((f) => f.set === 0 && f.piece === 0);
+    expect(piece && inRoom(p, piece.x, piece.y)).toBe(true);
+    expect(piece?.x).toBe(SPAWN_X);
+  });
+
   it('rooms are fixed by spec and identical in every field', () => {
     expect(getPlacement(fieldSeed(2)).rooms).toEqual(getPlacement(fieldSeed(1)).rooms);
   });

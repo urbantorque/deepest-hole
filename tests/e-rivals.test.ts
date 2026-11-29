@@ -240,6 +240,66 @@ describe('offline and board', () => {
     expect(rivals.advanceOffline(-50)).toEqual([]);
   });
 
+  it('offline advance stays winnable: capped relative to your hole (QA R1-24)', () => {
+    const B = BALANCE.rivals;
+    for (const p of [0, 40, 200, 700]) {
+      const { ctx, rivals } = rig();
+      ctx.state.fieldMaxDepth = p;
+      rivals.update(0);
+      const before = Array.from({ length: 7 }, (_, i) => rivals.depthOf(i));
+      rivals.advanceOffline(3 * 3600);
+      const cap = p * (1 + B.offlineMaxLeadFrac) + B.offlineMaxLeadM;
+      for (let i = 0; i < 7; i++) {
+        const d = rivals.depthOf(i);
+        expect(d, `crew ${i} never shallower`).toBeGreaterThanOrEqual(before[i]);
+        if (i === rivals.nemesis) {
+          // The nemesis rule is unchanged: 5–15% (or a few metres) ahead of you.
+          const band = nemesisBand(p, { leadMin: B.nemesisLeadMin, leadMax: B.nemesisLeadMax, lagS: B.nemesisLagS, minLeadM: T.nemesisMinLeadM, maxLeadM: T.nemesisMaxLeadM, leadPeriodS: T.nemesisLeadPeriodS }, { lo: 0, hi: 0 });
+          expect(d).toBeGreaterThanOrEqual(Math.min(before[i], band.lo) - 1e-9);
+          expect(d).toBeLessThanOrEqual(Math.max(before[i], band.hi) + 1e-9);
+          continue;
+        }
+        // Gains only up to the lead cap over your hole; crews already deeper just keep their depth.
+        expect(d, `crew ${i} at p=${p}`).toBeLessThanOrEqual(Math.max(before[i], cap) + 1e-9);
+      }
+    }
+    // The QA case: a 3 h absence at 0 m no longer sends crews to 178–332 m.
+    const fresh = rig();
+    fresh.rivals.update(0);
+    fresh.rivals.advanceOffline(3 * 3600);
+    const deepest = Math.max(...fresh.ctx.state.rivals.depths);
+    expect(deepest).toBeLessThan(40);
+  });
+
+  it('a crew gains at most your own expected progress for the time away (x its skill)', () => {
+    const { ctx, rivals } = rig();
+    ctx.state.fieldMaxDepth = 300;
+    rivals.update(0);
+    const before = Array.from({ length: 7 }, (_, i) => rivals.depthOf(i));
+    const away = 10 * 60;
+    rivals.advanceOffline(away);
+    const eff = away * BALANCE.rivals.offlineRate;
+    const gain = expectedDepth(expectedTime(300) + eff) - expectedDepth(expectedTime(300));
+    for (let i = 0; i < 7; i++) {
+      if (i === rivals.nemesis) continue;
+      expect(rivals.depthOf(i) - before[i]).toBeLessThanOrEqual(gain * rivals.skillOf(i) + 1e-6);
+    }
+  });
+
+  it('online play continues smoothly after a clamped offline advance (no jump)', () => {
+    const { ctx, rivals } = rig();
+    ctx.state.fieldMaxDepth = 10;
+    rivals.update(0);
+    rivals.advanceOffline(3 * 3600);
+    const after = Array.from({ length: 7 }, (_, i) => rivals.depthOf(i));
+    for (let k = 0; k < 60; k++) rivals.update(1 / 60);
+    for (let i = 0; i < 7; i++) {
+      if (i === rivals.nemesis) continue;
+      // One second of crew time moves a crew well under a metre, never a teleport to its old curve.
+      expect(rivals.depthOf(i) - after[i], `crew ${i}`).toBeLessThan(2);
+    }
+  });
+
   it('rows(): 8 rows by depth, your row highlighted as "You" or your CrazyGames name', () => {
     const { ctx, rivals } = rig();
     ctx.state.fieldMaxDepth = 12;

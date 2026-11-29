@@ -13,10 +13,16 @@
  *   5. placed point (diggable area): Weird Find, fossil piece, fossil egg, frost geode
  *   6. FTUE spawn column rows 0..ftueLastRow: exactly the guaranteed content (SPEC §13)
  *   7. the layer's signature mechanic block (§3.1), only in its layer, never in rows 0..1
+ *      (the spawn-column vein below wins over the random worm / pot / gas / phase roll)
  *   8. ore roll (8%; walls x wallOreMult; Topsoil and the FTUE dense rows richer; P2 wall seams
- *      always hold ore)
+ *      always hold ore; the spawn-column vein always holds ore)
  * Worm / Pot / Gas / Frost / Phase / Find / Fossil / Egg / room cells carry no ore.
  * Fault cells roll ore normally (chains collect it); Crystal cells always carry ore.
+ *
+ * Spawn-column vein (QA R1-01): below the FTUE rows, column SPAWN_X holds one guaranteed ore in
+ * every window of BALANCE.world.spawnVein.everyByLayer[layer] rows (layer-aligned windows, hashed
+ * row), on top of the normal 8% roll. A player who just holds Space, as the game teaches, keeps
+ * filling the backpack at a steady rate; the rest of the field keeps its ~8% (walls richer).
  */
 import type { CellInfo } from '../core/contracts';
 import { FIELD_COLS, SPAWN_X, isDiggable, isEdgeX, isWallX, layerOfRow, layerStartRow } from '../core/field';
@@ -42,6 +48,7 @@ const SALT_RARITY = 0x0e02;
 const SALT_SPECIAL = 0x5e01;
 const SALT_CLUSTER = 0xc1a5;
 const SALT_CLUSTER_CELL = 0xc1a6;
+const SALT_VEIN = 0x7e17;
 
 /** No random mechanic blocks in the first rows (SPEC §13: a calm first few seconds). */
 export const NO_SPECIAL_ROWS = 2;
@@ -67,6 +74,23 @@ export function isSeamRow(seed: number, y: number): boolean {
   if (y < SEAM.startRow) return false;
   const k = Math.floor((y - SEAM.startRow) / SEAM.everyM);
   return y === SEAM.startRow + k * SEAM.everyM + (hash4(seed, k, 0, SALT_SEAM) % SEAM.jitterRows);
+}
+
+/**
+ * True if row y of the spawn column (x = SPAWN_X) is the guaranteed-ore row of its vein window
+ * (QA R1-01). Windows are `everyByLayer[layer]` rows, aligned to the layer's first row; the
+ * guaranteed row inside each window is hashed from (seed, window, layer). 0 = no vein in that
+ * layer. The FTUE rows (0..ftueLastRow) are decided by the FTUE table instead (generateCell).
+ */
+export function isSpawnVeinRow(seed: number, y: number): boolean {
+  if (y < 0) return false;
+  const layer = layerOfRow(y);
+  const w = BALANCE.world.spawnVein.everyByLayer[layer] | 0;
+  if (w <= 0) return false;
+  if (w === 1) return true;
+  const rel = y - layerStartRow(layer);
+  const k = Math.floor(rel / w);
+  return rel - k * w === hash4(seed, k, layer, SALT_VEIN) % w;
 }
 
 /** Effective HP: layer HP x wall mult x Void growth (+10% per 50 m below the Void start, stepwise). */
@@ -240,18 +264,21 @@ export function generateCell(seed: number, x: number, y: number, out: CellInfo):
     return out;
   }
 
+  // Spawn-column vein (QA R1-01): guaranteed ore; wins over the random no-ore mechanic blocks.
+  const vein = x === SPAWN_X && isSpawnVeinRow(seed, y);
+
   // 7: signature mechanic blocks, only in their own layer (SPEC §3.1).
   if (y >= NO_SPECIAL_ROWS) {
     const m = BALANCE.mechanics;
     switch (layer) {
       case LAYER.Topsoil:
-        if (hash01(seed, x, y, SALT_SPECIAL) < m.worm.chance) {
+        if (!vein && hash01(seed, x, y, SALT_SPECIAL) < m.worm.chance) {
           out.special = SPECIAL.Worm;
           return out;
         }
         break;
       case LAYER.Clay:
-        if (hash01(seed, x, y, SALT_SPECIAL) < m.pot.chance) {
+        if (!vein && hash01(seed, x, y, SALT_SPECIAL) < m.pot.chance) {
           out.special = SPECIAL.Pot;
           return out;
         }
@@ -265,7 +292,7 @@ export function generateCell(seed: number, x: number, y: number, out: CellInfo):
         break;
       }
       case LAYER.Basalt:
-        if (hash01(seed, x, y, SALT_SPECIAL) < m.gas.chance) {
+        if (!vein && hash01(seed, x, y, SALT_SPECIAL) < m.gas.chance) {
           out.special = SPECIAL.Gas;
           return out;
         }
@@ -281,7 +308,7 @@ export function generateCell(seed: number, x: number, y: number, out: CellInfo):
         break;
       }
       case LAYER.Void:
-        if (hash01(seed, x, y, SALT_SPECIAL) < m.void.phaseChance) {
+        if (!vein && hash01(seed, x, y, SALT_SPECIAL) < m.void.phaseChance) {
           out.special = SPECIAL.Phase;
           return out;
         }
@@ -291,8 +318,9 @@ export function generateCell(seed: number, x: number, y: number, out: CellInfo):
     }
   }
 
-  // 8: ore (wall seams always carry it).
-  if (wall && isSeamRow(seed, y)) out.ore = Math.max(RARITY.Uncommon, oreRarity(seed, x, y, layer));
+  // 8: ore (wall seams and the spawn-column vein always carry it).
+  if (vein) out.ore = oreRarity(seed, x, y, layer);
+  else if (wall && isSeamRow(seed, y)) out.ore = Math.max(RARITY.Uncommon, oreRarity(seed, x, y, layer));
   else if (hash01(seed, x, y, SALT_ORE) < oreChanceAt(x, y, layer, wall, diggable)) out.ore = oreRarity(seed, x, y, layer);
   return out;
 }
