@@ -183,6 +183,8 @@ describe('CrazyPlatform', () => {
     seen.length = 0;
     q.requestAd('rewarded', cb);
     expect(seen).toEqual(['error:other']);
+    // SDK v3 has no up-front 'ads disabled' signal: only an adsDisabled adError tells (Phase 4).
+    expect(p.adsUnavailable()).toBe(false);
     return expect(q.hasAdblock()).resolves.toBe(false);
   });
 
@@ -231,6 +233,7 @@ describe('MockPlatform', () => {
     expect(seen).toEqual([]); // asynchronous, like the SDK
     t.flush();
     expect(seen).toEqual(['adsDisabled']);
+    expect(m.adsUnavailable()).toBe(true); // known up front: no rewarded button this session
   });
 
   it('?mockAds=ok plays a 1.5 s ad that finishes; ?mockAds=error forces errors', () => {

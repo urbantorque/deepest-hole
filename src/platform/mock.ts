@@ -2,7 +2,8 @@
  * Lane E. MockPlatform (SPEC §16): used when the SDK script failed to load, init() threw or timed
  * out, or environment === 'disabled'. The game must be fully playable on it.
  *  - data: localStorage (try/catch, memory fallback), as SPEC §17 asks.
- *  - ads: by default every request errors with code 'adsDisabled' (like Basic Launch).
+ *  - ads: by default every request errors with code 'adsDisabled' (like Basic Launch), and
+ *    adsUnavailable() says so up front, so no rewarded button is shown in that session at all.
  *    URL flags: ?mockAds=ok simulates a 1.5 s ad that finishes; ?mockAds=error forces 'unfilled'.
  *    ?mockAdblock=1 makes hasAdblock() resolve true. ?mockUser=<name> fakes a signed-in user.
  *    ?mockMuted=1 starts with the platform mute on.
@@ -75,6 +76,15 @@ export class MockPlatform implements Platform {
     }
     const code = this.adMode === 'error' ? 'unfilled' : 'adsDisabled';
     this.setTimer(() => call(cb.adError ? () => cb.adError!({ code, message: 'mock platform: no ads' }) : undefined), MOCK_AD.errorAfterMs);
+  }
+
+  /**
+   * Known up front that ads cannot work this session (the default 'disabled' mode: the SDK is
+   * missing or environment === 'disabled'): the ads manager hides every rewarded button from boot.
+   * Optional probe, not in the Platform contract yet (requested in the Phase 4 ads report).
+   */
+  adsUnavailable(): boolean {
+    return this.adMode === 'disabled';
   }
 
   async hasAdblock(): Promise<boolean> {

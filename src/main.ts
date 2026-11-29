@@ -5,7 +5,8 @@
  *  2. locale, load save (or fresh state)
  *  3. create all systems (factories subscribe to the bus only), then init() the ones that have it
  *  4. offline earnings / rival catch-up -> 'offline:earnings'
- *  5. start the fixed loop; after the first rendered frame: loadingStop + gameplay.begin()
+ *  5. start the fixed loop; after the first rendered frame: loadingStop, then gameplay.begin() via the
+ *     session shell (held while the return card's rewarded x2 is on offer; platform/session.ts)
  */
 import { BALANCE } from './config/balance';
 import type { Ctx } from './core/context';
@@ -15,6 +16,7 @@ import { FixedLoop } from './core/loop';
 import { GameClock } from './core/time';
 import { createGame } from './game';
 import { createPlatform } from './platform/platform';
+import { createSessionShell } from './platform/session';
 import { setLocale } from './ui/i18n';
 
 /** Per-frame JS timings for the e2e perf probe (ring buffer, no allocation per frame). */
@@ -80,6 +82,8 @@ async function boot(): Promise<void> {
   // Offline earnings + rivals catching up; emitted after the UI has built its DOM.
   const offline = game.computeOffline();
   if (offline) setTimeout(() => bus.emit('offline:earnings', offline), 0);
+  // First gameplayStart + tab-hide handling (QA R1-07, R1-38).
+  const shell = createSessionShell(ctx, game.ads, { offlineExpected: !!offline && offline.coins > 0 });
 
   const probe = new PerfProbe();
   let sampleCb: ((v: number) => void) | null = null;
@@ -108,6 +112,7 @@ async function boot(): Promise<void> {
       }
       ctx.ui.update(dt);
       ctx.audio.update(dt);
+      shell.frame(dt);
       probe.push(loop.stats.lastUpdateMs, loop.stats.lastRenderMs);
     },
   });
@@ -116,24 +121,27 @@ async function boot(): Promise<void> {
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
       platform.loadingStop();
-      ctx.gameplay.begin();
+      shell.firstFrame();
     }),
   );
 
-  // A rebirth the player confirmed is applied before saving (never save the half-staged cinematic).
-  const finishCinematic = (): void => {
-    if (ctx.characters.cinematic) ctx.characters.skipCinematic();
-  };
+  // Docs: don't call gameplayStop on tab hide (the platform handles it). We save, and the loop stops
+  // stepping/rendering while hidden (DECISIONS.md). A running rebirth cinematic is finished first
+  // (never save the half-staged cinematic) under a 'hidden' block, so finishing it cannot send
+  // gameplayStart to a hidden page; the block lifts when the page is visible again (QA R1-38).
   addEventListener('pagehide', () => {
-    finishCinematic();
+    shell.pageHidden();
     ctx.save.save('pagehide', true);
   });
+  addEventListener('pageshow', () => {
+    if (!document.hidden) shell.pageVisible();
+  });
   document.addEventListener('visibilitychange', () => {
-    // Docs: don't call gameplayStop on tab hide (the platform handles it). We save, and the loop
-    // stops stepping/rendering while hidden (DECISIONS.md).
     if (document.hidden) {
-      finishCinematic();
+      shell.pageHidden();
       ctx.save.save('hidden', true);
+    } else {
+      shell.pageVisible();
     }
   });
 

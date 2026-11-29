@@ -11,8 +11,8 @@ import { EventBus } from './core/events';
 import { Rng } from './core/rng';
 import { createInitialState } from './core/state';
 import { createSave } from './core/save';
-import { createAds } from './platform/ads';
-import { createGameplay } from './platform/gameplay';
+import { createAds, type AdsImpl } from './platform/ads';
+import { createGameplay, type GameplayImpl } from './platform/gameplay';
 import { createWorld } from './world/world';
 import { createRender } from './render/renderer';
 import { createPlayer } from './player/controller';
@@ -51,6 +51,10 @@ export interface GameOptions {
 
 export interface Game {
   ctx: Ctx;
+  /** The concrete ads manager (ctx.ads), for the session shell and tests. */
+  ads: AdsImpl;
+  /** The concrete gameplay gate (ctx.gameplay). */
+  gameplay: GameplayImpl;
   /** One fixed simulation step (skipped while paused). */
   step(dt: number): void;
   /** Wall ms the loaded save was last seen (now for a fresh game). */
@@ -82,8 +86,10 @@ export function createGame(opts: GameOptions): Game {
   if (loadedState) ctx.state = loadedState;
 
   const o = opts.overrides ?? {};
-  ctx.gameplay = createGameplay(ctx);
-  ctx.ads = createAds(ctx);
+  const gameplay = createGameplay(ctx);
+  ctx.gameplay = gameplay;
+  const ads = createAds(ctx);
+  ctx.ads = ads;
   ctx.world = createWorld(ctx);
   ctx.render = o.render ? o.render(ctx) : createRender(ctx);
   ctx.input = o.input ? o.input(ctx) : createInput(ctx);
@@ -102,6 +108,8 @@ export function createGame(opts: GameOptions): Game {
 
   return {
     ctx,
+    ads,
+    gameplay,
     lastSeen,
     loaded: !!loadedState,
     step(dt: number): void {

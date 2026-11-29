@@ -150,6 +150,15 @@ export class CrazyPlatform implements Platform {
     }
   }
 
+  /**
+   * Is it known up front that ads cannot work this session? The v3 docs (checked again in Phase 4)
+   * expose no such property: Basic Launch / Kids mode only show up as an adError with code
+   * 'adsDisabled', which the ads manager then treats as "no rewarded ads for this session".
+   */
+  adsUnavailable(): boolean {
+    return false;
+  }
+
   async hasAdblock(): Promise<boolean> {
     try {
       const ad = this.sdk.ad;

@@ -3,16 +3,20 @@
  * on adStarted; rewarded buttons hidden 10 min after an error or when hasAdblock() is true; no
  * chained requests; placement rules; midgame suppressed before 3 min, before a full trip, after a
  * revive offer or a rewarded watch, during the cinematic; happytime once per reason.
+ * Phase 4: no short start watchdog, a long safety timeout with late callbacks honoured (R1-10);
+ * 'adsDisabled' hides rewarded buttons for the session (R1-06); the hidden reason (R1-19); the
+ * return card ×2 only before the player's first action (R1-07).
  */
 import { describe, expect, it } from 'vitest';
 import { BALANCE } from '../src/config/balance';
-import type { AudioApi, LiftView, UiApi } from '../src/core/contracts';
+import type { AudioApi, LiftView, PlayerMode, UiApi } from '../src/core/contracts';
 import type { GameEvents } from '../src/core/events';
 import type { RewardedPlacement } from '../src/core/ids';
 import { COOLDOWN } from '../src/core/state';
 import { FakePlatform, createTestCtx, noopAudio, noopPlayer, noopUi } from '../src/core/testing';
-import { createAds, type AdsImpl } from '../src/platform/ads';
+import { ADBLOCK_CHECK_MAX_MS, AD_SAFETY_MS, createAds, type AdsHiddenChanged, type AdsImpl } from '../src/platform/ads';
 import { createGameplay, type GameplayImpl } from '../src/platform/gameplay';
+import { MockPlatform } from '../src/platform/mock';
 
 const MIN = 60;
 
@@ -21,18 +25,19 @@ interface Rig {
   ads: AdsImpl;
   gameplay: GameplayImpl;
   platform: FakePlatform;
-  player: { lift: LiftView; atSurface: boolean };
+  player: { lift: LiftView; atSurface: boolean; mode: PlayerMode };
   audioCalls: boolean[];
   busyCalls: boolean[];
   log: { name: string; p: Record<string, unknown> }[];
   timers: { fn: () => void; ms: number; cleared: boolean }[];
 }
 
-function rig(opts: { adMode?: FakePlatform['adMode']; adblock?: boolean } = {}): Rig {
+function rig(opts: { adMode?: FakePlatform['adMode']; adblock?: boolean; unavailable?: boolean } = {}): Rig {
   const ctx = createTestCtx();
   const platform = ctx.platform as FakePlatform;
   platform.adMode = opts.adMode ?? 'pending';
   platform.adblock = !!opts.adblock;
+  if (opts.unavailable !== undefined) Object.assign(platform, { adsUnavailable: () => opts.unavailable });
   const audioCalls: boolean[] = [];
   const busyCalls: boolean[] = [];
   const audio: AudioApi = { ...noopAudio(), setAdMuted: (on: boolean) => void audioCalls.push(on) };
@@ -40,7 +45,7 @@ function rig(opts: { adMode?: FakePlatform['adMode']; adblock?: boolean } = {}):
   ctx.audio = audio;
   ctx.ui = ui;
   const lift: LiftView = { state: 'none', t: 0, durationS: 0, cageY: 0, remainingS: 0 };
-  const player = Object.assign(noopPlayer(), { lift, atSurface: true });
+  const player = Object.assign(noopPlayer(), { lift, atSurface: true, mode: 'idle' as PlayerMode });
   ctx.player = player;
   const gameplay = createGameplay(ctx);
   ctx.gameplay = gameplay;
@@ -194,19 +199,12 @@ describe('rewarded ads', () => {
     expect(r.gameplay.active).toBe(true);
     expect(r.ads.busy).toBe(false);
     expect(r.ads.adsHidden).toBe(true);
-  });
-
-  it('a request the SDK never answers times out into the no-reward path', () => {
-    const r = rig();
-    let rewarded = 0;
-    let code = '';
-    r.ads.requestRewarded('keepBackpack', () => rewarded++, (c) => (code = c));
-    const t = r.timers.find((x) => !x.cleared)!;
-    t.fn();
-    expect(code).toBe('timeout');
-    expect(r.gameplay.active).toBe(true);
-    pending(r).adFinished!(); // too late
-    expect(rewarded).toBe(0);
+    expect(r.ads.hiddenReason).toBe('disabled');
+    // The debug switch off again: ads come back once the plain 10 min error hide is over.
+    r.ads.forceErrors(false);
+    expect(r.ads.sessionDisabled).toBe(false);
+    r.ctx.clock.advance(BALANCE.ads.hideAfterErrorS);
+    expect(r.ads.rewardedVisible('keepBackpack')).toBe(true);
   });
 
   it('a throwing platform.requestAd fails cleanly', () => {
@@ -219,6 +217,343 @@ describe('rewarded ads', () => {
     expect(code).toBe('other');
     expect(r.ads.busy).toBe(false);
     expect(r.gameplay.active).toBe(true);
+  });
+});
+
+describe('slow SDK: no start watchdog, a long safety timeout, late callbacks honoured (R1-10)', () => {
+  const live = (r: Rig) => r.timers.filter((x) => !x.cleared);
+
+  it('keeps the game blocked until the SDK answers; the only timer is the long safety net', () => {
+    expect(AD_SAFETY_MS).toBeGreaterThanOrEqual(90_000);
+    const r = rig();
+    let rewarded = 0;
+    r.ads.requestRewarded('keepBackpack', () => rewarded++);
+    expect(live(r).map((t) => t.ms)).toEqual([AD_SAFETY_MS]);
+    // A 30 s fill: still blocked, spinner up, nothing failed.
+    r.ctx.clock.advance(30);
+    expect(r.ads.busy).toBe(true);
+    expect(r.gameplay.active).toBe(false);
+    expect(r.log.some((e) => e.name === 'ad:error')).toBe(false);
+    pending(r).adStarted!();
+    expect(live(r).map((t) => t.ms)).toEqual([AD_SAFETY_MS]); // re-armed from adStarted
+    pending(r).adFinished!();
+    expect(rewarded).toBe(1);
+    expect(live(r)).toEqual([]);
+    expect(sdkGameplay(r)).toEqual(['gameplayStart', 'gameplayStop', 'gameplayStart']);
+  });
+
+  it('safety timeout releases the game; a late adStarted re-blocks and a late adFinished pays exactly once', () => {
+    const r = rig();
+    let rewarded = 0;
+    const codes: string[] = [];
+    r.ads.requestRewarded('keepBackpack', () => rewarded++, (c) => codes.push(c));
+    live(r)[0].fn(); // 120 s of silence
+    expect(codes).toEqual(['timeout']);
+    expect(r.gameplay.active).toBe(true);
+    expect(r.ads.busy).toBe(false);
+    expect(r.busyCalls).toEqual([true, false]);
+    expect(r.log.filter((e) => e.name === 'toast').length).toBe(1);
+    expect(r.ads.hiddenReason).toBe('error');
+    // The ad finally starts: pause, mute and spinner again.
+    pending(r).adStarted!();
+    expect(r.gameplay.active).toBe(false);
+    expect(r.ads.busy).toBe(true);
+    expect(r.audioCalls).toEqual([true]);
+    expect(r.busyCalls).toEqual([true, false, true]);
+    pending(r).adFinished!();
+    expect(rewarded).toBe(1);
+    expect(r.log.filter((e) => e.name === 'reward:granted').length).toBe(1);
+    expect(r.ctx.state.trip.rewardedWatched).toBe(true);
+    expect(r.gameplay.active).toBe(true);
+    expect(r.audioCalls).toEqual([true, false]);
+    expect(r.busyCalls).toEqual([true, false, true, false]);
+    // Duplicates change nothing; no second toast, no second no-reward.
+    pending(r).adFinished!();
+    pending(r).adError!({ code: 'other' });
+    pending(r).adStarted!();
+    expect(rewarded).toBe(1);
+    expect(codes).toEqual(['timeout']);
+    expect(r.log.filter((e) => e.name === 'toast').length).toBe(1);
+    const seq = sdkGameplay(r);
+    expect(seq).toEqual(['gameplayStart', 'gameplayStop', 'gameplayStart', 'gameplayStop', 'gameplayStart']);
+  });
+
+  it('a late adFinished without adStarted still pays once and never unblocks twice', () => {
+    const r = rig();
+    let rewarded = 0;
+    r.ads.requestRewarded('keepBackpack', () => rewarded++);
+    live(r)[0].fn();
+    r.gameplay.block('panel:caveIn'); // the player is in a panel when the late callback lands
+    pending(r).adFinished!();
+    expect(rewarded).toBe(1);
+    expect(r.gameplay.has('panel:caveIn')).toBe(true);
+    expect(r.gameplay.active).toBe(false); // the stale callback did not release the panel's block
+    r.gameplay.unblock('panel:caveIn');
+    const seq = sdkGameplay(r);
+    for (let i = 1; i < seq.length; i++) expect(seq[i]).not.toBe(seq[i - 1]);
+  });
+
+  it('a safety timeout after adStarted releases once; the late finish then pays', () => {
+    const r = rig();
+    let rewarded = 0;
+    r.ads.requestRewarded('keepBackpack', () => rewarded++);
+    pending(r).adStarted!();
+    live(r)[0].fn(); // no adFinished 120 s after the start
+    expect(r.gameplay.active).toBe(true);
+    expect(r.audioCalls).toEqual([true, false]);
+    pending(r).adFinished!();
+    expect(rewarded).toBe(1);
+    expect(r.gameplay.active).toBe(true);
+  });
+
+  it('midgame: the timeout releases the hub once; late callbacks never release it again', () => {
+    const r = rig();
+    fullTripAfter3Min(r);
+    r.ctx.bus.emit('grade:done', {});
+    live(r)[0].fn();
+    expect(r.log.filter((e) => e.name === 'surface:ready').length).toBe(1);
+    expect(r.log.some((e) => e.name === 'toast')).toBe(false); // midgame: no toast, no hiding
+    expect(r.ads.adsHidden).toBe(false);
+    pending(r).adStarted!();
+    expect(r.gameplay.active).toBe(false);
+    pending(r).adFinished!();
+    expect(r.gameplay.active).toBe(true);
+    expect(r.log.filter((e) => e.name === 'surface:ready').length).toBe(1);
+  });
+
+  it('a new request abandons a timed-out one: its stale callbacks are ignored', () => {
+    const r = rig();
+    let first = 0;
+    let second = 0;
+    r.ads.requestRewarded('keepBackpack', () => first++);
+    const stale = pending(r);
+    live(r)[0].fn();
+    r.ctx.clock.advance(BALANCE.ads.hideAfterErrorS); // buttons back after the 10 min hide
+    r.ads.requestRewarded('keepBackpack', () => second++);
+    expect(r.ads.busy).toBe(true);
+    stale.adStarted!();
+    stale.adFinished!();
+    expect(first).toBe(0);
+    expect(r.ads.busy).toBe(true); // the stale finish did not release the new request
+    expect(r.gameplay.active).toBe(false);
+    pending(r).adStarted!();
+    pending(r).adFinished!();
+    expect(second).toBe(1);
+    expect(r.gameplay.active).toBe(true);
+  });
+
+  it("a late 'adsDisabled' after a timeout still switches rewarded ads off for the session", () => {
+    const r = rig();
+    r.ads.requestRewarded('keepBackpack', () => {});
+    live(r)[0].fn();
+    pending(r).adError!({ code: 'adsDisabled' });
+    expect(r.ads.sessionDisabled).toBe(true);
+    expect(r.log.filter((e) => e.name === 'toast').length).toBe(1);
+  });
+});
+
+describe("rewarded buttons when ads can't work this session (R1-06)", () => {
+  it("'adsDisabled' hides every rewarded button for the rest of the session, coin options stay", () => {
+    const r = rig();
+    const codes: string[] = [];
+    r.ads.requestRewarded('keepBackpack', () => {}, (c) => codes.push(c));
+    pending(r).adError!({ code: 'adsDisabled', message: 'Basic Launch' });
+    expect(codes).toEqual(['adsDisabled']);
+    expect(r.log.find((e) => e.name === 'toast')!.p.key).toBe('ads.noAd');
+    expect(r.ads.sessionDisabled).toBe(true);
+    expect(r.ads.hiddenReason).toBe('disabled');
+    r.ctx.bus.emit('offline:earnings', { coins: 500, awayS: 3600, cappedS: 3600, passedBy: [] });
+    for (const minutes of [0, 11, 60, 600]) {
+      r.ctx.clock.advance(minutes * MIN);
+      expect(r.ads.adsHidden).toBe(true); // the inline notice beside the coin options
+      for (const p of ['oreBoost', 'skipRide', 'keepBackpack', 'offlineDouble'] as RewardedPlacement[]) expect(r.ads.rewardedVisible(p)).toBe(false);
+      expect(r.ads.cooldownLeftS('keepBackpack')).toBe(Number.POSITIVE_INFINITY);
+    }
+    const ev = r.log.filter((e) => e.name === 'ads:hiddenChanged');
+    expect(ev.length).toBe(1); // announced once, never flips back
+    expect(ev[0].p).toEqual({ hidden: true, until: Number.POSITIVE_INFINITY, reason: 'disabled' });
+    // Nothing is requested any more; a request reports 'unavailable' without touching the SDK.
+    let code = '';
+    r.ads.requestRewarded('keepBackpack', () => {}, (c) => (code = c));
+    expect(code).toBe('unavailable');
+    expect(adCalls(r).length).toBe(1);
+  });
+
+  it('other error codes keep the 10 minute hide', () => {
+    for (const code of ['unfilled', 'adCooldown', 'other']) {
+      const r = rig();
+      r.ads.requestRewarded('keepBackpack', () => {});
+      pending(r).adError!({ code });
+      expect(r.ads.sessionDisabled).toBe(false);
+      expect(r.ads.hiddenReason).toBe('error');
+      r.ctx.clock.advance(BALANCE.ads.hideAfterErrorS);
+      expect(r.ads.rewardedVisible('keepBackpack')).toBe(true);
+    }
+  });
+
+  it("a midgame 'adsDisabled' does not switch rewarded ads off (offline mode may still have them)", () => {
+    const r = rig();
+    fullTripAfter3Min(r);
+    r.ctx.bus.emit('grade:done', {});
+    pending(r).adError!({ code: 'adsDisabled' });
+    expect(r.ads.sessionDisabled).toBe(false);
+    expect(r.ads.rewardedVisible('keepBackpack')).toBe(true);
+  });
+
+  it('a platform that knows up front that ads cannot work: no rewarded button from boot', () => {
+    const r = rig({ unavailable: true });
+    expect(r.ads.sessionDisabled).toBe(true);
+    expect(r.ads.adsHidden).toBe(true);
+    expect(r.ads.hiddenReason).toBe('disabled');
+    expect(r.ads.rewardedVisible('oreBoost')).toBe(false);
+    const ok = rig({ unavailable: false });
+    expect(ok.ads.rewardedVisible('oreBoost')).toBe(true);
+  });
+
+  it('MockPlatform: the default (SDK missing / disabled environment) has no ads; ?mockAds=ok does', () => {
+    const env = { search: '', language: 'en', storage: null, matchMedia: null, screenMin: 0, maxTouchPoints: 0 };
+    expect(new MockPlatform({ env }).adsUnavailable()).toBe(true);
+    expect(new MockPlatform({ env: { ...env, search: '?mockAds=ok' } }).adsUnavailable()).toBe(false);
+    expect(new MockPlatform({ env: { ...env, search: '?mockAds=error' } }).adsUnavailable()).toBe(false);
+    for (const [search, hidden] of [['', true], ['?mockAds=ok', false]] as const) {
+      const ctx = createTestCtx({ platform: new MockPlatform({ env: { ...env, search } }) });
+      const ads = createAds(ctx, { manualInit: true });
+      expect(ads.adsHidden).toBe(hidden);
+      expect(ads.rewardedVisible('keepBackpack')).toBe(!hidden);
+    }
+  });
+});
+
+describe('why rewarded buttons are hidden (R1-19)', () => {
+  const reasons = (r: Rig) => r.log.filter((e) => e.name === 'ads:hiddenChanged').map((e) => (e.p as unknown as AdsHiddenChanged).reason);
+
+  it("hasAdblock() at startup -> 'adblock', on the getter and on 'ads:hiddenChanged'", async () => {
+    const r = rig({ adblock: true });
+    await r.ads.init();
+    expect(r.ads.hiddenReason).toBe('adblock');
+    expect(reasons(r)).toEqual(['adblock']);
+    // 10 min later the adblocker is still on: asked again, hidden throughout (no flash of buttons).
+    r.ctx.clock.advance(BALANCE.ads.hideAfterErrorS);
+    expect(r.ads.adsHidden).toBe(true);
+    expect(r.ads.rewardedVisible('keepBackpack')).toBe(false);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(r.ads.hiddenReason).toBe('adblock');
+    // Turned off: buttons come back after the next check.
+    r.platform.adblock = false;
+    r.ctx.clock.advance(BALANCE.ads.hideAfterErrorS);
+    expect(r.ads.adsHidden).toBe(true); // still asking
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(r.ads.hiddenReason).toBe(null);
+    expect(r.ads.rewardedVisible('keepBackpack')).toBe(true);
+    expect(reasons(r)).toEqual(['adblock', null]);
+  });
+
+  it("an 'adblock' error code -> 'adblock'; a plain error -> 'error'", () => {
+    const a = rig();
+    a.ads.requestRewarded('keepBackpack', () => {});
+    pending(a).adError!({ code: 'adblock' });
+    expect(a.ads.hiddenReason).toBe('adblock');
+    expect(reasons(a)).toEqual(['adblock']);
+    const e = rig();
+    e.ads.requestRewarded('keepBackpack', () => {});
+    pending(e).adError!({ code: 'unfilled' });
+    expect(e.ads.hiddenReason).toBe('error');
+    expect(reasons(e)).toEqual(['error']);
+  });
+
+  it('no rewarded button while the startup adblock check is still running, and no notice either', async () => {
+    const r = rig();
+    let answer: (v: boolean) => void = () => {};
+    r.platform.hasAdblock = () => new Promise<boolean>((res) => (answer = res));
+    const done = r.ads.init();
+    expect(r.ads.rewardedVisible('keepBackpack')).toBe(false);
+    expect(r.ads.adsHidden).toBe(false);
+    answer(false);
+    await done;
+    expect(r.ads.rewardedVisible('keepBackpack')).toBe(true);
+  });
+
+  it('a hasAdblock() that never answers stops holding the buttons back; a late "yes" still hides them', async () => {
+    const r = rig();
+    let answer: (v: boolean) => void = () => {};
+    r.platform.hasAdblock = () => new Promise<boolean>((res) => (answer = res));
+    const done = r.ads.init();
+    const t = r.timers.find((x) => !x.cleared && x.ms === ADBLOCK_CHECK_MAX_MS)!;
+    expect(t).toBeDefined();
+    t.fn();
+    await done;
+    expect(r.ads.rewardedVisible('keepBackpack')).toBe(true);
+    answer(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(r.ads.hiddenReason).toBe('adblock');
+    expect(r.ads.rewardedVisible('keepBackpack')).toBe(false);
+  });
+});
+
+describe('return card ×2 only before the player acts (R1-07)', () => {
+  const earn = (r: Rig) => r.ctx.bus.emit('offline:earnings', { coins: 500, awayS: 3600, cappedS: 3600, passedBy: [] });
+
+  it('offered on the lawn before the first action; the first dig closes it for good', () => {
+    const r = rig();
+    earn(r);
+    expect(r.ads.rewardedVisible('offlineDouble')).toBe(true);
+    expect(r.ads.offlineOfferOpen).toBe(true);
+    r.ctx.bus.emit('player:digStart', {});
+    expect(r.ads.rewardedVisible('offlineDouble')).toBe(false);
+    expect(r.ads.offlineOfferOpen).toBe(false);
+    r.ctx.clock.advance(60);
+    expect(r.ads.rewardedVisible('offlineDouble')).toBe(false);
+  });
+
+  it('any step, lift call, ride or leaving the surface closes it too', () => {
+    const acts: [string, (r: Rig) => void][] = [
+      ['step', (r) => r.ctx.bus.emit('player:moved', { x: 1, y: -1 })],
+      ['block hit', (r) => r.ctx.bus.emit('block:hit', { x: 1, y: 0, layer: 0, progress: 0.2, hp: 1 })],
+      ['lift call', (r) => r.ctx.bus.emit('lift:called', { fromDepth: 3 })],
+      ['ride', (r) => r.ctx.bus.emit('lift:rideStart', { dir: 'down', durationS: 4 })],
+      ['surface left', (r) => r.ctx.bus.emit('surface:left', {})],
+      ['digging (mode)', (r) => void (r.player.mode = 'dig')],
+    ];
+    for (const [, act] of acts) {
+      const r = rig();
+      earn(r);
+      act(r);
+      expect(r.ads.rewardedVisible('offlineDouble')).toBe(false);
+      r.player.mode = 'idle';
+      expect(r.ads.rewardedVisible('offlineDouble')).toBe(false);
+    }
+  });
+
+  it('never offered when the card opens underground or mid-ride', () => {
+    const under = rig();
+    under.player.atSurface = false;
+    earn(under);
+    expect(under.ads.rewardedVisible('offlineDouble')).toBe(false);
+    under.player.atSurface = true;
+    expect(under.ads.rewardedVisible('offlineDouble')).toBe(false);
+    const ride = rig();
+    Object.assign(ride.player.lift, { state: 'up', durationS: 10, remainingS: 8 });
+    earn(ride);
+    expect(ride.ads.rewardedVisible('offlineDouble')).toBe(false);
+  });
+
+  it('pressing ×2 runs the ad flow and pays inside adFinished; endOfflineOffer() closes the offer', () => {
+    const r = rig();
+    earn(r);
+    let paid = 0;
+    r.ads.requestRewarded('offlineDouble', () => paid++);
+    expect(r.gameplay.active).toBe(false);
+    pending(r).adStarted!();
+    pending(r).adFinished!();
+    expect(paid).toBe(1);
+    const s = rig();
+    earn(s);
+    s.ads.endOfflineOffer();
+    expect(s.ads.rewardedVisible('offlineDouble')).toBe(false);
+    expect(s.ads.offlineOfferOpen).toBe(false);
   });
 });
 
