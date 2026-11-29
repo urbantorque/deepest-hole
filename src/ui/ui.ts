@@ -440,7 +440,8 @@ export function createUi(ctx: Ctx): UiImpl {
     v.returnCard.update10();
     v.hub.update10();
     if (panels.isOpen('caveIn')) v.cavein.update10();
-    v.bubble.setSurface(ctx.player.atSurface);
+    // Position is chosen when a line starts; it never jumps mid-line (first dig drops you in).
+    if (!v.bubble.showing) v.bubble.setSurface(ctx.player.atSurface);
     ftue.update(dt, fillProbe());
     v.hints.update10(any || adBusy);
     v.touch.update10(touchMode, any || adBusy);

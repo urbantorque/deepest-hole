@@ -171,7 +171,10 @@ export class Hud {
     this.chipLive = new Flag(this.chip, 'is-live');
     this.soundBtn = button(doc, 'dh-iconbtn', null, () => {
       const a = this.ctx.audio;
-      a.setMuted(!a.muted);
+      const next = !(a.muted || this.ctx.state.muted);
+      a.setMuted(next);
+      // The in-game preference is saved in state.muted (SPEC §14); keep it in step if audio did not.
+      if (this.ctx.state.muted !== next) this.ctx.state.muted = next;
       this.soundShown = null;
       this.refreshSound();
     }, kit.unlock);
@@ -265,7 +268,8 @@ export class Hud {
   }
 
   private refreshSound(): void {
-    const muted = this.ctx.audio.muted || this.ctx.platform.platformMuted();
+    // Platform mute (CrazyGames settings.muteAudio) wins over the in-game toggle.
+    const muted = this.ctx.audio.muted || this.ctx.state.muted || this.ctx.platform.platformMuted();
     if (muted === this.soundShown) return;
     this.soundShown = muted;
     this.soundOn.classList.toggle('dh-gone', muted);

@@ -106,7 +106,7 @@ export const en: Record<string, string> = {
   // --- ads (SPEC §16) ---
   'ads.noAd': 'No ad available right now, try again later',
   'ads.hiddenNotice': 'Video rewards are resting. Coin options below.',
-  'ads.wait': 'One moment...',
+  'ads.wait': 'One moment…',
   'ads.watch': 'Watch ad',
 
   // --- units / shared ---
@@ -263,7 +263,7 @@ export const en: Record<string, string> = {
   'return.double': 'Watch ad: x2',
 
   // --- Hatch overlay (SPEC §7) ---
-  'hatch.title': 'Hatching...',
+  'hatch.title': 'Hatching…',
   'hatch.tapSkip': 'Tap to skip',
   'hatch.tapClose': 'Tap to continue',
 
