@@ -8,6 +8,12 @@ bureaucrat called the Hole Inspector grades your hole from a clipboard, and some
 Built with Vite + TypeScript (strict) + three.js. No other runtime dependencies, no audio files (every sound is
 synthesised with WebAudio), no textures.
 
+## Play it
+
+**<https://urbantorque.github.io/deepest-hole/>**: rebuilt from `main` on every push by
+`.github/workflows/pages.yml`. Off CrazyGames the game runs on its mock platform, so rewarded-ad buttons are
+hidden; add `?mockAds=ok` to the link to try the rewarded flows. Progress saves in the browser's localStorage.
+
 ## Run it
 
 ```powershell
