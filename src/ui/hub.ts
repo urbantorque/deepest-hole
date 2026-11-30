@@ -204,10 +204,14 @@ export class Hub {
       hint.set(false);
       this.tabs.set(id, { btn: b, tab: null, hint, selected: new Flag(b, 'is-selected'), glow: new Flag(b, 'is-hint') });
     }
-    // The Inspector strip: his portrait, name and line, the discovery cards' look (QA R3-06).
+    // The Inspector strip: his portrait, name and line, the discovery cards' look (QA R3-06). It sits
+    // below the tab pane, so showing or hiding it never moves a tile or Buy button under the pointer;
+    // the live region is an always-rendered wrapper, so a screen reader hears a line that appears.
+    const live = h(doc, 'div', 'dh-hubsay-live');
+    live.setAttribute('role', 'status');
+    live.setAttribute('aria-live', 'polite');
+    live.setAttribute('aria-atomic', 'true');
     const say = testid(h(doc, 'div', 'dh-card__say dh-hubsay dh-gone'), 'hub-inspector');
-    say.setAttribute('role', 'status');
-    say.setAttribute('aria-live', 'polite');
     const sayBody = h(doc, 'div', 'dh-card__saybody');
     const sayTxt = h(doc, 'span', 'dh-card__sayline');
     add(sayBody, h(doc, 'span', 'dh-card__who', t('insp.name')), sayTxt);
@@ -215,7 +219,8 @@ export class Hub {
     this.sayTxt = new TextSlot(sayTxt);
     this.sayGone = new Flag(say, 'dh-gone');
     this.sayGone.set(true);
-    add(main, tabsEl, say, this.pane);
+    add(live, say);
+    add(main, tabsEl, this.pane, live);
     add(sheet, head, side, main);
 
     this.tools = new ToolsTab(kit, () => hooks.ftue.isActive('pickaxe'), () => hooks.ftue.onToolBought());

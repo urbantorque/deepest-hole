@@ -1190,14 +1190,20 @@ describe('Lane U: QA round 3 (R3-06, R3-12, R3-16, R3-22, R3-23, R3-30, R3-31)',
     s.frames(0.15);
     expect(isShown(strip)).toBe(true);
     expect(strip.textContent).toContain(en['insp.firstSell.0']);
-    // Inside the hub sheet, above the tab pane: the side column (Sell, 2x Ore, Ride down) is untouched.
+    // Inside the hub sheet, below the tab pane: the side column (Sell, 2x Ore, Ride down) is untouched.
     const hub = s.tid('hub')!;
     const inside = (outer: FakeElement, el: FakeElement) => [...outer.walk()].includes(el);
     expect(inside(hub, strip)).toBe(true);
     expect(inside(find(hub, 'dh-hub__side'), strip)).toBe(false);
     const main = find(hub, 'dh-hub__main');
     const kids = main.children;
-    expect(kids.indexOf(strip)).toBe(kids.indexOf(find(main, 'dh-pane')) - 1);
+    // Below the pane (guideline review: showing it never moves a tile under the pointer), inside an
+    // always-rendered live region (a status line that appears already filled is not announced).
+    const live = strip.parentElement!;
+    expect(live.getAttribute('role')).toBe('status');
+    expect(live.getAttribute('aria-live')).toBe('polite');
+    expect(strip.getAttribute('role')).toBeFalsy();
+    expect(kids.indexOf(live)).toBe(kids.indexOf(find(main, 'dh-pane')) + 1);
     // The Pickaxe a second later: his purchase line waits until the sale line has been up 3 s.
     s.frames(1);
     s.ctx.bus.emit('purchase', { item: 'tool', level: 1, cost: 30 });
@@ -1223,7 +1229,7 @@ describe('Lane U: QA round 3 (R3-06, R3-12, R3-16, R3-22, R3-23, R3-30, R3-31)',
     const s = setup();
     const strip = s.tid('hub-inspector')!;
     expect(strip.classList.contains('dh-card__say')).toBe(true);
-    const i = CSS.indexOf('.dh-hubsay{');
+    const i = CSS.indexOf('.dh-hubsay-live{');
     expect(i).toBeGreaterThanOrEqual(0);
     expect(CSS.slice(i, CSS.indexOf('}', i))).toMatch(/flex:none/);
     // The tab pane it sits above is the part that scrolls (it shrinks; nothing else moves).

@@ -32,7 +32,7 @@ import { Hub, type TabId } from './hub';
 import { Hud } from './hud';
 import { has, t } from './i18n';
 import { displayName, fillLeftovers, fmtClock, fmtCoins, tf, type Kit, type Params, type Tone } from './kit';
-import { GradeFlow, OVERTAKE_PASS, OVERTAKE_PASSED_BY, OvertakeBatch, PanelStack, RecordBanner, Throttle } from './logic/core';
+import { GradeFlow, OVERTAKE_PASS, OVERTAKE_PASSED_BY, OvertakeBatch, PanelStack, RecordBanner, Throttle, groupInt } from './logic/core';
 import { Ftue, HintBook, type FtueInput } from './logic/ftue';
 import { CaveInPanel } from './panels/caveIn';
 import { Cards } from './panels/cards';
@@ -520,7 +520,7 @@ export function createUi(ctx: Ctx): UiImpl {
       if (!v || !p.first || p.layer <= 0) return;
       const name = t('layer.' + LAYER_KEYS[p.layer]).toUpperCase();
       // Shown first; a record landing with it becomes its subline (QA R3-16, Banners.showLayer).
-      v.banners.showLayer(t('banner.layer', { layer: name, depth: ctx.balance.layers[p.layer].startDepth }), t('banner.layerRecordSub'));
+      v.banners.showLayer(t('banner.layer', { layer: name, depth: groupInt(ctx.balance.layers[p.layer].startDepth) }), t('banner.layerRecordSub'));
     });
     bus.on('depth:record', (p) => {
       if (v && record.onRecord(p.depth)) v.banners.show(t('banner.record'), t('banner.recordSub', { depth: Math.floor(p.depth) }), true);

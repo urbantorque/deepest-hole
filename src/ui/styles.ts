@@ -442,9 +442,11 @@ border:.13em solid var(--edge);border-bottom:0;white-space:nowrap;touch-action:m
 .dh-tab:focus-visible{outline:3px solid #7fd3ff;outline-offset:-3px}
 .dh-tab__dot{position:absolute;right:.3em;top:.25em;width:.6em;height:.6em;border-radius:999px;background:var(--accent);border:.1em solid var(--edge)}
 .dh-ui.is-narrow .dh-tab span.dh-tab__label{display:none}
-/* The Inspector's first-sell / first-purchase line (QA R3-06): the cards' strip, above the tab
-   pane. Only the scrolling pane gets shorter while it shows; no hub button moves. */
-.dh-hubsay{flex:none;margin:.45em .6em 0;animation:dh-rm-in .25s ease-out}
+/* The Inspector's first-sell / first-purchase line (QA R3-06): the cards' strip, below the tab
+   pane. Only the scrolling pane's bottom edge moves while it shows; no tile or button moves. The
+   wrapper is the always-rendered live region (no box of its own while the strip is gone). */
+.dh-hubsay-live{flex:none}
+.dh-hubsay{margin:0 .6em .45em;animation:dh-rm-in .25s ease-out}
 .dh-pane{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#7a5a3c transparent;padding:.6em .6em 1em;-webkit-overflow-scrolling:touch}
 .dh-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(15.5em,1fr));gap:.5em}
 .dh-tile{display:grid;grid-template-columns:auto 1fr auto;gap:.15em .55em;align-items:center;padding:.5em .55em;border-radius:10px;background:var(--panel-2);

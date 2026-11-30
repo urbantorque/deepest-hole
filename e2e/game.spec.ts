@@ -19,6 +19,7 @@ type Dh = {
   canvasVariance(): Promise<number>;
   renderStats(): Record<string, number>;
   clearNews(): void;
+  advance(seconds: number): void;
 };
 declare global {
   interface Window {
@@ -429,7 +430,13 @@ test.describe('Deepest Hole e2e', () => {
       });
       await page.waitForTimeout(1500);
       await page.screenshot({ path: `${SHOTS}/size-${w}x${h}-underground.png` });
-      await page.evaluate(() => window.__dh.ctx.player.callLift());
+      // Fast-forward the ride up in sim time (the ride itself is covered by the FTUE test): six real
+      // 60 m rides were most of this test's 2.4 min, and e2e must stay well inside SPEC §0.3's 10 min.
+      await page.evaluate(() => {
+        const dh = window.__dh;
+        dh.ctx.player.callLift();
+        for (let i = 0; i < 90 && !(dh.ctx.player.atSurface && dh.ctx.player.lift.state === 'none'); i++) dh.advance(1);
+      });
       await waitSurfaceHub(page);
       await page.waitForTimeout(600);
       await page.screenshot({ path: `${SHOTS}/size-${w}x${h}-hub.png` });
