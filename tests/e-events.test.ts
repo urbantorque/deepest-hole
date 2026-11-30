@@ -13,6 +13,9 @@ import { FakeWorld, createTestCtx, noopPlayer } from '../src/core/testing';
 import { createEvents } from '../src/events/events';
 import { eventForSlot, eventIndexForSlot, slotOf, wendyOffsetForSlot } from '../src/events/schedule';
 import { WENDY_X0, WENDY_X1, wendyHeadX } from '../src/events/wendy';
+import { createInspector } from '../src/characters/inspector';
+import type { TestClock } from '../src/core/time';
+import { byClass, harness } from '../src/ui/dev/harness';
 
 const SLOT = BALANCE.events.slotMs;
 const LIVE = BALANCE.events.activeMs;
@@ -223,13 +226,68 @@ describe('Wendy (Worm Migration)', () => {
     expect(r.log.filter((e) => e.name === 'wendy:end').length).toBe(1);
   });
 
-  it('measures from your return point while you are at the surface', () => {
-    const { ctx, events, log } = wendyRig(-1);
+  // QA R3-05: this used to start her pass at once from the return point, off screen. Now the pass
+  // waits until the miner is back underground and settled, and is placed below him then.
+  it('at the surface her pass waits; it starts below the miner once he is underground and settled', () => {
+    const { ctx, events, log, step } = wendyRig(-1);
     ctx.state.player.returnY = 120;
     events.trigger('wormMigration');
+    step(2);
+    expect(log.filter((e) => e.name === 'event:start').length).toBe(1);
+    expect(log.some((e) => e.name === 'wendy:start')).toBe(false);
+    ctx.player.teleport(25, 60);
+    step(0.1);
     const y = (log.find((e) => e.name === 'wendy:start')!.p as GameEvents['wendy:start']).y;
-    expect(y).toBeGreaterThanOrEqual(125);
-    expect(y).toBeLessThanOrEqual(135);
+    expect(y).toBeGreaterThanOrEqual(65);
+    expect(y).toBeLessThanOrEqual(75);
+  });
+
+  it('waits while the miner is too shallow for the camera to reach her (FTUE floor at row 25)', () => {
+    const { ctx, events, log, step } = wendyRig(2);
+    events.trigger('wormMigration');
+    step(1);
+    expect(log.some((e) => e.name === 'wendy:start')).toBe(false);
+    ctx.player.teleport(25, 6);
+    step(0.1);
+    const y = (log.find((e) => e.name === 'wendy:start')!.p as GameEvents['wendy:start']).y;
+    expect(y).toBe(BALANCE.events.wendyMinRow);
+    expect(y - 6).toBeLessThanOrEqual(BALANCE.events.wendyPanMaxRows);
+  });
+
+  // Review of QA R3-05: underground and settled is not enough while play is stopped. trigger() runs
+  // between steps, so each gate is checked on its own: a full panel, an ad, the rebirth cinematic,
+  // a paused sim, a gameplay block, the lift.
+  it('underground, her pass still waits behind a full panel, an ad, a cinematic, a pause or the lift', () => {
+    type Gate = 'panel' | 'ad' | 'cinematic' | 'paused' | 'blocked' | 'lift';
+    for (const gate of ['panel', 'ad', 'cinematic', 'paused', 'blocked', 'lift'] as Gate[]) {
+      const { ctx, events, log, step } = wendyRig(40);
+      let on = true;
+      ctx.ui.isFullPanelOpen = () => gate === 'panel' && on;
+      Object.defineProperty(ctx.ads, 'busy', { get: () => gate === 'ad' && on, configurable: true });
+      Object.defineProperty(ctx.characters, 'cinematic', { get: () => gate === 'cinematic' && on, configurable: true });
+      Object.defineProperty(ctx.gameplay, 'active', { get: () => !(gate === 'blocked' && on), configurable: true });
+      const lift = ctx.player.lift as { state: string };
+      const pl = ctx.player as unknown as { mode: string };
+      if (gate === 'paused') ctx.flags.paused = true;
+      if (gate === 'lift') {
+        lift.state = 'down';
+        pl.mode = 'lift';
+      }
+      events.trigger('wormMigration');
+      step(1);
+      expect(log.some((e) => e.name === 'event:start'), gate).toBe(true);
+      expect(log.some((e) => e.name === 'wendy:start'), gate).toBe(false);
+      on = false;
+      ctx.flags.paused = false;
+      lift.state = 'none';
+      pl.mode = 'idle';
+      step(DT);
+      const starts = log.filter((e) => e.name === 'wendy:start');
+      expect(starts.length, gate).toBe(1);
+      const y = (starts[0].p as GameEvents['wendy:start']).y;
+      expect(y - 40, gate).toBeGreaterThanOrEqual(5);
+      expect(y - 40, gate).toBeLessThanOrEqual(15);
+    }
   });
 
   it('cancels a pass on world reset (rebirth)', () => {
@@ -239,5 +297,144 @@ describe('Wendy (Worm Migration)', () => {
     ctx.world.reset(2);
     expect(events.wendy()).toBeNull();
     expect(log.filter((e) => e.name === 'wendy:end').length).toBe(1);
+  });
+});
+
+/**
+ * QA R3-05: Wendy passed off screen when her slot started during a ride or a hub visit, while the
+ * banner and the Inspector still announced her. The whole chain on one ctx: events, the real
+ * Inspector and the real UI (fake DOM). The event itself stays on the slot clock.
+ */
+describe('Wendy only passes where you can see her (QA R3-05)', () => {
+  type Mutable = { x: number; y: number; atSurface: boolean; mode: string; lift: { state: string } };
+
+  function flow(from: number) {
+    const h = harness();
+    const ctx = h.ctx;
+    const clock = ctx.clock as TestClock;
+    clock.wallMs = from;
+    const player = noopPlayer();
+    ctx.player = player;
+    const events = createEvents(ctx);
+    ctx.events = events;
+    const insp = createInspector(ctx, { seed: 3 });
+    ctx.inspector = insp;
+    const log: string[] = [];
+    let wendyY = -1;
+    for (const n of ['event:start', 'event:end', 'wendy:start', 'wendy:end'] as const) ctx.bus.on(n, () => log.push(n));
+    ctx.bus.on('wendy:start', (p) => (wendyY = p.y));
+    const lines: string[] = [];
+    ctx.bus.on('inspector:say', (p) => lines.push(p.key));
+    const banners: string[] = [];
+    const bannerEl = byClass(h.root, 'dh-banner__main');
+    let lastBanner = '';
+    // Game loop: sim steps only while gameplay runs (the hub pauses game time; the UTC clock the
+    // schedule runs on keeps going), UI every frame.
+    const step = (seconds: number, simRuns = true) => {
+      for (let i = 0; i < Math.round(seconds * 60); i++) {
+        if (simRuns) {
+          clock.advance(DT);
+          events.update(DT);
+          insp.update(DT);
+        } else clock.wallMs += DT * 1000;
+        h.ui.update(DT);
+        const b = bannerEl ? bannerEl.textContent : '';
+        if (b !== lastBanner) {
+          lastBanner = b;
+          if (b) banners.push(b);
+        }
+      }
+    };
+    const p = player as unknown as Mutable;
+    const at = (x: number, y: number) => player.teleport(x, y);
+    const ride = (dir: 'up' | 'down' | 'none') => {
+      p.lift.state = dir;
+      p.mode = dir === 'none' ? 'idle' : 'lift';
+    };
+    // A first dig long ago: the Inspector's opener is done and its 20 s gap has run out.
+    at(25, 60);
+    ctx.bus.emit('block:broken', { x: 25, y: 59, layer: 1, wall: false, special: 0, ore: -1, crystalColor: -1, faultId: -1, findId: -1, fossilSet: -1, fossilPiece: -1, roomId: -1, cause: 'dig' });
+    return { h, ctx, events, log, lines, banners, step, at, ride, p, wendyY: () => wendyY };
+  }
+
+  const WENDY_BANNER = 'HERE COMES WENDY';
+  const wendyLines = (lines: string[]) => lines.filter((k) => k.startsWith('insp.event.wormMigration.'));
+
+  it('slot starts during a ride up, then the hub, then the ride down: she passes once the ride down settles, below the miner', () => {
+    const start = slotStartFor('wormMigration');
+    const f = flow(start - 30_000);
+    f.step(29.5); // the Inspector's gap runs out before the slot
+    // Riding up from 80 m when the slot starts.
+    f.at(25, 80);
+    f.ride('up');
+    f.step(2);
+    expect(f.log).toContain('event:start');
+    expect(f.log).not.toContain('wendy:start');
+    // Arrive and shop: the hub is a full panel and the sim is paused behind it.
+    f.at(25, -1);
+    f.ride('none');
+    f.h.ui.openPanel('hub');
+    f.step(0.5); // a sim step with the hub up
+    f.step(15, false);
+    expect(f.log).not.toContain('wendy:start');
+    f.h.ui.closePanel('hub');
+    // Ride back down to 80 m.
+    f.at(25, 40);
+    f.ride('down');
+    f.step(3);
+    expect(f.log).not.toContain('wendy:start');
+    expect(f.banners).not.toContain(WENDY_BANNER);
+    // Settled at the bottom: her pass starts now, 5..15 rows below him, with the banner.
+    f.at(25, 80);
+    f.ride('none');
+    f.step(0.05);
+    expect(f.log.filter((n) => n === 'wendy:start').length).toBe(1);
+    expect(f.wendyY() - 80).toBeGreaterThanOrEqual(5);
+    expect(f.wendyY() - 80).toBeLessThanOrEqual(15);
+    expect(f.banners).toContain(WENDY_BANNER);
+    f.step(BALANCE.events.wendyDurationS + 1);
+    expect(f.log.filter((n) => n === 'wendy:end').length).toBe(1);
+    expect(wendyLines(f.lines).length).toBe(1);
+    // Once per slot: the rest of the window brings no second pass.
+    f.step(60);
+    expect(f.log.filter((n) => n === 'wendy:start').length).toBe(1);
+  });
+
+  it('slot starts while the miner digs underground: she passes at once, as before', () => {
+    const start = slotStartFor('wormMigration');
+    const f = flow(start - 30_000);
+    f.step(29.5);
+    f.at(25, 50);
+    f.step(1);
+    const i = f.log.indexOf('event:start');
+    expect(i).toBeGreaterThanOrEqual(0);
+    expect(f.log[i + 1]).toBe('wendy:start'); // the same step
+    expect(f.banners.filter((b) => b === WENDY_BANNER).length).toBe(1);
+    f.step(BALANCE.events.wendyDurationS + 1);
+    expect(wendyLines(f.lines).length).toBe(1);
+  });
+
+  it('the window ends while the player stays in the hub: no pass, no banner, no Wendy line', () => {
+    const start = slotStartFor('wormMigration');
+    const f = flow(start - 30_000);
+    f.step(29.5);
+    f.at(25, -1);
+    f.h.ui.openPanel('hub');
+    f.step(2); // the slot starts while shopping
+    expect(f.log).toContain('event:start');
+    f.step(LIVE / 1000, false); // the whole window behind the hub (sim paused)
+    f.step(1); // a step with the hub still up
+    f.h.ui.closePanel('hub');
+    f.at(25, 40);
+    f.ride('down');
+    f.step(3);
+    f.at(25, 80);
+    f.ride('none');
+    f.step(30);
+    expect(f.log).toContain('event:end');
+    expect(f.log).not.toContain('wendy:start');
+    expect(f.log).not.toContain('wendy:end');
+    expect(f.banners).not.toContain(WENDY_BANNER);
+    expect(wendyLines(f.lines)).toEqual([]);
   });
 });

@@ -18,6 +18,7 @@ type Dh = {
   perfWorst(k: number): unknown[];
   canvasVariance(): Promise<number>;
   renderStats(): Record<string, number>;
+  clearNews(): void;
 };
 declare global {
   interface Window {
@@ -46,6 +47,8 @@ async function boot(page: Page, url = '/'): Promise<string[]> {
     window.__dh.ctx.bus.on('inspector:say', (p: { key: string }) => window.__lines.push(p.key));
     // Find and room lines ride on their discovery card (QA R2-07): logged as card:<key>.
     window.__dh.ctx.bus.on('inspector:card', (p: { key: string }) => window.__lines.push('card:' + p.key));
+    // First sell and first purchase lines show in the hub strip (QA R3-06): logged as hub:<key>.
+    window.__dh.ctx.bus.on('inspector:hub', (p: { key: string }) => window.__lines.push('hub:' + p.key));
   });
   return errors;
 }
@@ -72,6 +75,30 @@ test.describe('Deepest Hole e2e', () => {
   test('FTUE: dig 20 s, ride up, grade, sell, buy Pickaxe, reload restores', async ({ page }) => {
     const errors = await boot(page);
     let bubbleSeen = false;
+    // QA R3-01: a new player tries the walk keys first. Tap D on the fresh lawn (~400 ms), then hold
+    // Space: the first hole must still be the FTUE column x = 25 (duck, first ore, worm).
+    type W = { __firstBreak: { x: number; y: number } | null; __topRowsX: number[] };
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      w.__firstBreak = null;
+      w.__topRowsX = [];
+      window.__dh.ctx.bus.on('block:broken', (p: { x: number; y: number; cause: string }) => {
+        if (p.cause === 'dig' && !w.__firstBreak) w.__firstBreak = { x: p.x, y: p.y };
+      });
+      // The miner's column while he is in the first rows of the hole.
+      window.__dh.ctx.bus.on('player:moved', (p: { x: number; y: number }) => {
+        if (p.y >= 0 && p.y <= 6) w.__topRowsX.push(p.x);
+      });
+    });
+    const x0 = await page.evaluate(() => window.__dh.ctx.player.x as number);
+    await page.keyboard.down('KeyD');
+    await page.waitForTimeout(400);
+    await page.keyboard.up('KeyD');
+    await page.waitForFunction(() => window.__dh.ctx.player.mode === 'idle', null, { timeout: 5_000 });
+    const xStep = await page.evaluate(() => window.__dh.ctx.player.x as number);
+    console.log(`lawn step: x ${x0} -> ${xStep}`);
+    expect(xStep).not.toBe(x0);
+    expect(await page.evaluate(() => (window as unknown as W).__firstBreak)).toBeNull(); // walking digs nothing
     await page.keyboard.down('Space');
     for (let i = 0; i < 40; i++) {
       await page.waitForTimeout(500);
@@ -81,7 +108,16 @@ test.describe('Deepest Hole e2e', () => {
     await page.screenshot({ path: `${SHOTS}/ftue-20s.png` });
     const s1 = await state(page);
     const d1 = await depth(page);
-    console.log(`after 20 s: depth ${d1} m, backpack ${s1.backpack.count}, finds[0] ${s1.finds[0]}, lines ${await page.evaluate(() => window.__lines.join(','))}`);
+    const hole = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const world = window.__dh.ctx.world;
+      return { first: w.__firstBreak, xs: [...new Set(w.__topRowsX)], open25: !world.isSolid(25, 0), lawnOff: [21, 22, 23, 24, 26, 27, 28, 29].filter((x) => !world.isSolid(x, 0)) };
+    });
+    console.log(`after 20 s: depth ${d1} m, backpack ${s1.backpack.count}, finds[0] ${s1.finds[0]}, first hole ${JSON.stringify(hole)}, lines ${await page.evaluate(() => window.__lines.join(','))}`);
+    expect(hole.first).toEqual({ x: 25, y: 0 }); // the first hole is the spawn column...
+    expect(hole.open25).toBe(true);
+    expect(hole.lawnOff).toEqual([]); // ...and no other lawn cell was dug
+    expect(hole.xs).toEqual([25]); // the miner stayed in column 25 through the first rows
     expect(d1).toBeGreaterThan(5);
     expect(s1.backpack.count).toBeGreaterThan(0);
     expect(await page.evaluate(() => window.__lines.length)).toBeGreaterThan(0);
@@ -338,6 +374,11 @@ test.describe('Deepest Hole e2e', () => {
 
   test('every layer and Gerald: screenshots', async ({ page }) => {
     await boot(page);
+    // Shots show what a player sees (QA R3-26): dig the first block so the dig hint is done, and
+    // clear cards, banners and toasts queued by the previous teleport before each stop.
+    await page.keyboard.down('Space');
+    await page.waitForFunction(() => window.__dh.ctx.state.stats.blocksBroken > 0, null, { timeout: 10_000 });
+    await page.keyboard.up('Space');
     const stops: [string, number][] = [
       ['layer-1-topsoil', 14],
       ['layer-2-clay', 50],
@@ -349,8 +390,15 @@ test.describe('Deepest Hole e2e', () => {
       ['layer-7-void', 1120],
     ];
     for (const [name, m] of stops) {
+      await page.evaluate(() => window.__dh.clearNews());
       await page.evaluate((d) => window.__dh.setDepth(d), m);
       await page.waitForTimeout(2200);
+      // Layer shots show the layer, not the certificate or banner the teleport queued; the Gerald
+      // shot keeps its reveal caption (the camera is on his face for 3.5 s).
+      if (name !== 'gerald') {
+        await page.evaluate(() => window.__dh.clearNews());
+        await page.waitForTimeout(150);
+      }
       await page.screenshot({ path: `${SHOTS}/${name}.png` });
       const st = await page.evaluate(() => window.__dh.renderStats());
       console.log(`${name}: ${JSON.stringify(st)}`);
@@ -534,6 +582,16 @@ test.describe('Deepest Hole e2e', () => {
         `three.js draw avg ${f(r.avgDraw)} ms p95 ${f(r.p95Draw)} ms; render hook avg ${f(r.avgRender)} ms p95 ${f(r.p95Render)} ms; ` +
         `total avg ${f(r.avgTotal)} ms p95 ${f(r.p95Total)} ms; frames over 16 ms ${r.over16Total}; ` +
         `hook parts p95 ui ${f(r.p95Ui)} chars ${f(r.p95Chars)} rivals ${f(r.p95Rivals)} renderJs ${f(r.p95RenderJs)} audio ${f(r.p95Audio)}`,
+    );
+    console.log(
+      `PERF parts p95/max: ui hud ${f(r.p95UiHud)}/${f(r.maxUiHud)} board ${f(r.p95UiBoard)}/${f(r.maxUiBoard)} toasts ${f(r.p95UiToasts)}/${f(r.maxUiToasts)} ` +
+        `bubble ${f(r.p95UiBubble)}/${f(r.maxUiBubble)} cards ${f(r.p95UiCards)}/${f(r.maxUiCards)} panels ${f(r.p95UiPanels)}/${f(r.maxUiPanels)} ` +
+        `hints ${f(r.p95UiHints)}/${f(r.maxUiHints)} pops ${f(r.p95UiPops)}/${f(r.maxUiPops)} focus ${f(r.p95UiFocus)}/${f(r.maxUiFocus)}; ` +
+        `renderJs chunks ${f(r.p95RenderChunks)}/${f(r.maxRenderChunks)} contents ${f(r.p95RenderContents)}/${f(r.maxRenderContents)} ` +
+        `particles ${f(r.p95RenderParticles)}/${f(r.maxRenderParticles)}; idle per frame p95 ${f(r.p95Idle)} max ${f(r.maxIdle)}; ` +
+        `idle total ${f(r.idleMs)} ms: chunks ${r.idleChunksN}x ${f(r.idleChunksMs)} (max ${f(r.idleChunksMax)}), ` +
+        `jobs ${r.idleJobsN}x ${f(r.idleJobsMs)} (max ${f(r.idleJobsMax)}), museum ${r.idleMuseumN}x ${f(r.idleMuseumMs)} (max ${f(r.idleMuseumMax)}), ` +
+        `audio ${r.idleAudioN}x ${f(r.idleAudioMs)} (max ${f(r.idleAudioMax)})`,
     );
     console.log(`PERF worst frames: ${JSON.stringify(worst)}`);
     test.info().annotations.push({ type: 'perf', description: JSON.stringify(r) });

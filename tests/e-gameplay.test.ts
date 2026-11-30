@@ -12,7 +12,7 @@ import { FakePlatform, createTestCtx } from '../src/core/testing';
 import { Rng } from '../src/core/rng';
 import { createAds } from '../src/platform/ads';
 import { createGameplay } from '../src/platform/gameplay';
-import { OFFLINE_EVENT_WAIT_S, createSessionShell } from '../src/platform/session';
+import { OFFLINE_EVENT_WAIT_S, RETURN_CARD_BLOCK, createSessionShell } from '../src/platform/session';
 
 function rig() {
   const ctx = createTestCtx();
@@ -207,6 +207,24 @@ describe('session shell', () => {
     r.shell.firstFrame();
     expect(r.shell.begun).toBe(true);
     expect(r.sdk()).toEqual(['gameplayStart']);
+  });
+
+  it('leave(): pageHidden, then an immediate save, skipped while the blocking return card is open (R3-27)', () => {
+    const r = shellRig(true);
+    const saves: string[] = [];
+    r.ctx.save = { ...r.ctx.save, save: (reason: string, immediate?: boolean) => void saves.push(reason + (immediate ? '!' : '')) };
+    r.shell.firstFrame();
+    expect(r.shell.leave('hidden')).toBe(true);
+    expect(r.shell.leave('pagehide')).toBe(true);
+    expect(saves).toEqual(['hidden!', 'pagehide!']);
+    r.gp.block(RETURN_CARD_BLOCK); // the card is up: its payout is only added on collect
+    expect(r.shell.leave('hidden')).toBe(false);
+    expect(r.shell.leave('pagehide')).toBe(false);
+    expect(saves).toEqual(['hidden!', 'pagehide!']);
+    r.gp.block('panel:hub'); // another block alone never skips the save
+    r.gp.unblock(RETURN_CARD_BLOCK);
+    expect(r.shell.leave('pagehide')).toBe(true);
+    expect(saves).toEqual(['hidden!', 'pagehide!', 'pagehide!']);
   });
 
   /** Stand-in for the return card's own block (ReturnCard holds 'panel:return' while open, R2-11). */

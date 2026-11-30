@@ -67,6 +67,13 @@ export const BALANCE = {
     ],
     secretMinDepth: 375,
     /**
+     * Lane U (QA R3-31): the lowest rarity that raises an "… ore!" toast, by the ore's layer.
+     * That tier toasts at most once per 2.5 s; rarer ones always toast. Epic+ is ~19% of Void ore,
+     * so deep down the bar rises: Legendary+ in Magma, Mythic+ in the Void. (The Inspector's
+     * rare-ore line keeps its own rule, Legendary+, SPEC §11.2.)
+     */
+    toastMinByLayer: [3, 3, 3, 3, 3, 4, 5],
+    /**
      * Luck (economy.luck(), 0..economy.luckCap) is the chance that a collected ore is bumped one
      * tier on collection; generation stays world-stable (ARCHITECTURE §12). Deep tails are thin so
      * one jackpot cannot skip a whole tool tier (tools/sim.ts pacing).
@@ -315,6 +322,12 @@ export const BALANCE = {
     gradeCaps: { ore: 2.5, depth: 1.5, finds: 2 },
     /** Expected metres gained per full trip, by layer (normalises the depth part of the grade). */
     depthPerTrip: [8, 10, 10, 12, 12, 14, 14],
+    /**
+     * Lane U (QA R3-11): seconds the Hole Grade stamp stays before the hub opens (the verdict is
+     * ~10 words), and the fade-out at its end, which finishes before the hub slides in.
+     */
+    gradeStampS: 3.4,
+    gradeStampFadeS: 0.4,
   },
 
   /** SPEC §12. */

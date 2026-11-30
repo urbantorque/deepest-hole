@@ -252,14 +252,42 @@ describe('Inspector timing (QA R1-05): the first-dig line opens the session; sta
     expect(insp.trigger('a')).toBe(true);
   });
 
-  it('"ten metres" is dropped once the field is well past 10 m', () => {
-    const { ctx, insp, said, step } = setup({ triggers: MORE, keys: MORE_KEYS }); // firstDig said at 0 s
+  // QA R3-06 moved the limit from 15 m to 30 m: at 15 m the line went stale in every first session.
+  it('"ten metres" waits out the gap until 30 m, and is dropped once the field is past 30 m', () => {
+    const late = setup({ triggers: MORE, keys: MORE_KEYS }); // firstDig said at 0 s
+    late.step(20);
+    expect(late.insp.trigger('a')).toBe(true);
+    late.step(1);
+    late.ctx.player.teleport(25, 9);
+    late.ctx.bus.emit('depth:changed', { depth: 10, row: 9 });
+    late.ctx.state.fieldMaxDepth = 31; // a fast faller: 31 m by the time the gap is over
+    late.step(25);
+    expect(late.said.map((s) => s.key)).toEqual(['insp.firstDig.0', 'insp.a.0']);
+
+    const ok = setup({ triggers: MORE, keys: MORE_KEYS });
+    ok.step(20);
+    expect(ok.insp.trigger('a')).toBe(true);
+    ok.step(1);
+    ok.ctx.player.teleport(25, 9);
+    ok.ctx.bus.emit('depth:changed', { depth: 10, row: 9 });
+    ok.ctx.state.fieldMaxDepth = 23; // 19 s in the queue, 23 m deep: no time limit, still fresh
+    ok.step(25);
+    expect(ok.said.map((s) => s.key)).toEqual(['insp.firstDig.0', 'insp.a.0', 'insp.depth10.0']);
+  });
+
+  it('"ten metres" is dropped for good at the first return to the surface (QA R3-06)', () => {
+    const { ctx, insp, said, step } = setup({ triggers: MORE, keys: MORE_KEYS });
     step(20);
     expect(insp.trigger('a')).toBe(true);
     step(1);
+    ctx.player.teleport(25, 9);
     ctx.bus.emit('depth:changed', { depth: 10, row: 9 });
-    ctx.state.fieldMaxDepth = 23; // a fast faller: 23 m by the time the gap is over
-    step(25);
+    step(3);
+    ctx.player.teleport(25, -1); // a quick ride up inside the gap...
+    ctx.bus.emit('lift:arrived', { where: 'surface', depth: 0 });
+    step(2);
+    ctx.player.teleport(25, 12); // ...and back down before it ends
+    step(30);
     expect(said.map((s) => s.key)).toEqual(['insp.firstDig.0', 'insp.a.0']);
   });
 
@@ -476,7 +504,8 @@ describe('Inspector moment lines (QA R2-07): dropped instead of playing late', (
   const MOM: InspectorTrigger[] = [
     ...TRIGGERS,
     { id: 'mo', variants: 3, milestone: true, moment: true },
-    { id: 'firstSell', variants: 3, milestone: true, moment: true, surfaceOnly: true },
+    { id: 'firstSell', variants: 3, milestone: true, hub: true },
+    { id: 'firstPurchase', variants: 3, milestone: false, hub: true },
   ];
   const MOM_KEYS = new Set(KEYS);
   for (const t of MOM) for (let n = 0; n < t.variants; n++) MOM_KEYS.add(`insp.${t.id}.${n}`);
@@ -499,30 +528,34 @@ describe('Inspector moment lines (QA R2-07): dropped instead of playing late', (
     expect(soon.said[1].t - 14).toBeLessThanOrEqual(INSPECTOR_TUNING.momentTtlS);
   });
 
-  it('the first-sell line plays at the surface, or not at all (never on the ride down)', () => {
-    const gone = moments();
-    gone.ctx.player.teleport(25, -1); // on the lawn
-    expect(gone.insp.trigger('a')).toBe(true); // 0 s
-    gone.step(16);
-    gone.ctx.bus.emit('sell', { amount: 14, count: 5 }); // 16 s: inside the gap
-    gone.step(2);
-    gone.ctx.player.teleport(25, 3); // rode down before the gap ended
-    gone.step(30);
-    expect(gone.said.map((s) => s.key)).toEqual(['insp.a.0']);
-
-    const stays = moments();
-    stays.ctx.player.teleport(25, -1);
-    expect(stays.insp.trigger('a')).toBe(true);
-    stays.step(16);
-    stays.ctx.bus.emit('sell', { amount: 14, count: 5 });
-    stays.step(5); // still on the lawn when the gap ends
-    expect(stays.said.map((s) => s.key)).toEqual(['insp.a.0', 'insp.firstSell.0']);
-
-    const now = moments();
-    now.ctx.player.teleport(25, -1);
-    now.step(25);
-    now.ctx.bus.emit('sell', { amount: 14, count: 5 }); // gap free: at once
-    expect(now.said.map((s) => s.key)).toEqual(['insp.firstSell.0']);
+  // QA R3-06 replaced "the first-sell line plays at the surface, or not at all": queued behind the
+  // gap in the paused hub, it was dropped on Ride down in every first session. Now it shows in the
+  // hub strip at the moment of the sale.
+  it('first sell and first purchase: claimed for the hub strip at once, inside the gap too, never in the bubble; once ever', () => {
+    const s = moments();
+    const hub: { key: string; trigger: string; t: number }[] = [];
+    s.ctx.bus.on('inspector:hub', (p) => hub.push({ key: p.key, trigger: p.trigger, t: s.ctx.clock.gameS }));
+    s.ctx.player.teleport(25, -1); // on the lawn, in the hub (game time stands still there)
+    expect(s.insp.trigger('a')).toBe(true); // 0 s: the gap runs to 20 s
+    s.step(16);
+    s.ctx.bus.emit('sell', { amount: 0, count: 0 }); // nothing sold: no line
+    expect(hub).toEqual([]);
+    s.ctx.bus.emit('sell', { amount: 14, count: 5 }); // 16 s: inside the gap, at once all the same
+    s.ctx.bus.emit('purchase', { item: 'tool', level: 1, cost: 30 });
+    expect(hub.map((x) => x.key)).toEqual(['insp.firstSell.0', 'insp.firstPurchase.0']);
+    expect(hub[0].t).toBeCloseTo(16, 5);
+    expect(s.ctx.state.hints['insp.firstSell']).toBe(true);
+    expect(s.ctx.state.hints['insp.firstPurchase']).toBe(true);
+    expect(s.insp.spoken.has('insp.firstSell.0')).toBe(true);
+    // Neither went through the bubble nor used its gap: a line fits right when the gap ends.
+    s.ctx.player.teleport(25, 3);
+    s.step(5);
+    expect(s.insp.trigger('b')).toBe(true);
+    expect(s.said.map((x) => x.key)).toEqual(['insp.a.0', 'insp.b.0']);
+    // Once ever: a second sale and purchase say nothing.
+    s.ctx.bus.emit('sell', { amount: 20, count: 6 });
+    s.ctx.bus.emit('purchase', { item: 'egg', level: 1, cost: 50 });
+    expect(hub.length).toBe(2);
   });
 
   it('the Gerald reveal never waits behind the 20 s gap, so a knock line just before cannot drop it (lead review)', () => {
@@ -538,14 +571,16 @@ describe('Inspector moment lines (QA R2-07): dropped instead of playing late', (
     expect(s.said[1].t).toBeLessThan(3.1);
   });
 
-  it('on the real table: the first-dig opener is no moment line; first sell, payoffs and Gerald are', async () => {
+  it('on the real table: the first-dig opener is no moment line; first sell and purchase are hub lines; payoffs and Gerald are moments', async () => {
     const { INSPECTOR_TRIGGERS } = await import('../src/content/inspector');
     const def = (id: string) => INSPECTOR_TRIGGERS.find((t) => t.id === id)!;
     expect(def('firstDig').moment).toBeUndefined();
-    for (const id of ['firstSell', 'firstPurchase']) {
-      expect(def(id).moment, id).toBe(true);
-      expect(def(id).surfaceOnly, id).toBe(true);
-    }
+    // QA R3-06: "ten metres" waits out the first-dig line's gap (no 8 s limit); the hub lines skip the bubble.
+    expect(def('depth10').moment).toBeUndefined();
+    expect(def('depth10').milestone).toBe(true);
+    for (const id of ['firstSell', 'firstPurchase']) expect(def(id).hub, id).toBe(true);
+    // QA R3-15: "Backpack's full" never plays once the lift is on its way.
+    expect(def('backpackFull').dropOnRide).toBe(true);
     for (const id of ['mech.fault', 'rumbleEscape', 'caveIn', 'gerald.reveal', 'certificate', 'overtook', 'record']) expect(def(id).moment, id).toBe(true);
     // Lines that stay true while you are there keep their own rules instead.
     for (const id of ['layer.clay', 'event.goldRush', 'idle']) expect(def(id).moment, id).toBeUndefined();
@@ -592,5 +627,181 @@ describe('Inspector queue sweep (QA R1-11): stale checks at 4 Hz, not every step
     expect(said.map((s) => s.key)).toEqual(['insp.firstDig.0', 'insp.a.0']); // firstDig: setup's dig at 0 s
     // ~9 s of waiting at 4 Hz (not 540 per-step checks).
     expect(calls).toBeLessThan(9 / INSPECTOR_TUNING.expireEveryS + 6);
+  });
+});
+
+describe('Inspector first session (QA R3-06): 10 m line, first sell and first purchase all play', () => {
+  /** The real content table and string table, a fresh save (field 0 m), the opener armed. */
+  function real() {
+    const ctx = createTestCtx();
+    const insp = createInspector(ctx, { seed: 5 });
+    const said: { key: string; t: number }[] = [];
+    const hub: { key: string; t: number }[] = [];
+    ctx.bus.on('inspector:say', (p) => said.push({ key: p.key, t: ctx.clock.gameS }));
+    ctx.bus.on('inspector:hub', (p) => hub.push({ key: p.key, t: ctx.clock.gameS }));
+    /** Advance game time; the field deepens by `mPerS` while digging. */
+    const step = (s: number, mPerS = 0) => {
+      const n = Math.round(s * 60);
+      for (let i = 0; i < n; i++) {
+        ctx.clock.advance(1 / 60);
+        if (mPerS > 0) ctx.state.fieldMaxDepth += mPerS / 60;
+        insp.update(1 / 60);
+      }
+    };
+    const reach10 = () => {
+      ctx.player.teleport(25, 9);
+      ctx.bus.emit('depth:changed', { depth: 10, row: 9 });
+      ctx.state.fieldMaxDepth = Math.max(ctx.state.fieldMaxDepth, 10);
+    };
+    const keys = () => said.map((s) => s.key);
+    return { ctx, insp, said, hub, step, reach10, keys };
+  }
+
+  it('fresh timeline: first dig at the first dig, then 10 m at the next free slot ahead of the overtakes, then sell and buy in the hub', () => {
+    const s = real();
+    s.step(2.6);
+    s.ctx.player.teleport(25, 0);
+    s.ctx.bus.emit('block:broken', DIG_BREAK); // 2.6 s: the session opener; the gap runs to 22.6 s
+    expect(s.keys()).toEqual(['insp.firstDig.0']);
+    s.step(5.4, 1);
+    s.ctx.bus.emit('rival:overtake', { crewId: 0, byPlayer: true, bonus: 5 }); // 8 s: the first crew passed
+    s.step(3, 1);
+    s.reach10(); // ~11 s: inside the gap
+    s.step(7, 1);
+    s.ctx.bus.emit('rival:overtake', { crewId: 1, byPlayer: true, bonus: 5 }); // 18 s: still fresh at 22.6 s
+    s.step(5, 1); // 23 s, the field at ~22 m
+    expect(s.keys()).toEqual(['insp.firstDig.0', 'insp.depth10.0']);
+    expect(s.said[1].t).toBeCloseTo(22.6, 1);
+    expect(s.ctx.state.fieldMaxDepth).toBeGreaterThan(15); // the old 15 m limit would have dropped it
+    // Full backpack at ~40 s, ride up, grade, hub: game time stands still in the hub.
+    s.step(17, 0.4);
+    s.ctx.player.teleport(25, -1);
+    s.ctx.bus.emit('lift:arrived', { where: 'surface', depth: 0 });
+    const before = s.said.length;
+    s.ctx.bus.emit('sell', { amount: 14, count: 10 });
+    expect(s.hub.map((x) => x.key)).toEqual(['insp.firstSell.0']); // "Money for dirt", in the hub strip
+    s.ctx.bus.emit('purchase', { item: 'tool', level: 1, cost: 30 });
+    expect(s.hub.map((x) => x.key)).toEqual(['insp.firstSell.0', 'insp.firstPurchase.0']);
+    expect(s.said.length).toBe(before); // neither went through the bubble
+    // Ride down: nothing about the sale follows the miner underground.
+    s.ctx.player.teleport(25, 20);
+    s.step(40);
+    expect(s.keys().some((k) => k.startsWith('insp.firstSell') || k.startsWith('insp.firstPurchase'))).toBe(false);
+  });
+
+  it('a slower digger: an overtake waiting when the gap frees does not take the slot the 10 m line is coming for', () => {
+    const s = real();
+    s.step(2.6);
+    s.ctx.player.teleport(25, 0);
+    s.ctx.bus.emit('block:broken', DIG_BREAK); // gap to 22.6 s
+    s.step(17.4, 0.4);
+    s.ctx.bus.emit('rival:overtake', { crewId: 0, byPlayer: true, bonus: 5 }); // 20 s: queued
+    s.step(4, 0.4); // 24 s: the gap is free, but the overtake waits behind the coming 10 m line
+    expect(s.keys()).toEqual(['insp.firstDig.0']);
+    s.reach10(); // 24 s: spoken at once
+    expect(s.keys()).toEqual(['insp.firstDig.0', 'insp.depth10.0']);
+  });
+
+  it('rival lines stop waiting once the 10 m line has gone: said, or back on the lawn; a returning player is never held', () => {
+    const said = real();
+    said.step(2.6);
+    said.ctx.player.teleport(25, 0);
+    said.ctx.bus.emit('block:broken', DIG_BREAK);
+    said.step(1, 1);
+    said.reach10(); // queued behind the first-dig gap
+    said.step(19.5, 0.5); // 23.1 s: the 10 m line is out
+    expect(said.keys()).toEqual(['insp.firstDig.0', 'insp.depth10.0']);
+    said.step(20, 0.2); // 43.1 s: the gap is free again (the field at ~27 m)
+    said.ctx.bus.emit('rival:overtake', { crewId: 2, byPlayer: true, bonus: 5 });
+    expect(said.keys()).toEqual(['insp.firstDig.0', 'insp.depth10.0', 'insp.overtook.0']);
+
+    const lawn = real();
+    lawn.step(2.6);
+    lawn.ctx.player.teleport(25, 0);
+    lawn.ctx.bus.emit('block:broken', DIG_BREAK);
+    lawn.step(25, 0.3); // a slow start: 8 m at 27 s, then a ride up before 10 m
+    lawn.ctx.player.teleport(25, -1);
+    lawn.ctx.bus.emit('lift:arrived', { where: 'surface', depth: 0 });
+    lawn.ctx.bus.emit('rival:overtake', { crewId: 0, byPlayer: true, bonus: 5 });
+    expect(lawn.keys()).toEqual(['insp.firstDig.0', 'insp.overtook.0']);
+
+    const back = createTestCtx();
+    back.state.fieldMaxDepth = 40; // a returning player's field: no 10 m line to wait for
+    const insp = createInspector(back, { seed: 5 });
+    expect(insp.trigger('overtook', { params: { crew: 'Mole Patrol' } })).toBe(true);
+  });
+
+  it('(review) a free gap with only held rival lines waiting is not swept every step (QA R1-11)', () => {
+    const s = real();
+    s.ctx.player.teleport(25, 0);
+    s.ctx.bus.emit('block:broken', DIG_BREAK); // 0 s: the opener; the gap runs to 20 s
+    s.step(21, 0.3); // a slow digger: ~6 m, the gap is free
+    s.ctx.bus.emit('rival:overtake', { crewId: 0, byPlayer: false, bonus: 0 }); // held behind the 10 m line
+    expect(s.keys()).toEqual(['insp.firstDig.0']);
+    // isStale() reads ctx.player once per queued line: count those reads while the rival line waits.
+    const player = s.ctx.player;
+    let reads = 0;
+    Object.defineProperty(s.ctx, 'player', {
+      configurable: true,
+      get: () => {
+        reads++;
+        return player;
+      },
+    });
+    s.step(2, 0.3); // 120 steps
+    expect(reads).toBeLessThanOrEqual(2 / INSPECTOR_TUNING.expireEveryS + 1);
+    Object.defineProperty(s.ctx, 'player', { configurable: true, writable: true, value: player });
+    s.reach10(); // the 10 m line still speaks at once
+    expect(s.keys()).toEqual(['insp.firstDig.0', 'insp.depth10.0']);
+  });
+});
+
+describe('Inspector: the backpack-full line is about the dig in progress (QA R3-15)', () => {
+  const BF: InspectorTrigger[] = [...TRIGGERS, { id: 'backpackFull', variants: 4, milestone: false, moment: true, dropOnRide: true }];
+  const BF_KEYS = new Set(KEYS);
+  for (let n = 0; n < 4; n++) BF_KEYS.add(`insp.backpackFull.${n}`);
+
+  it('a queued line is dropped once the lift ride starts, and never plays after the ride back down', () => {
+    const s = setup({ triggers: BF, keys: BF_KEYS });
+    s.ctx.player.teleport(25, 30);
+    expect(s.insp.trigger('a')).toBe(true); // 0 s: the gap runs to 20 s
+    s.step(15);
+    s.ctx.bus.emit('backpack:full', { capacity: 10 }); // 15 s: queued
+    s.step(0.8);
+    s.ctx.bus.emit('lift:called', { fromDepth: 31 }); // the player calls the lift at once
+    s.ctx.bus.emit('lift:rideStart', { dir: 'up', durationS: 4 });
+    s.step(2); // riding
+    s.ctx.player.teleport(25, -1); // sell in the hub (no game time), ride down
+    s.ctx.bus.emit('lift:rideStart', { dir: 'down', durationS: 2 });
+    s.ctx.player.teleport(25, 30);
+    s.step(15);
+    expect(s.said.map((x) => x.key)).toEqual(['insp.a.0']);
+  });
+
+  it('with the gap free and no ride it plays at once', () => {
+    const s = setup({ triggers: BF, keys: BF_KEYS });
+    s.ctx.player.teleport(25, 30);
+    s.step(25);
+    s.ctx.bus.emit('backpack:full', { capacity: 10 });
+    expect(s.said.map((x) => x.key)).toEqual(['insp.backpackFull.0']);
+  });
+});
+
+describe('Inspector: the Dino Nest egg speaks through its room card only (QA R3-10)', () => {
+  const EG: InspectorTrigger[] = [...TRIGGERS, { id: 'eggFound', variants: 3, milestone: false, moment: true }];
+  const EG_KEYS = new Set(KEYS);
+  for (let n = 0; n < 3; n++) EG_KEYS.add(`insp.eggFound.${n}`);
+
+  it('an egg inside a room footprint gets no bubble line; an egg dug out of the rock does', () => {
+    const s = setup({ triggers: EG, keys: EG_KEYS });
+    s.ctx.world.rooms = () => [{ roomId: 1, x0: 22, y0: 120, w: 7, h: 5 }];
+    s.ctx.player.teleport(25, 122);
+    s.step(25); // the gap is free
+    s.ctx.bus.emit('egg:found', { x: 25, y: 123, kind: 'fossil' }); // the nest's egg, taken on entry
+    expect(s.said).toEqual([]);
+    s.ctx.bus.emit('egg:found', { x: 28, y: 124, kind: 'fossil' }); // corner cell: still the room
+    expect(s.said).toEqual([]);
+    s.ctx.bus.emit('egg:found', { x: 29, y: 124, kind: 'fossil' }); // one column past the room
+    expect(s.said.map((x) => x.key)).toEqual(['insp.eggFound.0']);
   });
 });

@@ -5,10 +5,13 @@
  * error like Basic Launch by default.
  */
 import { describe, expect, it } from 'vitest';
+import indexHtml from '../index.html?raw';
+import viteConfig from '../vite.config.ts?raw';
 import type { AdCallbacks } from '../src/core/contracts';
 import { CrazyPlatform } from '../src/platform/crazy';
 import type { BrowserEnv, StorageLike } from '../src/platform/env';
 import { MockPlatform } from '../src/platform/mock';
+import { PAGE_STYLE_CSS, PAGE_STYLE_ID, applyPageStyle } from '../src/platform/pageStyle';
 import { createPlatform } from '../src/platform/platform';
 import type { CrazySdk, CrazySdkAdCallbacks, CrazySdkSettings } from '../src/platform/sdk';
 
@@ -344,5 +347,37 @@ describe('MockPlatform', () => {
     const c = new CrazyPlatform(noDevice.sdk, env({ matchMedia: counted, screenMin: 390 }), 'crazygames');
     for (let i = 0; i < 20; i++) expect(c.deviceType()).toBe('mobile');
     expect(queries).toBe(1);
+  });
+});
+
+describe('page style: user-select none with every prefix (CrazyGames technical requirements, QA R3-04)', () => {
+  const SPELLINGS = ['-webkit-user-select:none', '-moz-user-select:none', '-ms-user-select:none', 'user-select:none'];
+
+  it('the runtime rule covers html and body with all four spellings (the CSS minifier never sees it)', () => {
+    expect(PAGE_STYLE_CSS.startsWith('html,body{')).toBe(true);
+    const decls = PAGE_STYLE_CSS.slice(PAGE_STYLE_CSS.indexOf('{') + 1, PAGE_STYLE_CSS.lastIndexOf('}')).split(';');
+    for (const s of SPELLINGS) expect(decls, s).toContain(s);
+    // index.html keeps the same four for the first paint, and the build's CSS target keeps them.
+    const html = indexHtml.replace(/\s+/g, '');
+    for (const s of SPELLINGS) expect(html, s).toContain(s + ';');
+    expect(viteConfig).toMatch(/cssTarget:\s*\[[^\]]*'firefox68'[^\]]*'edge18'|cssTarget:\s*\[[^\]]*'edge18'[^\]]*'firefox68'/);
+  });
+
+  it('applyPageStyle adds one <style> to the head, once, and never throws', () => {
+    const added: { id: string; textContent: string | null }[] = [];
+    const doc = {
+      getElementById: (id: string) => added.find((e) => e.id === id) ?? null,
+      createElement: () => ({ id: '', textContent: null as string | null }),
+      head: { appendChild: (n: never) => void added.push(n) },
+    };
+    expect(applyPageStyle(doc)).toBe(true);
+    expect(applyPageStyle(doc)).toBe(true);
+    expect(added.length).toBe(1);
+    expect(added[0].id).toBe(PAGE_STYLE_ID);
+    expect(added[0].textContent).toBe(PAGE_STYLE_CSS);
+    expect(applyPageStyle(null)).toBe(false);
+    expect(applyPageStyle({ ...doc, getElementById: () => null, head: null })).toBe(false);
+    const throwing = { ...doc, getElementById: () => null, createElement: () => { throw new Error('no DOM'); } };
+    expect(applyPageStyle(throwing)).toBe(false);
   });
 });

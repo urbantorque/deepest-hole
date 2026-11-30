@@ -140,6 +140,9 @@ background:var(--panel);border:.15em solid var(--edge);font-weight:900;font-size
 /* ---------- inspector bubble ---------- */
 .dh-bubble{position:absolute;z-index:6;left:calc(var(--pad) + var(--sal));bottom:calc(var(--pad) + var(--sab));display:flex;align-items:flex-end;gap:.45em;
 max-width:min(23em,31vw);pointer-events:none;transition:opacity .2s,transform .25s cubic-bezier(.2,.9,.3,1.3),visibility 0s;transform-origin:left bottom}
+/* Landscape: the bubble ends left of the bottom-centre backpack column (min(24em,38vw) wide), with
+   a gap; at 800x450 and 821x462 31vw ran ~11 px into the backpack bar (QA R3-23). */
+@media (min-aspect-ratio:1/1){.dh-bubble{max-width:min(23em,31vw,calc(50vw - min(12em,19vw) - var(--pad) - var(--sal) - .6em))}}
 .dh-bubble.dh-off{transform:translateY(.6em) scale(.92);transition:opacity .2s,transform .2s,visibility 0s .2s}
 .dh-ui.is-touch .dh-bubble{bottom:calc(var(--pad) + var(--sab) + 96px)}
 /* Wide touch screens (tablets): beside the ◀ button, not above it, so it clears the expanded
@@ -259,15 +262,35 @@ width:max(13em,min(24em,calc(100% - 2 * (var(--pad) + var(--sal) + 16.5em + .45e
 .dh-toast.t-good{background:#1f4a22;color:#d4ffc8}
 .dh-toast.t-epic{background:#3d1f63;color:#f1e2ff;box-shadow:0 0 0 .15em rgba(180,92,255,.6),0 .2em 0 rgba(0,0,0,.4)}
 .dh-toast.t-warn{background:#5a1d14;color:#ffd8d0}
-.dh-banner{position:absolute;z-index:4;left:50%;top:21%;transform:translate(-50%,-50%);text-align:center;pointer-events:none;white-space:nowrap}
-.dh-banner__main{display:block;font-size:2.7em;font-weight:900;letter-spacing:.04em;color:#fff;text-shadow:var(--outline),0 .12em .3em rgba(0,0,0,.5)}
-.dh-banner__sub{display:inline-block;margin-top:.2em;font-size:1.05em;font-weight:900;padding:.15em .7em;border-radius:999px;background:var(--panel);border:.14em solid var(--edge)}
+/* Big banners stay inside the band between the left column (depth panel and board, 16.5em) and
+   its mirror on the right, so they never cross the depth panel, the board or the lift (QA R3-22:
+   "HERE COMES WENDY" ran over the depth panel at 800x450 and 821x462). A long title shrinks to fit:
+   --bn is its length in characters (Banners), ~.75em per character, .8 with a margin; past that it
+   wraps rather than overlap. */
+.dh-banner{position:absolute;z-index:4;left:50%;top:21%;transform:translate(-50%,-50%);text-align:center;pointer-events:none;width:max-content;
+max-width:calc(100% - 2 * (var(--pad) + max(var(--sal),var(--sar)) + 17.1em))}
+.dh-banner__main{display:block;font-size:clamp(1.4em,calc((100vw - 2 * (var(--pad) + max(var(--sal),var(--sar)) + 17.1em)) / (var(--bn,8) * .8)),2.7em);
+font-weight:900;letter-spacing:.04em;line-height:1.15;color:#fff;text-shadow:var(--outline),0 .12em .3em rgba(0,0,0,.5);text-wrap:balance}
+.dh-banner__sub{display:inline-block;margin-top:.2em;font-size:1.05em;font-weight:900;padding:.15em .7em;border-radius:999px;background:var(--panel);border:.14em solid var(--edge);
+text-wrap:balance}
 .dh-banner.is-record .dh-banner__main{color:var(--accent)}
 .dh-banner-a{animation:dh-banner-a 2.4s ease-out forwards}.dh-banner-b{animation:dh-banner-b 2.4s ease-out forwards}
 @keyframes dh-banner-a{0%{opacity:0;transform:translate(-50%,-50%) scale(1.6)}10%{opacity:1;transform:translate(-50%,-50%) scale(.95)}16%{transform:translate(-50%,-50%) scale(1)}
 82%{opacity:1}100%{opacity:0;transform:translate(-50%,-60%) scale(1)}}
 @keyframes dh-banner-b{0%{opacity:0;transform:translate(-50%,-50%) scale(1.6)}10%{opacity:1;transform:translate(-50%,-50%) scale(.95)}16%{transform:translate(-50%,-50%) scale(1)}
 82%{opacity:1}100%{opacity:0;transform:translate(-50%,-60%) scale(1)}}
+/* Gerald's title during his face shot (QA R3-28): low, in the backpack column's slot (.is-reveal
+   hides that column), so it never crosses his eyes and stays clear of the Inspector's bubble. */
+.dh-caption{position:absolute;z-index:4;left:50%;bottom:calc(var(--pad) + var(--sab));transform:translateX(-50%);width:max-content;max-width:min(24em,38vw);
+text-align:center;pointer-events:none}
+.dh-ui.is-touch .dh-caption{max-width:min(22em,calc(100vw - 2 * max(68px,4.9em) - 4em))}
+.dh-caption__main{display:block;font-size:clamp(1.4em,calc(min(24em,38vw) / (var(--bn,8) * .8)),2.2em);font-weight:900;letter-spacing:.04em;line-height:1.1;color:#fff;
+text-shadow:var(--outline),0 .12em .3em rgba(0,0,0,.5)}
+.dh-caption__sub{display:inline-block;margin-top:.15em;font-size:.95em;font-weight:900;padding:.12em .6em;border-radius:999px;background:var(--panel);border:.14em solid var(--edge);
+text-wrap:balance}
+.dh-caption-a{animation:dh-caption-a 3s ease-out forwards}.dh-caption-b{animation:dh-caption-b 3s ease-out forwards}
+@keyframes dh-caption-a{0%{opacity:0;transform:translate(-50%,.6em)}12%{opacity:1;transform:translate(-50%,0)}85%{opacity:1}100%{opacity:0;transform:translate(-50%,0)}}
+@keyframes dh-caption-b{0%{opacity:0;transform:translate(-50%,.6em)}12%{opacity:1;transform:translate(-50%,0)}85%{opacity:1}100%{opacity:0;transform:translate(-50%,0)}}
 .dh-reward{position:absolute;z-index:6;left:50%;top:44%;transform:translate(-50%,-50%);pointer-events:none;display:flex;align-items:center;gap:.5em;
 font-size:1.7em;font-weight:900;color:var(--accent);text-shadow:var(--outline);white-space:nowrap;opacity:0}
 .dh-reward .dh-ico{width:1.6em;height:1.6em}
@@ -419,6 +442,9 @@ border:.13em solid var(--edge);border-bottom:0;white-space:nowrap;touch-action:m
 .dh-tab:focus-visible{outline:3px solid #7fd3ff;outline-offset:-3px}
 .dh-tab__dot{position:absolute;right:.3em;top:.25em;width:.6em;height:.6em;border-radius:999px;background:var(--accent);border:.1em solid var(--edge)}
 .dh-ui.is-narrow .dh-tab span.dh-tab__label{display:none}
+/* The Inspector's first-sell / first-purchase line (QA R3-06): the cards' strip, above the tab
+   pane. Only the scrolling pane gets shorter while it shows; no hub button moves. */
+.dh-hubsay{flex:none;margin:.45em .6em 0;animation:dh-rm-in .25s ease-out}
 .dh-pane{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#7a5a3c transparent;padding:.6em .6em 1em;-webkit-overflow-scrolling:touch}
 .dh-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(15.5em,1fr));gap:.5em}
 .dh-tile{display:grid;grid-template-columns:auto 1fr auto;gap:.15em .55em;align-items:center;padding:.5em .55em;border-radius:10px;background:var(--panel-2);
@@ -565,7 +591,7 @@ border:.18em solid rgba(18,11,7,.9);box-shadow:0 .22em 0 rgba(0,0,0,.45);touch-a
 .dh-ui .dh-brow,.dh-ui .dh-card,.dh-ui .dh-return,.dh-ui .dh-toast{transition-duration:.01ms!important}
 .dh-ui .dh-fly-a,.dh-ui .dh-fly-b,.dh-ui .dh-fly-a>i,.dh-ui .dh-fly-b>i{animation:none!important;opacity:0!important}
 .dh-ui .dh-hatch.is-reveal .dh-hatch__egg{opacity:0}
-.dh-ui .dh-banner-a,.dh-ui .dh-banner-b,.dh-ui .dh-reward-a,.dh-ui .dh-reward-b{animation-name:dh-rm-inout!important}
+.dh-ui .dh-banner-a,.dh-ui .dh-banner-b,.dh-ui .dh-caption-a,.dh-ui .dh-caption-b,.dh-ui .dh-reward-a,.dh-ui .dh-reward-b{animation-name:dh-rm-inout!important}
 .dh-ui .dh-stamp-a .dh-stamp__ring,.dh-ui .dh-stamp-b .dh-stamp__ring,.dh-ui .dh-hatch.is-reveal .dh-hatch__pet{animation-name:dh-rm-in!important}
 }
 @keyframes dh-rm-in{from{opacity:0}to{opacity:1}}

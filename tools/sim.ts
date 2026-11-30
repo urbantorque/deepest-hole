@@ -1,9 +1,10 @@
 /**
  * Lane C. Pacing sim (SPEC §4 "Pacing targets", §20.3). Run: `npm run sim`
  * (= node tools/run-ts.mjs tools/sim.ts). Options: `--set path=value` (BALANCE override, repeatable),
- * `--seed N`, `--hours H`, `--profile greedy|holdSpace|sidestep1|sidestep2|sidestepLeft1|column|columnSidestep`
+ * `--seed N`, `--hours H`, `--profile greedy|holdSpace|sidestep1|sidestep2|sidestepLeft1|earlyStep1|earlyStepLeft1|column|columnSidestep|columnEarlyStep`
  * (one profile only), `--verbose`
- * (trip log), `--tune N` (deterministic hill-climb over BALANCE knobs for both checked profiles;
+ * (trip log), `--seeds a,b,c` (seed sweep: one summary line per checked profile, or `--profile`, and seed),
+ * `--tune N` (deterministic hill-climb over BALANCE knobs for both checked profiles;
  * prints the best `--set` list, which is then copied into src/config/balance.ts).
  *
  * Simulated players play the REAL world, economy and pets code: createWorld (src/world, i.e.
@@ -28,11 +29,19 @@
  *                and digs that column for the rest of the run. Same checks as holdSpace.
  *   - sidestepLeft1 (checked): the same, stepping 1 column the other way (A instead of D), so both
  *                directions of the hint are gated (the band's columns each have their own rows).
+ *   - earlyStep1 / earlyStepLeft1 (checked, QA R3-01): the hold-Space player stepping 1 column over
+ *                (D / A) at 2 m on the very first trip, before any sell, and digging that column for
+ *                the rest of the run. (A step on the lawn no longer moves the first hole: the
+ *                controller digs it at the spawn column.) Same checks as holdSpace; they still take
+ *                the spawn column's FTUE ore and the duck as adjacent gems.
  *   - column:    pure hold Space, never sideways, with the same shop as everyone (QA R2-17) and
  *                the e2e test's short surface visits (e2e/game.spec.ts). Printed for information;
  *                tests/c-sim.test.ts checks its sells.
  *   - columnSidestep: the column player, stepping 1 column over after the first sell (one press
  *                of D, then only Space, like QA's browser player). Printed for information.
+ *   - columnEarlyStep: the column player, stepping 1 column over at 2 m before the first sell
+ *                (QA R3-01's EARLY-D run: one press of D at the top, then only Space). Printed for
+ *                information: off the FTUE column above the side band it sells first at ~2:45.
  *  Every profile takes Buried Room loot by the game's own rule (src/world/roomLoot.ts: entering any
  *  open cell of a room takes all of its loot, QA R2-02), and chests pay like src/museum/museum.ts.
  *
@@ -204,11 +213,21 @@ export interface SimOptions {
 const WORLD_ROWS = 1400;
 
 /** Simulated player profiles (see the header). */
-export type SimProfile = 'greedy' | 'holdSpace' | 'sidestep1' | 'sidestep2' | 'sidestepLeft1' | 'column' | 'columnSidestep';
-/** Profiles whose checks gate `npm run sim` (column and columnSidestep are printed for information). */
-export const CHECKED_PROFILES: readonly SimProfile[] = ['greedy', 'holdSpace', 'sidestep1', 'sidestep2', 'sidestepLeft1'];
+export type SimProfile =
+  | 'greedy'
+  | 'holdSpace'
+  | 'sidestep1'
+  | 'sidestep2'
+  | 'sidestepLeft1'
+  | 'earlyStep1'
+  | 'earlyStepLeft1'
+  | 'column'
+  | 'columnSidestep'
+  | 'columnEarlyStep';
+/** Profiles whose checks gate `npm run sim` (the column profiles are printed for information). */
+export const CHECKED_PROFILES: readonly SimProfile[] = ['greedy', 'holdSpace', 'sidestep1', 'sidestep2', 'sidestepLeft1', 'earlyStep1', 'earlyStepLeft1'];
 /** Every profile `npm run sim` prints, in order. */
-export const ALL_PROFILES: readonly SimProfile[] = ['greedy', 'holdSpace', 'sidestep1', 'sidestep2', 'sidestepLeft1', 'column', 'columnSidestep'];
+export const ALL_PROFILES: readonly SimProfile[] = ['greedy', 'holdSpace', 'sidestep1', 'sidestep2', 'sidestepLeft1', 'earlyStep1', 'earlyStepLeft1', 'column', 'columnSidestep', 'columnEarlyStep'];
 /**
  * Sidestep profiles (QA R2-01): players who, when the sideways hint would show (the first trip
  * after the first sell), step this many columns sideways and dig that column from then on
@@ -216,6 +235,18 @@ export const ALL_PROFILES: readonly SimProfile[] = ['greedy', 'holdSpace', 'side
  * digs sideways again (one press of D, then only Space, like QA's browser player).
  */
 export const SIDESTEP_COLS: Partial<Record<SimProfile, number>> = { sidestep1: 1, sidestep2: 2, sidestepLeft1: -1, columnSidestep: 1 };
+/**
+ * Early-step profiles (QA R3-01): players who step one column over at EARLY_STEP_ROW (2 m), on the
+ * first trip, before any sell, and dig that column from then on. Since R3-01 the first hole itself
+ * is always the spawn column (a step on the lawn no longer moves it), so this is the earliest
+ * sideways step left. earlyStep1/Left1 dig like hold-Space (adjacent gems); columnEarlyStep never
+ * digs sideways again (QA's EARLY-D bot: one press of D at the top, then only Space).
+ */
+export const EARLY_STEP_COLS: Partial<Record<SimProfile, number>> = { earlyStep1: 1, earlyStepLeft1: -1, columnEarlyStep: 1 };
+/** Row the early-step profiles step over in (row 1 = 2 m). */
+export const EARLY_STEP_ROW = 1;
+/** Pure hold-Space profiles: never dig sideways, the e2e test's short surface visits. */
+const COLUMN_PROFILES: readonly SimProfile[] = ['column', 'columnSidestep', 'columnEarlyStep'];
 
 /** Player-behaviour assumptions of the greedy sim (not game tunables). */
 const POLICY = {
@@ -634,7 +665,7 @@ class Sim {
 
   /** Farthest sideways cell this profile ever digs to (greedy: the lane + walls; column: 0; the hold-Space and sidestep players: 1). */
   sideReach(): number {
-    return this.profile === 'greedy' ? MAX_REACH : this.profile === 'column' || this.profile === 'columnSidestep' ? 0 : 1;
+    return this.profile === 'greedy' ? MAX_REACH : COLUMN_PROFILES.includes(this.profile) ? 0 : 1;
   }
 
   /** Sideways pass over the row the player stands in. */
@@ -707,6 +738,7 @@ class Sim {
     const p = this.player;
     this.rumbleNow = false;
     while (!this.mustLeave()) {
+      if (p.y >= EARLY_STEP_ROW) this.maybeEarlyStep();
       if (p.y >= 0) {
         this.processRow(p.y);
         if (this.mustLeave()) break;
@@ -745,6 +777,18 @@ class Sim {
   maybeSidestep(): void {
     const off = SIDESTEP_COLS[this.profile];
     if (!off || this.sidestepAt !== null || this.firstSell === null) return;
+    this.stepOver(off);
+  }
+
+  /** Early-step profiles (QA R3-01): one column over at EARLY_STEP_ROW on the first trip, before any sell. */
+  maybeEarlyStep(): void {
+    const off = EARLY_STEP_COLS[this.profile];
+    if (!off || this.sidestepAt !== null) return;
+    this.stepOver(off);
+  }
+
+  /** Step `off` columns over from the spawn column at the current row (digging the way) and keep that column as the shaft. */
+  stepOver(off: number): void {
     const p = this.player;
     if (p.y < 0) return;
     const dir = off > 0 ? 1 : -1;
@@ -1063,7 +1107,7 @@ class Sim {
       p.y = SURFACE_Y;
       this.trips++;
       // Surface: walk to the stand + grade stamp + hub.
-      const surfaceS = this.profile === 'column' || this.profile === 'columnSidestep' ? POLICY.e2eSurfaceS : this.b.economy.surfaceOverheadS;
+      const surfaceS = COLUMN_PROFILES.includes(this.profile) ? POLICY.e2eSurfaceS : this.b.economy.surfaceOverheadS;
       this.elapse(surfaceS * 0.6, 'surface');
       const got = this.eco.sellAll();
       this.lastTripCoins = got;
@@ -1091,8 +1135,11 @@ const PROFILE_TITLE: Record<SimProfile, string> = {
   sidestep1: 'sidestep +1 player (hold-Space; after the first sell steps 1 column over and stays there)',
   sidestep2: 'sidestep +2 player (hold-Space; after the first sell steps 2 columns over and stays there)',
   sidestepLeft1: 'sidestep -1 player (hold-Space; after the first sell steps 1 column the other way and stays there)',
+  earlyStep1: 'earlyStep +1 player (hold-Space; steps 1 column over at 2 m, before the first sell, and stays there)',
+  earlyStepLeft1: 'earlyStep -1 player (hold-Space; steps 1 column the other way at 2 m, before the first sell, and stays there)',
   column: 'pure hold-Space player (never sideways, full shop; information only)',
   columnSidestep: 'pure hold-Space player who steps 1 column over after the first sell (information only)',
+  columnEarlyStep: 'pure hold-Space player who steps 1 column over at 2 m, before the first sell (QA EARLY-D; information only)',
 };
 
 export function runSim(opts: SimOptions = {}): SimResult {
@@ -1174,7 +1221,7 @@ export function runSim(opts: SimOptions = {}): SimResult {
 
   const lines: string[] = [];
   lines.push(`Deepest Hole pacing sim: ${PROFILE_TITLE[profile]} (no ads)`);
-  if (SIDESTEP_COLS[profile]) lines.push(`Stepped over to x = ${sim.shaftX} at ${fmt(sim.sidestepAt)}, ${depthOfRow(sim.sidestepRow)} m.`);
+  if (SIDESTEP_COLS[profile] || EARLY_STEP_COLS[profile]) lines.push(`Stepped over to x = ${sim.shaftX} at ${fmt(sim.sidestepAt)}, ${depthOfRow(sim.sidestepRow)} m.`);
   lines.push('');
   lines.push('| Milestone | Time | Target | Result |');
   lines.push('|---|---|---|---|');
@@ -1414,6 +1461,26 @@ export async function main(argv: readonly string[] = []): Promise<{ ok: boolean 
   const hi = argv.indexOf('--hours');
   const si = argv.indexOf('--seed');
   const pi = argv.indexOf('--profile');
+  const swi = argv.indexOf('--seeds');
+  if (swi >= 0) {
+    // Seed sweep: one line per profile and seed with the loop rows and any failed check.
+    const seeds = String(argv[swi + 1] ?? '').split(',').map(Number).filter((n) => Number.isFinite(n));
+    const list: SimProfile[] = pi >= 0 ? [argv[pi + 1] as SimProfile] : CHECKED_PROFILES.slice();
+    let all = true;
+    for (const profile of list) {
+      let pass = 0;
+      for (const seed of seeds) {
+        const r = runSim({ profile, seed, maxHours: hi >= 0 ? Number(argv[hi + 1]) : undefined });
+        const v = (k: string) => fmt(r.rows.find((x) => x.key === k)?.t ?? null);
+        const failed = r.rows.filter((x) => !x.pass).map((x) => `${x.key}=${fmt(x.t)}`);
+        if (r.ok) pass++;
+        console.log(`${profile} seed ${seed}: sell ${v('firstSell')} upgrade ${v('firstUpgrade')} egg ${v('firstEgg')} gap ${v('maxGap')} gerald ${v('d1000')}${failed.length ? ' FAIL ' + failed.join(' ') : ''}`);
+      }
+      console.log(`${profile}: ${pass}/${seeds.length} seeds pass every check\n`);
+      all = all && pass === seeds.length;
+    }
+    return { ok: all };
+  }
   const base: SimOptions = { verbose: argv.includes('--verbose'), maxHours: hi >= 0 ? Number(argv[hi + 1]) : undefined, seed: si >= 0 ? Number(argv[si + 1]) : undefined };
   const profiles: SimProfile[] = pi >= 0 ? [argv[pi + 1] as SimProfile] : ALL_PROFILES.slice();
   let ok = true;

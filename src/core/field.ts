@@ -110,6 +110,11 @@ export const SURFACE_LAYOUT = {
   shopHut: { x: DIG_MAX_X + 2.6, z: -2.6 },
   eggPedestal: { x: DIG_MIN_X + 1.2, z: -1.0 },
   museum: { x: DIG_MIN_X - 3.5, z: -4.5 },
-  plinths: { x0: DIG_MIN_X - 9, x1: DIG_MIN_X - 0.5, z: -2.2 },
+  /**
+   * Weird Find plinth slots (src/museum/render.ts plinthX): slot 0 (the Rubber Duck) at x0, the
+   * last slot of a row at x1. QA R3-14: they fill from the sell-stand side outward, so the first
+   * finds stand in the normal lawn view (the old x0 = 12 was off screen at 1280x720 from the stand).
+   */
+  plinths: { x0: DIG_MIN_X - 0.5, x1: DIG_MIN_X - 9, z: -2.2 },
   skeletons: { x0: DIG_MAX_X + 4, x1: DIG_MAX_X + 14, z: -5.5 },
 } as const;

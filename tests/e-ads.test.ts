@@ -19,11 +19,12 @@ import { FakePlatform, createTestCtx, noopAudio, noopPlayer, noopUi } from '../s
 import { ADBLOCK_CHECK_MAX_MS, AD_SAFETY_MS, createAds, type AdsHiddenChanged, type AdsImpl } from '../src/platform/ads';
 import { createGameplay, type GameplayImpl } from '../src/platform/gameplay';
 import { MockPlatform } from '../src/platform/mock';
-import { FakeDocument, FakeEvent, type FakeElement } from '../src/ui/dev/fakeDom';
+import { FakeDocument, FakeEvent, isShown, type FakeElement } from '../src/ui/dev/fakeDom';
+import { en } from '../src/ui/i18n/en';
 import type { Kit } from '../src/ui/kit';
 import { CaveInPanel } from '../src/ui/panels/caveIn';
 import { ReturnCard } from '../src/ui/panels/returnCard';
-import { RideOverlay } from '../src/ui/panels/ride';
+import { RideOverlay, rideDownFromHub } from '../src/ui/panels/ride';
 
 const MIN = 60;
 
@@ -971,5 +972,153 @@ describe('lead review of round 2: focus and late rewards', () => {
     ui.update(1 / 60);
     ui.update(1 / 60);
     expect(focused).not.toContain('closed card');
+  });
+});
+
+describe('Lane A round 3: the return card with no pet, the cave-in panel with video rewards off (R3-08, R3-19)', () => {
+  function kitWith(adsVisible: boolean) {
+    const ctx = createTestCtx();
+    ctx.ads = {
+      busy: false,
+      adsHidden: !adsVisible,
+      hiddenReason: adsVisible ? null : 'disabled',
+      rewardedVisible: () => adsVisible,
+      cooldownLeftS: () => 0,
+      requestRewarded: () => {},
+      forceErrors: () => {},
+    } as unknown as typeof ctx.ads;
+    const doc = new FakeDocument();
+    const kit: Kit = { ctx, doc: doc as unknown as Document, unlock() {}, isTouch: () => false, toast() {}, reward() {} };
+    return { ctx, kit };
+  }
+  const byCls = (el: HTMLElement, cls: string) => [...(el as unknown as FakeElement).walk()].find((e) => e.classList.contains(cls))!;
+
+  it('R3-08: with no pet coins the crews line opens the card on its own, never on a dangling “Meanwhile,”', () => {
+    const { kit } = kitWith(true);
+    const card = new ReturnCard(kit, () => {});
+    const passed = () => byCls(card.el, 'dh-return__passed');
+    const title = () => byCls(card.el, 'dh-return__title');
+    // No pet earned anything: the pets sentence is hidden, and the card (and its label) starts fresh.
+    card.open(0, ['Mole Patrol', 'Rock Bottom']);
+    expect(isShown(title())).toBe(false);
+    expect(passed().textContent).toBe('While you were away, Mole Patrol and Rock Bottom dug past you.');
+    expect(card.el.getAttribute('aria-label')).toBe(passed().textContent);
+    card.collect(false);
+    card.open(0, ['A', 'B', 'C', 'D', 'E']);
+    expect(passed().textContent).toBe('While you were away, A, B and 3 more crews dug past you.');
+    expect(card.el.getAttribute('aria-label')).toBe(passed().textContent);
+    card.collect(false);
+    // With pet coins the pets sentence leads, so "Meanwhile," follows it.
+    card.open(120, ['Mole Patrol']);
+    expect(isShown(title())).toBe(true);
+    expect(passed().textContent).toBe('Meanwhile, Mole Patrol dug past you.');
+    expect(card.el.getAttribute('aria-label')).toBe(title().textContent);
+    card.collect(false);
+    card.open(120, ['A', 'B', 'C', 'D']);
+    expect(passed().textContent).toBe('Meanwhile, A, B and 2 more crews dug past you.');
+    // The strings themselves: the "Alone" twins never start mid-thought.
+    for (const k of ['return.passedAlone', 'return.passedMoreAlone']) {
+      expect(en[k], k).toMatch(/^While you were away, \{crews\}/);
+      expect(en[k], k).not.toMatch(/Meanwhile/);
+    }
+  });
+
+  it('R3-20: the ride overlay adopts the hub’s ride hold through the walk to the shaft, and lets it go if no ride follows', () => {
+    const { ctx, kit } = kitWith(true);
+    const gp = createGameplay(ctx);
+    ctx.gameplay = gp;
+    gp.begin();
+    const platform = ctx.platform as unknown as FakePlatform;
+    const lift: LiftView = { state: 'none', t: 0, durationS: 0, cageY: 0, remainingS: 0 };
+    let mode: PlayerMode = 'autoWalk';
+    const player = noopPlayer();
+    Object.defineProperty(player, 'lift', { value: lift });
+    Object.defineProperty(player, 'mode', { get: () => mode });
+    ctx.player = player;
+    const ride = new RideOverlay(kit);
+    gp.sdkHold('ride'); // rideDownFromHub kept it: the coming ride offers Skip
+    ride.update10();
+    expect(ride.sdkHeld).toBe(true);
+    ride.update10(); // still walking: kept, nothing sent
+    expect(gp.holds('ride')).toBe(true);
+    // The ride starts with the Skip on screen: the overlay's own rule keeps it.
+    mode = 'lift';
+    Object.assign(lift, { state: 'down', t: 0, durationS: 12, remainingS: 12 });
+    ride.update10();
+    expect(gp.holds('ride')).toBe(true);
+    // The ride ends: released once.
+    lift.state = 'none';
+    mode = 'idle';
+    ride.update10();
+    expect(gp.holds('ride')).toBe(false);
+    // A handed-over hold with no ride after the walk (the walk was cut short): let go at once.
+    gp.sdkHold('ride');
+    mode = 'autoWalk';
+    ride.update10();
+    expect(gp.holds('ride')).toBe(true);
+    mode = 'idle';
+    ride.update10();
+    expect(gp.holds('ride')).toBe(false);
+    const sdk = platform.calls.filter((c) => c === 'gameplayStart' || c === 'gameplayStop');
+    expect(sdk).toEqual(['gameplayStart', 'gameplayStop', 'gameplayStart', 'gameplayStop', 'gameplayStart']);
+  });
+
+  it('R3-20 (review): rideDownFromHub never releases a ride hold it did not take, and a failing estimate lets its own go', () => {
+    const { ctx } = kitWith(true);
+    const gp = createGameplay(ctx);
+    ctx.gameplay = gp;
+    gp.begin();
+    const platform = ctx.platform as unknown as FakePlatform;
+    const sdk = () => platform.calls.filter((c) => c === 'gameplayStart' || c === 'gameplayStop');
+    const player = noopPlayer();
+    let rideOk = false;
+    Object.defineProperty(player, 'rideDown', { value: () => rideOk });
+    ctx.player = player;
+    // Someone (the overlay) already holds it while the hub is open: closing the hub and a refused
+    // ride down leave that hold alone, so the SDK hears nothing and the owner still decides.
+    gp.sdkHold('ride');
+    gp.block('panel:hub');
+    expect(sdk()).toEqual(['gameplayStart', 'gameplayStop']);
+    expect(rideDownFromHub(ctx, () => gp.unblock('panel:hub'))).toBe(false);
+    expect(gp.holds('ride')).toBe(true);
+    expect(sdk()).toEqual(['gameplayStart', 'gameplayStop']);
+    gp.sdkRelease('ride');
+    expect(sdk()).toEqual(['gameplayStart', 'gameplayStop', 'gameplayStart']);
+    // Its own hold, with a ride whose length cannot be worked out: let go, so gameplayStart follows the hub close.
+    rideOk = true;
+    ctx.economy = { ...ctx.economy, rideSeconds: () => { throw new Error('no economy'); } } as typeof ctx.economy;
+    gp.block('panel:hub');
+    expect(rideDownFromHub(ctx, () => gp.unblock('panel:hub'))).toBe(true);
+    expect(gp.holds('ride')).toBe(false);
+    expect(sdk()).toEqual(['gameplayStart', 'gameplayStop', 'gameplayStart', 'gameplayStop', 'gameplayStart']);
+  });
+
+  it('R3-19: with video rewards off the cave-in ad option leaves the layout; with them on, twins of one size', () => {
+    const off = kitWith(false);
+    const panel = new CaveInPanel(off.kit);
+    panel.open(500);
+    const el = panel.el as unknown as FakeElement;
+    const ad = el.querySelector('[data-ad="keepBackpack"]')!;
+    const pay = el.querySelector('[data-ad-alt="keepBackpack"]')!;
+    expect(ad.classList.contains('dh-gone')).toBe(true); // display:none: no empty button-sized gap
+    expect(isShown(ad)).toBe(false);
+    expect(isShown(pay)).toBe(true);
+    const on = kitWith(true);
+    const panel2 = new CaveInPanel(on.kit);
+    panel2.open(500);
+    const el2 = panel2.el as unknown as FakeElement;
+    const ad2 = el2.querySelector('[data-ad="keepBackpack"]')!;
+    expect(ad2.classList.contains('dh-gone')).toBe(false);
+    expect(isShown(ad2)).toBe(true);
+    expect(ad2.className).toBe(el2.querySelector('[data-ad-alt="keepBackpack"]')!.className); // identical twins
+    // While its own ad is pending it only hides (keeps its row under the spinner), then leaves after an error.
+    (on.ctx.ads as { busy: boolean }).busy = true;
+    (on.ctx.ads as unknown as { rewardedVisible: () => boolean }).rewardedVisible = () => false;
+    panel2.update10();
+    expect(ad2.classList.contains('dh-gone')).toBe(false);
+    expect(isShown(ad2)).toBe(false);
+    (on.ctx.ads as { busy: boolean }).busy = false;
+    panel2.update10();
+    expect(ad2.classList.contains('dh-gone')).toBe(true);
   });
 });

@@ -6,6 +6,55 @@
  */
 import { BALANCE } from '../config/balance';
 
+const perfNow: () => number =
+  typeof performance !== 'undefined' && typeof performance.now === 'function' ? () => performance.now() : () => Date.now();
+
+/**
+ * QA R3-02: time the parts of one hook call (ui.update) for the perf probe. The caller marks the
+ * end of each part; nothing is timed while `on` is false (one boolean check per mark), so normal
+ * play pays nothing. The probe reads `ms` after the call and clears it with clear().
+ */
+export class PartTimer {
+  on = false;
+  readonly ms: Float64Array;
+  private t = 0;
+  constructor(readonly names: readonly string[]) {
+    this.ms = new Float64Array(names.length);
+  }
+  begin(): void {
+    if (this.on) this.t = perfNow();
+  }
+  /** Book the time since begin() or the last mark to part `i`. */
+  mark(i: number): void {
+    if (!this.on) return;
+    const n = perfNow();
+    this.ms[i] += n - this.t;
+    this.t = n;
+  }
+  clear(): void {
+    this.ms.fill(0);
+  }
+}
+
+/**
+ * ui.update's parts (QA R3-02, perf stats Ui<Name> / worst-frame ui<Name>): Focus = the deferred
+ * dialog focus, Hud = HUD frame + 10 Hz HUD, Toasts = banners, toasts and mechanic hint, Bubble =
+ * Inspector bubble, Cards = discovery cards + overtake toasts, Panels = ride, return card, hatch,
+ * grade stamp, hub, cave-in, Pops = world pops, Board = depth board (10 Hz), Hints = FTUE, hints
+ * and touch controls (10 Hz).
+ */
+export const UI_PART_NAMES = ['Focus', 'Hud', 'Toasts', 'Bubble', 'Cards', 'Panels', 'Pops', 'Board', 'Hints'] as const;
+export const UI_FOCUS = 0;
+export const UI_HUD = 1;
+export const UI_TOASTS = 2;
+export const UI_BUBBLE = 3;
+export const UI_CARDS = 4;
+export const UI_PANELS = 5;
+export const UI_POPS = 6;
+export const UI_BOARD = 7;
+export const UI_HINTS = 8;
+export const uiParts = new PartTimer(UI_PART_NAMES);
+
 export interface LoopHooks {
   /** One fixed simulation step of `dt` seconds. */
   step(dt: number): void;

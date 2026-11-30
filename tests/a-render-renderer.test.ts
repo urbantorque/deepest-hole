@@ -347,3 +347,78 @@ describe("Gerald's cavern keeps stalactites off his head (QA R2-30)", () => {
     }
   });
 });
+
+describe('perf instrumentation (QA R3-02)', () => {
+  it('render() also reports its chunk, contents and particle parts (within jsMs)', () => {
+    const { r, place, frames } = setup();
+    place(25, 40);
+    frames(3);
+    const t = r.frameTimings!;
+    for (const k of ['chunksMs', 'contentsMs', 'particlesMs'] as const) {
+      expect(t[k], k).toBeGreaterThanOrEqual(0);
+      expect(t[k]!, k).toBeLessThanOrEqual(t.jsMs + 1e-6);
+    }
+    expect(t.chunksMs! + t.contentsMs! + t.particlesMs!).toBeLessThanOrEqual(t.jsMs + 1e-6);
+  });
+
+  it('ui.update books its parts only while the probe is on, and they add up to the call', async () => {
+    const { UI_PART_NAMES, uiParts } = await import('../src/core/loop');
+    const { harness } = await import('../src/ui/dev/harness');
+    const h = harness();
+    h.frames(0.5);
+    expect([...uiParts.ms].every((v) => v === 0)).toBe(true); // probe off: nothing timed
+    uiParts.on = true;
+    try {
+      let sum = 0;
+      let total = 0;
+      for (let i = 0; i < 30; i++) {
+        uiParts.clear();
+        const t0 = performance.now();
+        h.ui.update(1 / 60);
+        total += performance.now() - t0;
+        for (let k = 0; k < UI_PART_NAMES.length; k++) sum += uiParts.ms[k];
+      }
+      expect(sum).toBeGreaterThan(0);
+      expect(sum).toBeLessThanOrEqual(total + 1e-6);
+      // The 10 Hz pass ran at least once in 30 frames, so its parts were timed too.
+      expect(UI_PART_NAMES).toContain('Board');
+    } finally {
+      uiParts.on = false;
+      uiParts.clear();
+    }
+  });
+
+  it('idle-callback work is metered per source (chunk prefetch, IdleJobs)', async () => {
+    const { IDLE_CHUNKS, IDLE_JOBS, IdleJobs, idleMeter } = await import('../src/render/idle');
+    idleMeter.reset();
+    const q: ((d: { didTimeout: boolean; timeRemaining(): number }) => void)[] = [];
+    const jobs = new IdleJobs((fn) => void q.push(fn));
+    let ran = 0;
+    jobs.add(() => {
+      ran++;
+      let x = 0;
+      for (let i = 0; i < 2e5; i++) x += Math.sqrt(i);
+      if (x < 0) ran = -1;
+    });
+    q.shift()!({ didTimeout: false, timeRemaining: () => 20 });
+    expect(ran).toBe(1);
+    expect(idleMeter.n[IDLE_JOBS]).toBe(1);
+    expect(idleMeter.ms[IDLE_JOBS]).toBeGreaterThan(0);
+    expect(idleMeter.take()).toBeGreaterThan(0);
+    expect(idleMeter.take()).toBe(0); // taken once per frame by the probe
+    // A chunk prefetch job in idle time.
+    const { Group, MeshBasicMaterial } = await import('three');
+    const { EventBus } = await import('../src/core/events');
+    const { ChunkManager } = await import('../src/render/chunks');
+    const world = new FakeWorld(new EventBus());
+    const cq: ((d: { didTimeout: boolean; timeRemaining(): number }) => void)[] = [];
+    const mgr = new ChunkManager(new Group(), new MeshBasicMaterial(), (x, y, out) => world.getCell(x, y, out), {
+      chunkRows: BALANCE.perf.chunkRows, screens: 2, maxBuildsPerFrame: 1, idle: (fn) => void cq.push(fn), mesh: { seed: 1, cavernTop: 1000, cavernRows: 14, decor: false },
+    });
+    for (let i = 0; i < 20; i++) mgr.update(103.5, 12.375);
+    cq.shift()!({ didTimeout: true, timeRemaining: () => 0 });
+    expect(mgr.idleJobs).toBe(1);
+    expect(idleMeter.n[IDLE_CHUNKS]).toBe(1);
+    idleMeter.reset();
+  });
+});

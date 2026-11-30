@@ -7,6 +7,8 @@
  * starts, and a card already showing goes back to the front of the queue (QA R1-35: cards used to
  * play out unseen behind the hub). A hidden card is parked out of the layout (`dh-park`) once it
  * has slid out, so it never pushes the return card around in the cards column.
+ * Room cards go first (QA R3-12): they skip ahead of waiting cards, and the card on screen gives
+ * way to them once it has been up ROOM_CUT_S (2.5 s).
  *
  * Cost at discovery moments (QA R1-11): the card DOM is built once; showing a card only writes text
  * and swaps in a ready icon node (each icon's SVG is parsed once, ahead of time in idle frames, and
@@ -46,6 +48,12 @@ interface CardItem {
 const QUEUE_MAX = 6;
 /** Extra seconds a card stays up when it carries an Inspector line (one more sentence to read). */
 const SAY_EXTRA_S = 1.6;
+/**
+ * A Buried Room card is about the place the miner is in right now (QA R3-12): it goes ahead of
+ * waiting find, certificate and fossil cards, and a card on screen gives way to it once it has
+ * been up this long. On column 25 the Old Phone (39 m) sits right above the Miner's Camp (40 m).
+ */
+export const ROOM_CUT_S = 2.5;
 
 /** Every icon a card can show (find icons + note, certificate, bone), for idle pre-parsing. */
 function allCardIcons(): string[] {
@@ -80,6 +88,8 @@ export class Cards {
   private readonly queue: CardItem[] = [];
   private kind: CardKind | '' = '';
   private left = 0;
+  /** Seconds the card on screen has been up (a room card may cut it short after ROOM_CUT_S). */
+  private up = 0;
   private gap = 0;
   private cur: CardItem | null = null;
   private held = false;
@@ -139,8 +149,23 @@ export class Cards {
 
   private push(it: CardItem): void {
     if (this.queue.length >= QUEUE_MAX) this.queue.shift();
-    this.queue.push(it);
+    if (it.kind === 'room') {
+      // Ahead of waiting non-room cards: the miner is in that room now (QA R3-12).
+      let i = 0;
+      while (i < this.queue.length && this.queue[i].kind === 'room') i++;
+      this.queue.splice(i, 0, it);
+    } else this.queue.push(it);
     // Started by update() (next frame), never inside the event that found it.
+  }
+
+  /** Drop every card, shown and waiting (a new field: QA R3-30). */
+  clear(): void {
+    this.queue.length = 0;
+    this.cur = null;
+    this.left = 0;
+    this.gap = 0;
+    this.vis.set(false);
+    this.el.classList.add('dh-park');
   }
 
   /** The parsed icon node for this markup (parsed once, then reused). */
@@ -259,6 +284,7 @@ export class Cards {
     this.sayVis.set(it.say.length > 0);
     this.vis.set(true);
     this.left = it.dur;
+    this.up = 0;
   }
 
   /** hold: a full panel / ad / camera moment is up (see header). */
@@ -275,7 +301,11 @@ export class Cards {
         this.gap = 0.35;
         return;
       }
+      this.up += dt;
       this.left -= dt;
+      // A room card waiting cuts a find / certificate / fossil card short once it has been up
+      // ROOM_CUT_S, so the room's card lands while the miner is still in the room (QA R3-12).
+      if (this.cur && this.cur.kind !== 'room' && this.queue.length > 0 && this.queue[0].kind === 'room') this.left = Math.min(this.left, ROOM_CUT_S - this.up);
       if (this.left <= 0) {
         // brief gap so the slide-out reads before the next card slides in
         this.vis.set(false);

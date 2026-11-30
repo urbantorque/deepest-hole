@@ -40,6 +40,13 @@ import { CONTENT, CONTENT_KINDS } from './mesher';
 import { GAS_PORE, LIN_CRYSTAL, LIN_RARITY, hexToLinear } from './palette';
 
 const CAPS = [1024, 64, 64, 384, 32, 32, 48, 48, 16, 192];
+
+/** Flag the first `instances` items of an instanced attribute for upload (QA R3-02). */
+function uploadFirst(a: { itemSize: number; clearUpdateRanges(): void; addUpdateRange(start: number, count: number): void; needsUpdate: boolean }, instances: number): void {
+  a.clearUpdateRanges();
+  a.addUpdateRange(0, instances * a.itemSize);
+  a.needsUpdate = true;
+}
 const GEM_COUNT = [1, 2, 2, 3, 3, 3, 3];
 const GEM_SIZE = [0.12, 0.14, 0.16, 0.18, 0.205, 0.225, 0.24];
 const GEM_GLOW = [0.12, 0.18, 0.28, 0.38, 0.5, 0.62, 0.62];
@@ -209,12 +216,18 @@ export class ContentLayer {
     let total = 0;
     for (let k = 0; k < CONTENT_KINDS; k++) {
       const m = this.meshes[k];
-      m.count = counts[k];
-      m.visible = counts[k] > 0;
-      m.instanceMatrix.needsUpdate = true;
-      if (m.instanceColor) m.instanceColor.needsUpdate = true;
-      this.fx[k].needsUpdate = true;
-      total += counts[k];
+      const n = counts[k];
+      m.count = n;
+      m.visible = n > 0;
+      // QA R3-02: upload only the instances in use, not the whole capacity (~160 KB of instance
+      // data on every refresh, i.e. on every block broken). Ranges always start at 0 and cover the
+      // whole used part, so replacing a range that is still waiting loses nothing.
+      if (n > 0) {
+        uploadFirst(m.instanceMatrix, n);
+        if (m.instanceColor) uploadFirst(m.instanceColor, n);
+        uploadFirst(this.fx[k], n);
+      }
+      total += n;
     }
     this.instances = total;
     return true;

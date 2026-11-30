@@ -7,13 +7,22 @@
  *    Lines that arrive inside the gap wait in a small queue; milestone triggers (content table
  *    `milestone: true`) jump ahead of normal ones (the gap stays strict). Stale queued lines
  *    expire (a "nice Legendary" 40 s later would be odd) or are dropped once they no longer fit
- *    (QA R1-05): an event line after its event ended, "ten metres" once the field is past 15 m,
- *    a layer line once the miner left that layer. One-off moment lines (content table
- *    `moment: true`: first sell, a payoff, Gerald...) are dropped once they would play more than
- *    INSPECTOR_TUNING.momentTtlS (8 s) late, and surface lines (`surfaceOnly`: first sell, first
- *    purchase) as soon as the miner has left the lawn (QA R2-07). The first-dig opener is exempt.
+ *    (QA R1-05): an event line after its event ended, a layer line once the miner left that
+ *    layer. One-off moment lines (content table `moment: true`: a payoff, Gerald...) are dropped
+ *    once they would play more than INSPECTOR_TUNING.momentTtlS (8 s) late (QA R2-07); the
+ *    first-dig opener is exempt. `dropOnRide` lines (backpack full) are dropped for good once a
+ *    lift ride starts (QA R3-15).
  *    The queue is checked for stale lines at 4 Hz, when a line is queued and right before a
  *    queued line is spoken, never on every step (QA R1-11).
+ *  - The 10 m line (QA R3-06): reached ~8 s into the gap after the first-dig line, it is a
+ *    milestone that waits out that gap. It has no time limit; it is dropped once the field passes
+ *    INSPECTOR_TUNING.depth10UntilM (30 m) or at the miner's first return to the surface. On a
+ *    fresh field the rival lines (overtook / overtaken) wait behind it until it has been said or
+ *    dropped, so the first overtake line never takes its slot.
+ *  - First sell and first purchase (QA R3-06): both happen in the hub, where game time (so the
+ *    bubble's gap) stands still. Their lines (content table `hub: true`) are claimed at that moment
+ *    and shown in the hub's Inspector strip ('inspector:hub'), like discovery-card lines: they
+ *    never wait for or use the 20 s gap, still count as spoken, and stay once ever (saved flags).
  *  - Discovery cards carry the Inspector's reaction (QA R2-07, R2-08; DECISIONS "Inspector lines
  *    on discovery cards"): a Weird Find's one-off line (insp.find.<key>, or the duplicates' pool)
  *    and a Buried Room's line (insp.room.<key>.<n>) are claimed by the card through cardLine()
@@ -57,8 +66,11 @@ export const INSPECTOR_TUNING = {
   nearLineEveryS: BALANCE.inspector.nearLineEveryS,
   /** A record line only once the previous record is at least this deep (the first trip beats 0 m). */
   recordLineMinPrevM: BALANCE.inspector.recordLineMinPrevM,
-  /** A queued "10 m" line is dropped once the field is this many metres past 10 m (QA R1-05). */
-  depthLineSlackM: 5,
+  /**
+   * A queued "10 m" line is dropped once the field is deeper than this (QA R1-05; 15 m until QA
+   * R3-06, when it went stale inside the first-dig line's gap in every first session).
+   */
+  depth10UntilM: 30,
   /** A queued line about a world row (trigger() with a row) is dropped once the miner is this far from it. */
   roomLineMaxRows: 10,
   /**
@@ -188,6 +200,12 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
   /** Fresh hole at boot: hold every other line until the first-dig line has opened the session. */
   let openerPending = ctx.state.fieldMaxDepth < 10;
   let depth10Done = false;
+  /**
+   * Fresh field: the 10 m line can still come (not said, not dropped, no surface return yet).
+   * Rival lines wait behind it meanwhile (QA R3-06). Only with a 10 m line in the table.
+   */
+  const hasDepth10 = table.has('depth10');
+  let depth10Open = hasDepth10 && ctx.state.fieldMaxDepth < 10;
   let recordDoneThisTrip = false;
   let lastActivity = Number.NaN;
   let idleArmed = true;
@@ -269,7 +287,13 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     return -1;
   }
 
+  /** Rival lines wait while a fresh field's 10 m line can still come (QA R3-06). */
+  function heldBack(trigger: string): boolean {
+    return depth10Open && (trigger === 'overtook' || trigger === 'overtaken');
+  }
+
   function speak(trigger: string, milestone: boolean, params: Record<string, string | number> | undefined): boolean {
+    if (trigger === 'depth10') depth10Open = false; // said, or nothing left to say: rivals go on
     if (candidates(trigger) === 0) return false;
     const key = pick(trigger, preferredVariant(trigger));
     spoken.add(key);
@@ -291,11 +315,11 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
    */
   function isStale(trigger: string, row: number): boolean {
     const p = ctx.player;
-    if (trigger === 'depth10') return ctx.state.fieldMaxDepth > 10 + T.depthLineSlackM;
-    // A surface line (first sell, first purchase) never plays once the miner has left the lawn
-    // (QA R2-07: "Money for dirt" used to land underground, on the ride down).
+    // "Ten metres" waits out the first-dig line's gap; past 30 m or back on the lawn it is old news (QA R3-06).
+    if (trigger === 'depth10') return ctx.state.fieldMaxDepth > T.depth10UntilM || (!!p && p.atSurface);
+    // "Backpack's full" is about the dig in progress: not once the lift is on its way (QA R3-15).
     const def = table.get(trigger);
-    if (def && def.surfaceOnly) return !!p && (!p.atSurface || p.lift.state !== 'none');
+    if (def && def.dropOnRide) return !!p && p.lift.state !== 'none';
     const ev = eventOf.get(trigger);
     if (ev !== undefined) return !!ctx.events && !ctx.events.isActive(ev);
     const layer = layerOf.get(trigger);
@@ -339,6 +363,7 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
       }
       if (!victim || rankOf(victim) > rank) return;
       slot = victim;
+      if (slot.trigger === 'depth10' && trigger !== 'depth10') depth10Open = false;
     }
     slot.used = true;
     slot.trigger = trigger;
@@ -357,6 +382,15 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
   }
 
   /**
+   * True while a queued line could be spoken now. Rival lines held behind a fresh field's 10 m line
+   * do not count, so a free gap with only those waiting is not swept every step (QA R1-11).
+   */
+  function anySpeakable(): boolean {
+    for (let i = 0; i < queue.length; i++) if (queue[i].used && !heldBack(queue[i].trigger)) return true;
+    return false;
+  }
+
+  /**
    * Drop expired queued lines, and with withStale also the ones that no longer fit the moment.
    * Staleness is judged only right before the queue speaks (and while the opener waits): a layer or
    * room line that is stale for a moment (a quick surface trip inside the gap) still plays once the
@@ -367,8 +401,23 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     for (let i = 0; i < queue.length; i++) {
       const q = queue[i];
       if (!q.used) continue;
-      const ttl = q.moment ? T.momentTtlS : q.milestone ? T.milestoneTtlS : T.normalTtlS;
-      if (t - q.atS > ttl || (withStale && isStale(q.trigger, q.row))) q.used = false;
+      // The 10 m line has no time limit: only its own stale rule drops it (QA R3-06).
+      const ttl = q.trigger === 'depth10' ? Number.POSITIVE_INFINITY : q.moment ? T.momentTtlS : q.milestone ? T.milestoneTtlS : T.normalTtlS;
+      if (t - q.atS > ttl || (withStale && isStale(q.trigger, q.row))) drop(q);
+    }
+  }
+
+  function drop(q: Pending): void {
+    q.used = false;
+    if (q.trigger === 'depth10') depth10Open = false;
+  }
+
+  /** Drop queued lines for good (a ride started: backpack full; back on the lawn: 10 m). */
+  function dropQueued(trigger: string | null, onRide: boolean): void {
+    for (let i = 0; i < queue.length; i++) {
+      const q = queue[i];
+      if (!q.used) continue;
+      if (q.trigger === trigger || (onRide && table.get(q.trigger)?.dropOnRide === true)) drop(q);
     }
   }
 
@@ -377,7 +426,7 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     let best: Pending | null = null;
     for (let i = 0; i < queue.length; i++) {
       const q = queue[i];
-      if (!q.used) continue;
+      if (!q.used || heldBack(q.trigger)) continue;
       if (!best) {
         best = q;
         continue;
@@ -397,8 +446,44 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     // The Gerald reveal (SPEC §12, said once per save) never waits behind the line gap: queued, the
     // 8 s moment TTL could drop it for good after a knock line (lead review of QA R2-07).
     const urgent = trigger === 'gerald.reveal';
-    if ((canSpeak() || urgent) && (!openerPending || trigger === 'firstDig')) return speak(trigger, milestone, params);
+    if ((canSpeak() || urgent) && (!openerPending || trigger === 'firstDig') && !heldBack(trigger)) return speak(trigger, milestone, params);
     enqueue(trigger, milestone, isOneOffFind(trigger), params, row);
+    return false;
+  }
+
+  /** Is this trigger waiting in the queue? */
+  function queued(trigger: string): boolean {
+    for (let i = 0; i < queue.length; i++) if (queue[i].used && queue[i].trigger === trigger) return true;
+    return false;
+  }
+
+  // ---- hub strip lines (QA R3-06) ------------------------------------------------------------
+  const hubEv: GameEvents['inspector:hub'] = { key: '', trigger: '' };
+  /**
+   * First sell / first purchase: the line is claimed now for the hub's Inspector strip (marked as
+   * spoken, no repeats) and announced on 'inspector:hub'. It never touches the bubble's gap or queue.
+   */
+  function hubLine(trigger: string): void {
+    if (muted || candidates(trigger) === 0) return;
+    const key = pick(trigger, preferredVariant(trigger));
+    spoken.add(key);
+    hubEv.key = key;
+    hubEv.trigger = trigger;
+    ctx.bus.emit('inspector:hub', hubEv);
+  }
+
+  /** Is (x, y) inside a Buried Room's footprint? (Room loot is taken on entry: QA R3-10.) */
+  function inRoom(x: number, y: number): boolean {
+    let rooms: ReturnType<Ctx['world']['rooms']>;
+    try {
+      rooms = ctx.world.rooms();
+    } catch {
+      return false;
+    }
+    for (let i = 0; i < rooms.length; i++) {
+      const r = rooms[i];
+      if (x >= r.x0 && x < r.x0 + r.w && y >= r.y0 && y < r.y0 + r.h) return true;
+    }
     return false;
   }
 
@@ -469,6 +554,8 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
       depth10Done = true;
       // fieldMaxDepth is updated after this event: below 10 means this is the first time here.
       if (st.fieldMaxDepth < 10) fire('depth10');
+      // Spoken at once, or nothing left to say: the rival lines need not wait (QA R3-06).
+      if (!queued('depth10')) depth10Open = false;
     }
   });
   // Nervous Gerald lines "now and then" on the knocking (slow rhythm from 500 m, synced from 900 m).
@@ -495,26 +582,38 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     recordDoneThisTrip = false;
   });
   // Once-ever beats are remembered in state.hints (saved string flags, namespaced 'insp.').
+  // Both happen in the hub: their lines go to its Inspector strip, not the bubble (QA R3-06).
   bus.on('sell', (p) => {
     const h = ctx.state.hints;
     if (p.amount <= 0 || h['insp.firstSell']) return;
     h['insp.firstSell'] = true;
-    fire('firstSell');
+    hubLine('firstSell');
   });
   bus.on('purchase', () => {
     const h = ctx.state.hints;
     if (h['insp.firstPurchase']) return;
     h['insp.firstPurchase'] = true;
-    fire('firstPurchase');
+    hubLine('firstPurchase');
   });
   bus.on('backpack:full', () => fire('backpackFull'));
   bus.on('lift:rideStart', (p) => {
+    // "Backpack's full" no longer fits once the lift is on its way (QA R3-15).
+    dropQueued(null, true);
     if (p.dir === 'up' && p.durationS > B.lift.skipRideMinS) fire('lift.ride');
+  });
+  // Back on the lawn: a queued "ten metres" is old news, and the rival lines stop waiting (QA R3-06).
+  bus.on('lift:arrived', (p) => {
+    if (p.where !== 'surface') return;
+    dropQueued('depth10', false);
+    depth10Open = false;
   });
   bus.on('offline:earnings', (p) => {
     if (p.coins > 0) fire('welcomeBack');
   });
-  bus.on('egg:found', () => fire('eggFound'));
+  // The Dino Nest's egg is taken on entry and its room card already speaks about it (QA R3-10).
+  bus.on('egg:found', (p) => {
+    if (!inRoom(p.x, p.y)) fire('eggFound');
+  });
   bus.on('layer:entered', (p) => {
     if (p.first && p.layer > 0) fire('layer.' + LAYER_KEYS[p.layer]);
   });
@@ -588,6 +687,7 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     // A fresh field: its first dig and first 10 m get their lines again (firstDig variant 3 fits).
     firstDigDone = false;
     depth10Done = false;
+    depth10Open = hasDepth10 && ctx.state.fieldMaxDepth < 10;
     fire('rebirth', true);
   });
   bus.on('pet:hatched', () => fire('hatch'));
@@ -646,6 +746,8 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
       }
       // The opener only waits for a fresh hole's first dig (a teleport past 10 m ends the wait).
       if (openerPending && (firstDigDone || ctx.state.fieldMaxDepth >= 10)) openerPending = false;
+      // Past 30 m the 10 m line is gone for this field: rival lines stop waiting for it (QA R3-06).
+      if (depth10Open && ctx.state.fieldMaxDepth > T.depth10UntilM) depth10Open = false;
       // Periodic sweep of stale / expired lines (4 Hz, not every step: QA R1-11).
       if (dt > 0) expireAcc += dt;
       if (expireAcc >= T.expireEveryS) {
@@ -653,7 +755,7 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
         if (expireAcc >= T.expireEveryS) expireAcc = 0; // a long step: no backlog of sweeps
         if (anyQueued()) expire(openerPending);
       }
-      if (!canSpeak() || openerPending || !anyQueued()) return;
+      if (!canSpeak() || openerPending || !anySpeakable()) return;
       // About to speak from the queue: drop what no longer fits first.
       expire(true);
       // Find lines first, then milestones, then the oldest; a line with no variants left is skipped.

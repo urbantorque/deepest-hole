@@ -164,6 +164,16 @@ describe('Lane D: FTUE hints show once ever (SPEC §13)', () => {
     expect(ftue.isActive('sideways')).toBe(true);
   });
 
+  it('sideways hint shows before the first sell once the miner has left the spawn column early (QA R3-01, EARLY-D)', () => {
+    const { ftue } = setup({ dig: true });
+    // On the spawn column: still waits for the sale.
+    step(ftue, input({ atSurface: false, oreBeside: true, soldOnce: false, offSpawnEarly: false }), 3);
+    expect(ftue.isActive('sideways')).toBe(false);
+    // One column over at 2 m with column 25's ore beside him: the tip points him back at it.
+    step(ftue, input({ atSurface: false, oreBeside: true, soldOnce: false, offSpawnEarly: true }), 0.2);
+    expect(ftue.isActive('sideways')).toBe(true);
+  });
+
   it('the float hint waits until the Void mechanic hint has gone (QA R1-13)', () => {
     const { ftue } = setup({ dig: true });
     step(ftue, input({ atSurface: false, inVoid: true, mechHint: true }), 5);

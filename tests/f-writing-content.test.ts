@@ -330,13 +330,24 @@ function countIn(values: readonly string[], re: RegExp): number {
 }
 
 describe('Lane F writing: QA round 1 fixes (QA_REPORT.md, Writing)', () => {
-  it('every one-off find line names its find, so it reads right after the card has gone (R1-12)', () => {
+  it('one-off find lines do not repeat the card’s title, which sits right above them (R3-07; reverses R1-12)', () => {
+    // Since round 2 the line is shown inside the find's card, under its name and description, so
+    // opening on the name ("Car keys. …") says it twice. The SPEC seed duck line and two deliberate
+    // callbacks (the stone duck, the boss's clipboard) keep the name.
+    const KEEP_NAME = new Set(['rubberDuck', 'stoneDuck', 'headInspectorClipboard']);
+    expect(enContent['insp.find.rubberDuck']).toBe(SEED_LINES['insp.find.rubberDuck']);
     for (const f of FINDS) {
       const line = enContent['insp.find.' + f.key];
       expect(line, f.key).toBeTruthy();
-      const nameWords = wordList(enContent[`find.${f.key}.name`]).filter((w) => w.length >= 3 && !NAME_STOP.has(w));
-      const lineWords = new Set(wordList(line));
-      expect(nameWords.some((w) => lineWords.has(w)), `${f.key}: "${line}" never names "${enContent[`find.${f.key}.name`]}"`).toBe(true);
+      if (KEEP_NAME.has(f.key)) continue;
+      const name = enContent[`find.${f.key}.name`];
+      // The name's words without articles or years: "Time Capsule (1997)" -> time capsule.
+      const nameWords = wordList(name).filter((w) => !NAME_STOP.has(w) && !['a', 'an', 'in', 'of', 'to'].includes(w) && !/^\d+$/.test(w));
+      const head = nameWords[nameWords.length - 1];
+      const lineWords = wordList(line);
+      // Neither its head noun ("keys", "sock", "door") nor the whole name.
+      expect(lineWords.includes(head), `${f.key}: "${line}" repeats “${name}”`).toBe(false);
+      expect(lineWords.join(' ').includes(nameWords.join(' ')), `${f.key}: "${line}" repeats “${name}”`).toBe(false);
     }
   });
 
@@ -480,6 +491,19 @@ describe('Lane F writing: house style and CONTENT.md', () => {
       expect((s.match(/\{/g) ?? []).length, k).toBe((s.match(/\}/g) ?? []).length);
       expect(AD_WORDS.test(s), `${k}: "${s}"`).toBe(false);
     }
+  });
+
+  it('PEGI 12 (CrazyGames: the game must be PEGI 12 compliant; SPEC §10.1, §11.3): no swearing, gore, drugs, gambling, insults or brands', () => {
+    const BANNED: [string, RegExp][] = [
+      ['bad language', /\b(damn\w*|hell|bloody|crap\w*|shit\w*|piss\w*|bastard\w*|arse\w*|ass|asses|bitch\w*|fuck\w*|bugger\w*|sod|wtf)\b/i],
+      ['gore and weapons', /\b(blood\w*|gore|gory|kill\w*|murder\w*|corpses?|guns?|shoot\w*|stab\w*|knif(e|es)|knives|weapons?|bombs?|suicide)\b/i],
+      ['drugs, alcohol and tobacco', /\b(beers?|wines?|vodka|whiske?y|drunk\w*|alcohol\w*|booze\w*|pints?|cigar\w*|smok(e|es|ed|ing)|drugs?|weed|stoned)\b/i],
+      ['gambling', /\b(casinos?|gambl\w*|bet|bets|betting|poker|jackpots?|lotter(y|ies))\b/i],
+      ['sexual content', /\b(sex\w*|naked|nude)\b/i],
+      ['insults (never mean to the player)', /\b(stupid|idiot\w*|dumb|loser\w*)\b/i],
+      ['real brands', /\b(lego|coca|cola|pepsi|iphone|nokia|nintendo|playstation|xbox|mcdonald\w*|disney|minecraft|roblox|fortnite|tesla)\b/i],
+    ];
+    for (const [k, s] of Object.entries(en)) for (const [what, re] of BANNED) expect(re.test(s), `${k} (${what}): "${s}"`).toBe(false);
   });
 
   it('CONTENT.md matches the code exactly (regenerate: node tools/run-ts.mjs src/content/writeDoc.ts)', () => {

@@ -25,6 +25,7 @@ import type { Ctx } from '../core/context';
 import type { GameEvents } from '../core/events';
 import { layerOfRow } from '../core/field';
 import { SPECIAL } from '../core/ids';
+import { IDLE_AUDIO, idleMeter, idleNow } from '../render/idle';
 import { Drone } from './ambient';
 import { BAKED, BREAK_VARIANTS, HIT_VARIANTS, SELL_MAX, SELL_MIN, SHOWER_MAX, SHOWER_MIN, type BakedRef } from './baked';
 import { SoundBank, defaultOfflineFactory, type OfflineFactory } from './bank';
@@ -254,8 +255,12 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
     if (!bakeAllowed()) return;
     // Building a recipe costs about what playing it live did: bake while the idle period has room,
     // and at least one when the scheduler timed out (a page that is never idle still gets there).
+    const t0 = idleNow();
+    const before = bank.pending;
     if (deadline.didTimeout) bank.pump();
     else while (bank.pending > 0 && deadline.timeRemaining() > 4) bank.pump();
+    // Perf probe (QA R3-02): idle work is outside the frame timings.
+    if (bank.pending !== before) idleMeter.record(IDLE_AUDIO, idleNow() - t0);
   }
 
   /** Per frame: start pending bakes from idle time (or every few frames without an idle scheduler). */
@@ -430,10 +435,15 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
     sfx.caveIn(engine, p.guard);
   });
 
-  bus.on('event:start', (p) => {
+  function eventSting(kind: 'goldRush' | 'crystalRain' | 'wormMigration'): void {
     if (!gate(G.event, 1)) return;
-    const i = p.kind === 'goldRush' ? 0 : p.kind === 'crystalRain' ? 1 : 2;
-    if (baked(BAKED.event[i], 0, 1, 1) === undefined) sfx.eventSting(engine, p.kind);
+    const i = kind === 'goldRush' ? 0 : kind === 'crystalRain' ? 1 : 2;
+    if (baked(BAKED.event[i], 0, 1, 1) === undefined) sfx.eventSting(engine, kind);
+  }
+
+  // The Worm Migration sting goes with her banner, when her pass starts (QA R3-05).
+  bus.on('event:start', (p) => {
+    if (p.kind !== 'wormMigration') eventSting(p.kind);
   });
 
   bus.on('layer:entered', (p) => {
@@ -535,6 +545,7 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
   });
 
   bus.on('wendy:start', (p) => {
+    eventSting('wormMigration');
     let vol = 1;
     const pl = ctx.player;
     if (pl && !pl.atSurface) {

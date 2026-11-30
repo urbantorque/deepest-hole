@@ -37,7 +37,7 @@ When: first `block:broken` with cause dig (variant 3 suits a fresh field after r
 
 ### `depth10` (milestone)
 
-When: first time `depth:changed` reaches 10 m.
+When: first time `depth:changed` reaches 10 m (queued, it waits until 30 m or the first ride up: QA R3-06).
 
 | # | Line |
 |---|---|
@@ -47,7 +47,7 @@ When: first time `depth:changed` reaches 10 m.
 
 ### `firstSell` (milestone)
 
-When: first `sell` with amount > 0.
+When: first `sell` with amount > 0 (hub strip).
 
 | # | Line |
 |---|---|
@@ -57,7 +57,7 @@ When: first `sell` with amount > 0.
 
 ### `firstPurchase`
 
-When: first `purchase` of any kind.
+When: first `purchase` of any kind (hub strip).
 
 | # | Line |
 |---|---|
@@ -67,7 +67,7 @@ When: first `purchase` of any kind.
 
 ### `backpackFull`
 
-When: `backpack:full`.
+When: `backpack:full` (never once the lift is on its way).
 
 | # | Line |
 |---|---|
@@ -317,7 +317,7 @@ When: duplicates only: `find:found` with duplicate true (every find has its own 
 
 | # | Line |
 |---|---|
-| 0 | We’ve got one of these. The Museum says no. Have some coins. |
+| 0 | Another one? The first one’s doing very well on its plinth. |
 | 1 | Déjà vu. Didn’t we dig this up in the last field? |
 | 2 | Another one of those. I still don’t know what it is. |
 | 3 | No room on the plinth for two. They’d only argue. |
@@ -349,13 +349,13 @@ When: `fossil:setComplete`.
 
 ### `eggFound`
 
-When: `egg:found` (a Fossil Egg dug out of the rock).
+When: `egg:found` outside a Buried Room (a Fossil Egg dug out of the rock; the Dino Nest card speaks for its own egg: QA R3-10).
 
 | # | Line |
 |---|---|
-| 0 | An egg. In solid rock. I’m not asking how. |
+| 0 | An egg. Down here. I’m not asking how. |
 | 1 | A fossil egg! Pop it in your pocket. Gently. It’s an antique. |
-| 2 | Egg found. Keep it warm. Well, warmer than rock. |
+| 2 | Egg found. Keep it warm. Not Magma warm, though. |
 
 ### `hatch`
 
@@ -489,7 +489,7 @@ When: `gerald:knock` synced false (from 500 m), now and then.
 
 | # | Line |
 |---|---|
-| 0 | Hear that knocking? No you didn’t. Keep digging. |
+| 0 | Hear that knocking? No, you didn’t. Keep digging. |
 | 1 | That knocking is just the pipes. There are no pipes. |
 | 2 | Probably rocks settling. Rocks do that. Rhythmically. |
 | 3 | I’m sure the knocking is nothing. I’ve written ‘nothing’ in capitals. |
@@ -546,49 +546,49 @@ When: 60 s without input while underground (variant 7 is the pet-free twin of th
 
 ## 2. One-off Weird Find lines
 
-Keys: `insp.find.<findKey>`. Said once, the first time that find is dug up, inside the find’s card (the Inspector’s reaction, shown with the card, never in the speech bubble). Each line names its find and never repeats the card’s joke, which sits right above it. Duplicates use the generic `find` trigger above, and room cards use their `room.*` trigger.
+Keys: `insp.find.<findKey>`. Said once, the first time that find is dug up, inside the find’s card (the Inspector’s reaction, shown with the card, never in the speech bubble). The card’s name and joke sit right above the line, so it never repeats either: no line opens on the find’s name (only the Rubber Duck’s SPEC line, the Stone Duck and the boss’s clipboard name theirs, on purpose). Duplicates use the generic `find` trigger above, and room cards use their `room.*` trigger.
 
 | Find | Line |
 |---|---|
 | Rubber Duck | A rubber duck. Filing it under ‘why’. |
-| Car Keys | Car keys. I’ll hand them in. Lost property is my second-favourite form. |
-| Half a Sandwich | Half a sandwich. Don’t eat that. I’m not filling in that form. |
-| Single Sock | One sock. I’ll file it with the others. I have a whole drawer. |
-| Old Phone | An old phone. If it rings, I’m not here. |
-| Garden Gnome | A gnome. Put him back up top. He’ll only try again. |
-| Message in a Bottle | A message in a bottle. Not from me. I’d have used a form. |
-| Treasure Map | A treasure map. Finally, some paperwork I actually approve of. |
-| Time Capsule (1997) | A time capsule. I’ve read the opinions. They haven’t aged well. |
-| Dinosaur Toothbrush | A dinosaur toothbrush. Better bristles than mine. Let’s move on. |
-| Tiny Door | A tiny door. I’ve slid a tiny form under it. |
-| A Ladder | A ladder. I’m not saying anything. I’m writing it down, though. |
-| Snow Globe | A snow globe. Don’t shake it. Tiny you is busy. |
-| Lava Lamp | A lava lamp. I had one of those. Then I grew up. Briefly. |
-| Sign Reading ‘BOTTOM’ | A sign saying ‘bottom’. Someone gave up here. Amateurs. Keep going. |
-| TV Remote | A TV remote. Up top, a whole family just stopped arguing. |
-| One Jigsaw Piece | A jigsaw piece. I’ll add it to my other unfinished projects. |
-| One Wellington Boot | One welly boot. Clay’s keeping the other as a deposit. |
-| Pocket Calculator | A calculator! I’ll use it for your grade. I’d been using fingers. |
-| A Kite | A kite. I’d fly it, but the forecast down here is ‘ceiling’. |
+| Car Keys | I’ll hand them in. Lost property is my second-favourite form. |
+| Half a Sandwich | Bag it. Label it. We never speak of this again. |
+| Single Sock | I’ll file it with the others. I have a whole drawer. |
+| Old Phone | If it rings, I’m not here. |
+| Garden Gnome | Put him back up top. He’ll only try again. |
+| Message in a Bottle | Not from me. I’d have used a form. |
+| Treasure Map | Finally, some paperwork I actually approve of. |
+| Time Capsule (1997) | I’ve read the opinions. They haven’t aged well. |
+| Dinosaur Toothbrush | Better bristles than mine. Let’s move on. |
+| Tiny Door | I’ve slid a tiny form under it. |
+| A Ladder | I’m not saying anything. I’m writing it down, though. |
+| Snow Globe | Don’t shake it. Tiny you is busy. |
+| Lava Lamp | I had one of those. Then I grew up. Briefly. |
+| Sign Reading ‘BOTTOM’ | Someone gave up here. Amateurs. Keep going. |
+| TV Remote | Up top, a whole family just stopped arguing. |
+| One Jigsaw Piece | I’ll add it to my other unfinished projects. |
+| One Wellington Boot | Clay’s keeping the other one as a deposit. |
+| Pocket Calculator | I’ll use it for your grade. I’d been using my fingers. |
+| A Kite | I’d fly it, but the forecast down here is ‘ceiling’. |
 | Stone Duck | Another duck. Stone, this time. Filing it under ‘why, historically’. |
-| Sundial | A sundial. Without the sun, it’s just a very confident plate. |
-| Bowling Ball | A bowling ball. Strike. Well, you struck it. That counts. |
-| Cave Painting | A cave painting. I’d frame it, but it’s attached to a cave. |
-| Runner-Up Trophy | A runner-up trophy. I’ve got one. Best Clipboard, 1981. We don’t discuss it. |
-| Overdue Library Book | An overdue library book. Not my department. Different stamp entirely. |
-| Ancient Complaint | An ancient complaint. Same handwriting as my neighbour. Probably a coincidence. |
-| Giant’s Tooth | A giant’s tooth. No fillings. Whoever lost it was very good at flossing. |
-| Tuning Fork | A tuning fork. Don’t tap it near the crystals. They get competitive. |
-| Tiny Bow Tie | A bow tie. Finally, someone dressed for an inspection. |
-| Crystal Ball | A crystal ball. I asked about my promotion. It went very cloudy. |
-| Disco Ball | A disco ball. No dancing. This is a place of work. |
-| Thermometer | A thermometer. It’s not wrong. Drink some water. |
-| Fire Extinguisher | A fire extinguisher. Against all this? I admire the optimism. |
-| Ice Cube | An ice cube. In Magma. I’m not even writing that down. |
-| Enormous Alarm Clock | An alarm clock. A big one. Whoever owns it sleeps very, very heavily. |
-| Gravity Manual | A gravity manual. Page two says ‘see page one’. Typical. |
-| Pocket Black Hole | A black hole. Technically, I should inspect it. I won’t. |
-| Application for a Universe | An application for a universe. Pending. Same as my holiday request. |
+| Sundial | Without the sun, it’s just a very confident plate. |
+| Bowling Ball | Strike. Well, you struck it. That counts. |
+| Cave Painting | I’d frame it, but it’s attached to a cave. |
+| Runner-Up Trophy | I’ve got one. Best Clipboard, 1981. We don’t discuss it. |
+| Overdue Library Book | Not my department. Different stamp entirely. |
+| Ancient Complaint | Same handwriting as my neighbour. Probably a coincidence. |
+| Giant’s Tooth | No fillings. Whoever lost it was very good at flossing. |
+| Tuning Fork | Don’t tap it near the crystals. They get competitive. |
+| Tiny Bow Tie | Finally, someone dressed for an inspection. |
+| Crystal Ball | I asked about my promotion. It went very cloudy. |
+| Disco Ball | No dancing. This is a place of work. |
+| Thermometer | It’s not wrong. Drink some water. |
+| Fire Extinguisher | I’ve ticked ‘fire safety’. Magma inspection complete. |
+| Ice Cube | Pop it in my flask, would you? Long shift. |
+| Enormous Alarm Clock | Whoever owns it sleeps very, very heavily. |
+| Gravity Manual | Page two says ‘see page one’. Typical. |
+| Pocket Black Hole | Technically, I should inspect it. I won’t. |
+| Application for a Universe | Unsigned. I’ll send it back. Again. |
 | Head Inspector’s Clipboard | That’s my boss’s clipboard. ‘Promising’? He never says ‘promising’. |
 
 ## 3. Hole Grade verdicts

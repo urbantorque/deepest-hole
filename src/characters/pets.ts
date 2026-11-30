@@ -2,6 +2,11 @@
  * Lane F. Equipped pets in the world (SPEC §7 "pets do visible things"):
  *  - follow the miner in a little conga line along his recent path (a breadcrumb trail, so they
  *    stay inside the dug tunnel), bobbing; they sit at his feet while the lift rides;
+ *  - QA R3-09: where the trail runs straight up a shaft above him (digging down, waiting on a
+ *    block) they would sit on his head, so there (and on a straight trail below him, after a ride
+ *    up or a float) they sit at his feet instead, either side of him
+ *    (petTarget); in the lift they ride in the cage at his feet, carried with it (no lag above
+ *    him on the way down) and on the cage's plane underground. Sideways tunnels are unchanged;
  *  - one InstancedMesh per species model (<= 5 pets), size and sparkle by rarity, glowing
  *    material for Glow pets;
  *  - animate when their ability fires ('pet:ability'): Digger dives into the block and back,
@@ -15,12 +20,56 @@ import { InstancedMesh, Matrix4, Mesh, Quaternion, Vector3, type BufferGeometry,
 import type { Ctx } from '../core/context';
 import { RARITY_COLORS } from '../core/ids';
 import { SPECIES } from '../pets/species';
+import { LIFT_FACE_Z } from '../render/fx';
 import { buildGuardBall, buildPetModel, buildSnifferArrow } from './petModels';
 
 export const MAX_PETS = 5;
 const TRAIL = 160;
 const GAP = 0.58;
 const Z = 0.16;
+/**
+ * QA R3-09 seats at the miner's feet: in a shaft, ±side (+sideStep per extra pair, at most maxSide)
+ * cells either side of him, each extra pair a little further back (back); in the lift cage the
+ * seats are tighter (lift*) so the pets stay inside its bars (half-width 0.49).
+ */
+export const PET_SEAT = { side: 0.38, sideStep: 0.035, maxSide: 0.45, back: 0.07, liftSide: 0.28, liftStep: 0.06, liftMax: 0.4, feetY: 0.02 } as const;
+/**
+ * z of pets riding the lift underground: the cage and the miner run on the cut face there
+ * (LIFT_FACE_Z), so the pets sit on it too, as far in front of him as they are in a tunnel (Z vs
+ * his z 0): clear of the rock face (z 0.5) and inside the cage's bars.
+ */
+export const PET_LIFT_Z = LIFT_FACE_Z + Z;
+
+/** Which side of the miner seat `i` is on: pets alternate left and right (never cross him on a turn). */
+function seatSide(i: number): number {
+  return i % 2 === 0 ? -1 : 1;
+}
+
+/** Sideways offset of shaft seat `i` (cells). */
+export function shaftSeatX(i: number): number {
+  return seatSide(i) * Math.min(PET_SEAT.maxSide, PET_SEAT.side + PET_SEAT.sideStep * Math.floor(i / 2));
+}
+
+/** Sideways offset of lift seat `i` (cells). */
+export function liftSeatX(i: number): number {
+  return seatSide(i) * Math.min(PET_SEAT.liftMax, PET_SEAT.liftSide + PET_SEAT.liftStep * Math.floor(i / 2));
+}
+
+/**
+ * Where pet `i` stands, given the miner's feet (fx, fy) and its point (tx, ty) back along his trail
+ * (QA R3-09). w = how much the trail runs straight up (or down) from him: 0 for a sideways tunnel
+ * (the trail point is kept as it is), 1 for a shaft, where the pet takes a seat at his feet beside
+ * him instead of sitting on his head (or hanging below him after a ride up). Writes out.x/y/w.
+ */
+export function petTarget(i: number, fx: number, fy: number, tx: number, ty: number, out: { x: number; y: number; w: number }): void {
+  const up = Math.abs(ty - fy);
+  const side = Math.abs(tx - fx);
+  let w = (up - side) / (GAP * 0.5);
+  w = w < 0 ? 0 : w > 1 ? 1 : w;
+  out.w = w;
+  out.x = tx + (fx + shaftSeatX(i) - tx) * w;
+  out.y = ty + (fy + PET_SEAT.feetY - ty) * w;
+}
 /** Model scale by pet rarity (Common..Legendary). */
 export const PET_SCALE = [0.62, 0.68, 0.75, 0.84, 0.95];
 /** ?capture=1 hero shot (QA R1-20): pets sit beside the miner, larger and a little forward. */
@@ -71,6 +120,12 @@ export class PetFollowers {
   private len = 0;
   private lastX = Number.NaN;
   private lastY = Number.NaN;
+  /** The miner's feet last frame: pets ride along with his lift and his falls down a shaft (QA R3-09). */
+  private feetX = Number.NaN;
+  private feetY = Number.NaN;
+  /** Pets' z: their usual plane, or the lift cage's plane while riding underground (QA R3-09). */
+  private z = Z;
+  private readonly tgt = { x: 0, y: 0, w: 0 };
   private readonly slots: Slot[] = [];
   private t = 0;
   hidden = false;
@@ -254,6 +309,13 @@ export class PetFollowers {
       const m = this.meshes[i];
       if (m) m.count = 0;
     }
+    // Riding underground: the cage runs on the cut face, so the pets ride on its plane too.
+    const zWant = riding && fy < -1.5 ? PET_LIFT_Z : Z;
+    this.z += (zWant - this.z) * (1 - Math.exp(-10 * dt));
+    const moveX = Number.isNaN(this.feetX) || jump ? 0 : fx - this.feetX;
+    const moveY = Number.isNaN(this.feetY) || jump ? 0 : fy - this.feetY;
+    this.feetX = fx;
+    this.feetY = fy;
     const n = Math.min(MAX_PETS, pets.length);
     let sniffer: Slot | null = null;
     let ballSlot: Slot | null = null;
@@ -274,21 +336,32 @@ export class PetFollowers {
         snap = true;
       }
       s.rarity = pet.rarity;
-      // Target: a seat in the cage while riding, else a point back along the path.
+      // Target: a seat in the cage while riding, else a point back along the path (or, up a
+      // shaft, a seat at his feet: QA R3-09).
       let tx: number;
       let ty: number;
+      let seated = 0;
       if (riding) {
-        tx = fx + (i % 2 ? 1 : -1) * (0.28 + Math.floor(i / 2) * 0.12);
-        ty = fy + 0.02;
+        tx = fx + liftSeatX(i);
+        ty = fy + PET_SEAT.feetY;
+        seated = 1;
       } else {
         this.trailAt(fx, fy, GAP * (i + 1), facing);
-        tx = this.pt.x;
-        ty = this.pt.y;
+        petTarget(i, fx, fy, this.pt.x, this.pt.y, this.tgt);
+        tx = this.tgt.x;
+        ty = this.tgt.y;
+        seated = this.tgt.w;
       }
       if (snap) {
         s.x = tx;
         s.y = ty;
       } else {
+        // Seated pets move with him (the cage, a fall down the shaft), then settle into the seat,
+        // so they never trail above his head on the way down.
+        if (riding) {
+          s.x += moveX;
+          s.y += moveY;
+        } else if (seated > 0) s.y += moveY * seated;
         const ox = s.x;
         s.x += (tx - s.x) * k;
         s.y += (ty - s.y) * k;
@@ -359,7 +432,8 @@ export class PetFollowers {
           this.fx('sparkle', x, y + 0.3 * sc, RARITY_COLORS[s.rarity] ?? 0xffffff, s.rarity - 1);
         }
       }
-      let z = Z;
+      // Extra pairs at his feet sit a little further back (they share the two seats).
+      let z = this.z - PET_SEAT.back * Math.floor(i / 2) * seated;
       if (ctx.flags.capture) {
         x = fx + CAPTURE_PET.dx + i * CAPTURE_PET.step;
         y = fy;

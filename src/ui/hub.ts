@@ -5,11 +5,15 @@
  * size and style in every state, and "Ride down". Right: tabs Tools, Upgrades, Eggs, Pets, Museum,
  * Rebirth.
  * First visit: the shop opens on Tools with the Pickaxe highlighted (SPEC §13).
+ * Inspector strip (QA R3-06): the first sale and the first purchase happen here, where game time
+ * stands still, so their Inspector lines show in a strip above the tab pane at that moment
+ * ('inspector:hub' -> showLine), styled like a discovery card's strip, not in the speech bubble.
+ * Hidden it takes no space; shown, only the scrolling tab pane gets shorter (no button moves).
  */
 import { COOLDOWN } from '../core/state';
 import { Flag, NumSlot, Replay, TextSlot, Vis, add, button, h, icon, testid } from './dom';
 import {
-  ICON_BOOST, ICON_CLOSE, ICON_COIN, ICON_DOWN, ICON_MUSEUM, ICON_PAW, ICON_PICK, ICON_REBIRTH, ICON_UPGRADE, ICON_VIDEO, eggIcon,
+  ICON_BOOST, ICON_CLOSE, ICON_COIN, ICON_DOWN, ICON_MUSEUM, ICON_PAW, ICON_PICK, ICON_REBIRTH, ICON_UPGRADE, ICON_VIDEO, PORTRAIT_INSPECTOR, eggIcon,
 } from './icons';
 import { t } from './i18n';
 import { newPair, pairState, type CountUp } from './logic/core';
@@ -20,6 +24,7 @@ import { ToolsTab, UpgradesTab } from './panels/shopTabs';
 import { EggsTab, PetsTab } from './panels/petTabs';
 import { MuseumTab } from './panels/museumTab';
 import { RebirthTab } from './panels/rebirthTab';
+import { rideDownFromHub } from './panels/ride';
 
 export type TabId = 'tools' | 'upgrades' | 'eggs' | 'pets' | 'museum' | 'rebirth';
 export const TAB_IDS: readonly TabId[] = ['tools', 'upgrades', 'eggs', 'pets', 'museum', 'rebirth'];
@@ -38,6 +43,10 @@ export interface HubHooks {
   ftue: Ftue;
   pops: Popups;
 }
+
+/** Seconds an Inspector strip line stays up, and before a newer line may replace it (QA R3-06). */
+export const HUB_SAY_S = 6;
+export const HUB_SAY_MIN_S = 3;
 
 const TAB_ICON: Record<TabId, string> = {
   tools: ICON_PICK,
@@ -81,6 +90,12 @@ export class Hub {
   readonly tools: ToolsTab;
   private isOpen = false;
   private readonly pt = { x: 0, y: 0 };
+  /** The Inspector strip (QA R3-06): his line, how long it has been up, and one waiting line. */
+  private readonly sayTxt: TextSlot;
+  private readonly sayGone: Flag;
+  private sayLeft = 0;
+  private sayUp = 0;
+  private sayNext = '';
 
   constructor(
     private readonly kit: Kit,
@@ -189,7 +204,18 @@ export class Hub {
       hint.set(false);
       this.tabs.set(id, { btn: b, tab: null, hint, selected: new Flag(b, 'is-selected'), glow: new Flag(b, 'is-hint') });
     }
-    add(main, tabsEl, this.pane);
+    // The Inspector strip: his portrait, name and line, the discovery cards' look (QA R3-06).
+    const say = testid(h(doc, 'div', 'dh-card__say dh-hubsay dh-gone'), 'hub-inspector');
+    say.setAttribute('role', 'status');
+    say.setAttribute('aria-live', 'polite');
+    const sayBody = h(doc, 'div', 'dh-card__saybody');
+    const sayTxt = h(doc, 'span', 'dh-card__sayline');
+    add(sayBody, h(doc, 'span', 'dh-card__who', t('insp.name')), sayTxt);
+    add(say, icon(doc, PORTRAIT_INSPECTOR, 'dh-ico dh-card__face'), sayBody);
+    this.sayTxt = new TextSlot(sayTxt);
+    this.sayGone = new Flag(say, 'dh-gone');
+    this.sayGone.set(true);
+    add(main, tabsEl, say, this.pane);
     add(sheet, head, side, main);
 
     this.tools = new ToolsTab(kit, () => hooks.ftue.isActive('pickaxe'), () => hooks.ftue.onToolBought());
@@ -259,6 +285,40 @@ export class Hub {
   hide(): void {
     this.isOpen = false;
     this.vis.set(false);
+    // His line belongs to that visit: the next visit opens without it.
+    this.sayLeft = 0;
+    this.sayNext = '';
+    this.sayGone.set(true);
+  }
+
+  /**
+   * The Inspector's first-sell / first-purchase line, in the strip at once (QA R3-06). A line
+   * already up stays at least HUB_SAY_MIN_S; a newer one waits that long, then replaces it.
+   */
+  showLine(text: string): void {
+    if (!this.isOpen || !text) return;
+    if (this.sayLeft > 0 && this.sayUp < HUB_SAY_MIN_S) {
+      this.sayNext = text;
+      return;
+    }
+    this.startLine(text);
+  }
+
+  private startLine(text: string): void {
+    this.sayTxt.set(text);
+    this.sayGone.set(false);
+    this.sayLeft = HUB_SAY_S;
+    this.sayUp = 0;
+    this.sayNext = '';
+  }
+
+  /** Strip timers (seconds since the last pass, at the HUD rate). */
+  private tickLine(dt: number): void {
+    if (this.sayLeft <= 0 || !(dt > 0)) return;
+    this.sayUp += dt;
+    this.sayLeft -= dt;
+    if (this.sayNext && this.sayUp >= HUB_SAY_MIN_S) this.startLine(this.sayNext);
+    else if (this.sayLeft <= 0) this.sayGone.set(true);
   }
 
   // Every hub action ignores presses while an ad is pending or playing (QA R2-06): the spinner
@@ -317,12 +377,15 @@ export class Hub {
   private rideDown(): void {
     const ctx = this.kit.ctx;
     if (this.kit.busy?.() === true) return;
-    this.hooks.close();
-    ctx.player.rideDown();
+    // Closes the hub and rides down; a ride that will offer Skip keeps the SDK stopped from here
+    // (no sub-second gameplayStart/Stop pair, QA R3-20).
+    rideDownFromHub(ctx, () => this.hooks.close());
   }
 
-  update10(): void {
+  /** dt: seconds since the last HUD-rate pass (0 for an extra refresh after a click). */
+  update10(dt = 0): void {
     if (!this.isOpen) return;
+    this.tickLine(dt);
     const ctx = this.kit.ctx;
     const st = ctx.state;
     this.coins.set(this.hooks.coinCount.display());

@@ -18,6 +18,8 @@ import { CREWS } from '../src/rivals/crews';
 import { CURVE_D, CURVE_T, expectedDepth, expectedTime } from '../src/rivals/curve';
 import { nemesisBand } from '../src/rivals/nemesis';
 import { ADJACENT_RIVALS, RIVAL_TUNING, createRivals } from '../src/rivals/rivals';
+import { Board } from '../src/ui/board';
+import { fakeRoot } from '../src/ui/dev/fakeDom';
 
 const T = RIVAL_TUNING;
 
@@ -792,5 +794,57 @@ describe('rival shafts renderer', () => {
       }
     }
     expect(checked).toBeGreaterThan(1000);
+  });
+});
+
+/**
+ * QA R3-02: the World Depth Board's 10 Hz pass writes no DOM when nothing on it changed (no text,
+ * class, style or attribute writes), and only the changed row's depth when one crew moves.
+ */
+describe('World Depth Board: DOM writes only for what changed (QA R3-02)', () => {
+  it('a board tick with nothing new touches no DOM; one crew moving rewrites one depth', () => {
+    const { ctx, rivals } = rig();
+    ctx.rivals = rivals;
+    rivals.update(1 / 60);
+    const { doc, root } = fakeRoot(1280, 720);
+    const board = new Board(ctx, doc as unknown as Document, root as unknown as HTMLElement, false, () => {});
+    board.update();
+    board.update();
+    // Count every DOM write in the board's subtree from here on.
+    let writes = 0;
+    const log: string[] = [];
+    for (const el of root.walk()) {
+      const e = el as unknown as {
+        classList: { toggle: (...a: unknown[]) => unknown; add: (...a: unknown[]) => unknown; remove: (...a: unknown[]) => unknown };
+        style: { setProperty: (...a: unknown[]) => unknown };
+        setAttribute: (...a: unknown[]) => unknown;
+        textWrites: number;
+      };
+      for (const [obj, name] of [[e.classList, 'toggle'], [e.classList, 'add'], [e.classList, 'remove'], [e.style, 'setProperty'], [e, 'setAttribute']] as const) {
+        const o = obj as unknown as Record<string, (...a: unknown[]) => unknown>;
+        const f = o[name].bind(o);
+        o[name] = (...a: unknown[]) => {
+          writes++;
+          log.push(name + ':' + String(a[0]));
+          return f(...a);
+        };
+      }
+    }
+    const texts = () => {
+      let n = 0;
+      for (const el of root.walk()) n += el.textWrites;
+      return n;
+    };
+    const t0 = texts();
+    for (let i = 0; i < 20; i++) board.update();
+    expect(writes, log.join(', ')).toBe(0);
+    expect(texts()).toBe(t0);
+    // The leading crew digs one metre deeper (no rank changes): exactly one text write.
+    const r = ctx.state.rivals as unknown as { depths: number[] };
+    let lead = 0;
+    for (let i = 1; i < r.depths.length; i++) if (r.depths[i] > r.depths[lead]) lead = i;
+    r.depths[lead] = Math.floor(r.depths[lead]) + 1.2;
+    board.update();
+    expect(texts() - t0).toBe(1);
   });
 });

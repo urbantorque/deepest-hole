@@ -104,7 +104,7 @@ export function buildContentMarkdown(): string {
   push(
     '## 2. One-off Weird Find lines',
     '',
-    'Keys: `insp.find.<findKey>`. Said once, the first time that find is dug up, inside the find’s card (the Inspector’s reaction, shown with the card, never in the speech bubble). Each line names its find and never repeats the card’s joke, which sits right above it. Duplicates use the generic `find` trigger above, and room cards use their `room.*` trigger.',
+    'Keys: `insp.find.<findKey>`. Said once, the first time that find is dug up, inside the find’s card (the Inspector’s reaction, shown with the card, never in the speech bubble). The card’s name and joke sit right above the line, so it never repeats either: no line opens on the find’s name (only the Rubber Duck’s SPEC line, the Stone Duck and the boss’s clipboard name theirs, on purpose). Duplicates use the generic `find` trigger above, and room cards use their `room.*` trigger.',
     '',
     '| Find | Line |',
     '|---|---|',

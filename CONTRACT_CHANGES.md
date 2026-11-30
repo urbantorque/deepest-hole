@@ -140,3 +140,16 @@ Lanes append requests here; the lead applies them (SPEC §0.2 Phase 1). One entr
   - `rivals.offlineLeadFrac / offlineLeadM / offlineNoiseM / offlineMaxPassers / overtakeBonusCrewCooldownS / paceAnchorLagS` (Lane R, QA R2-13 / R2-14; added in Lane W's file with the lead's leave, checked by Lane W's reviewer).
 - Why: see DECISIONS.md "Phase 4 round 2".
 - Status: applied (lanes, Phase 4 round 2; checked by the lead)
+
+## Phase 4 round 3 (applied; all additive)
+- File: src/core/contracts.ts
+  - `GameplayApi.has?(reason)` and `holds?(reason)` (Lane A, QA R3-27 no save under the return card, R3-20 ride hold taken before the hub closes).
+  - `RenderApi.frameTimings` gains optional `chunksMs`, `contentsMs`, `particlesMs` (Lane R, QA R3-02 perf split).
+- File: src/core/events.ts
+  - `'inspector:hub': { key: string; trigger: string }` (Lane U, QA R3-06: first sell and first purchase lines in the hub strip).
+- File: src/config/balance.ts
+  - `rarity.toastMinByLayer` (Lane U, QA R3-31), `inspector.gradeStampS` / `gradeStampFadeS` (Lane U, QA R3-11).
+- File: src/ui/ui.ts (`UiInternals`, test only)
+  - `clearNews()`: drops queued and shown cards, banners, toasts and the caption; used by `__dh.clearNews()` in the e2e layer shots (lead, QA R3-26).
+- Why: see DECISIONS.md "Phase 4 round 3".
+- Status: applied (lanes, Phase 4 round 3; checked by the lead)

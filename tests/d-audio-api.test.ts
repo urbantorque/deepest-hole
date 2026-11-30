@@ -163,8 +163,11 @@ function allEvents(ctx: Ctx): [string, () => void][] {
   ];
 }
 
-/** Events that intentionally make no new sound of their own. */
-const SILENT = new Set<string>();
+/**
+ * Events that intentionally make no new sound of their own. The Worm Migration sting plays with
+ * her banner on 'wendy:start', when her pass really starts, not at the slot start (QA R3-05).
+ */
+const SILENT = new Set<string>(['event:start wormMigration']);
 
 describe('Lane D audio: no AudioContext (Node, old browsers)', () => {
   it('never throws, with default options and no window/document', () => {
@@ -354,7 +357,8 @@ describe('Lane D audio: sounds and voices', () => {
     r.fake.hasPanner = false;
     r.gestures.dispatchEvent(new Event('pointerdown'));
     expect(() => r.ctx.bus.emit('wendy:start', { y: 20, durationS: 8 })).not.toThrow();
-    expect(r.audio.engine.created).toBe(1);
+    // Her pass (panned) and the Worm Migration sting that announces it (QA R3-05).
+    expect(r.audio.engine.created).toBe(2);
   });
 
   it('an ore note is one voice on the music bus; rarer ore adds sparkle nodes', () => {

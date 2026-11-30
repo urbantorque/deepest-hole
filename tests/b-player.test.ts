@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { CellInfo, EconomyApi } from '../src/core/contracts';
 import type { Ctx } from '../src/core/context';
 import type { GameEvents } from '../src/core/events';
-import { DIG_MAX_X, SPAWN_X, SURFACE_LAYOUT } from '../src/core/field';
+import { DIG_MAX_X, DIG_MIN_X, SPAWN_X, SURFACE_LAYOUT } from '../src/core/field';
 import { SPECIAL } from '../src/core/ids';
 import { hash01 } from '../src/core/rng';
 import { FakeWorld, createTestCtx, defaultFakeGen, noopEconomy, noopRender, type FakeGen } from '../src/core/testing';
@@ -29,6 +29,28 @@ interface Rig {
   steps: number;
   step(n?: number): void;
   until(pred: () => boolean, max?: number): number;
+  /** With `dom: true`: the fake window (keyboard) and canvas (touch) the input listens on. */
+  win?: FakeTarget;
+  canvas?: FakeTarget;
+}
+
+/** Minimal event target so tests can press real keys and touch the playfield (input.init). */
+class FakeTarget {
+  private readonly ls: { type: string; fn: (e: Event) => void }[] = [];
+  addEventListener(type: string, fn: (e: Event) => void): void {
+    this.ls.push({ type, fn });
+  }
+  removeEventListener(type: string, fn: (e: Event) => void): void {
+    const i = this.ls.findIndex((l) => l.type === type && l.fn === fn);
+    if (i >= 0) this.ls.splice(i, 1);
+  }
+  getBoundingClientRect(): { left: number; top: number } {
+    return { left: 0, top: 0 };
+  }
+  fire(type: string, props: Record<string, unknown> = {}): void {
+    const ev = { cancelable: true, ...props, preventDefault() {} };
+    for (const l of this.ls.slice()) if (l.type === type) l.fn(ev as unknown as Event);
+  }
 }
 
 const LOGGED: (keyof GameEvents)[] = [
@@ -37,12 +59,15 @@ const LOGGED: (keyof GameEvents)[] = [
   'worm:boost', 'gas:blast', 'fault:chain', 'mechanic:first', 'void:float',
 ];
 
-function rig(opts: { gen?: FakeGen; economy?: Partial<EconomyApi> } = {}): Rig {
+function rig(opts: { gen?: FakeGen; economy?: Partial<EconomyApi>; dom?: boolean } = {}): Rig {
   const ctx = createTestCtx();
   const world = new FakeWorld(ctx.bus, opts.gen ?? defaultFakeGen);
   ctx.world = world;
   ctx.economy = { ...noopEconomy(), ...opts.economy };
-  const input = createInput(ctx);
+  const win = opts.dom ? new FakeTarget() : undefined;
+  const canvas = opts.dom ? new FakeTarget() : undefined;
+  const input = win ? createInput(ctx, { win, doc: new FakeTarget() }) : createInput(ctx);
+  if (canvas) input.init(canvas as unknown as HTMLElement);
   ctx.input = input;
   ctx.mechanics = createMechanics(ctx);
   ctx.hazard = createHazard(ctx);
@@ -53,6 +78,8 @@ function rig(opts: { gen?: FakeGen; economy?: Partial<EconomyApi> } = {}): Rig {
     world,
     player,
     input,
+    win,
+    canvas,
     log: [],
     steps: 0,
     step(n = 1) {
@@ -637,6 +664,284 @@ describe('lawn dig after the hub (QA R2-03)', () => {
     r.until(() => r.player.y === 0);
     expect(r.world.breaks[breaks]).toEqual({ x: SPAWN_X, y: 0, cause: 'dig' });
     expect(r.player.mode).not.toBe('autoWalk');
+  });
+});
+
+describe('the first hole of a fresh lawn is always the spawn column (QA R3-01)', () => {
+  const key = (r: Rig, type: 'keydown' | 'keyup', code: string) => r.win!.fire(type, { code, key: '' });
+  /** Press a real key for `ms`, then let the step in progress finish. */
+  function tap(r: Rig, code: string, ms: number): void {
+    key(r, 'keydown', code);
+    r.step(Math.round((ms / 1000) * 60));
+    key(r, 'keyup', code);
+    r.until(() => r.player.mode === 'idle');
+  }
+  /** Step until the miner is in the hole; returns the steps taken and every surface x on the way. */
+  function untilInHole(r: Rig, max = 600): { steps: number; xs: number[] } {
+    const xs: number[] = [r.player.x];
+    let steps = 0;
+    while (r.player.y < 0 && steps < max) {
+      r.step(1);
+      steps++;
+      if (r.player.y < 0 && r.player.x !== xs[xs.length - 1]) xs.push(r.player.x);
+    }
+    expect(r.player.y, 'never got into the hole').toBe(0);
+    return { steps, xs };
+  }
+  /** Direction changes along a path of x positions (0 or 1 is a walk; more is oscillation). */
+  const turns = (xs: number[]) => {
+    let n = 0;
+    for (let i = 2; i < xs.length; i++) if (Math.sign(xs[i] - xs[i - 1]) !== Math.sign(xs[i - 1] - xs[i - 2])) n++;
+    return n;
+  };
+  /** The first hole went down the spawn column only: no lawn cell off it was ever dug. */
+  function holeAtSpawn(r: Rig): void {
+    expect(r.world.breaks[0]).toEqual({ x: SPAWN_X, y: 0, cause: 'dig' });
+    for (let x = DIG_MIN_X; x <= DIG_MAX_X; x++) if (x !== SPAWN_X) expect(r.world.isDug(x, 0), `lawn x ${x}`).toBe(false);
+    expect(r.player.x).toBe(SPAWN_X);
+  }
+
+  it('D tapped on the lawn, then Space: walks back to the lift column and digs the first hole there', () => {
+    const r = rig({ dom: true });
+    tap(r, 'KeyD', 350); // the miner walks right
+    const x0 = r.player.x;
+    expect(x0).toBeGreaterThan(SPAWN_X);
+    expect(r.world.breaks.length).toBe(0); // walking the lawn digs nothing
+    key(r, 'keydown', 'Space');
+    r.step(1);
+    expect(r.player.mode).toBe('walk'); // his own walk to the dig spot (touch controls stay up)
+    expect(r.player.atSurface).toBe(true);
+    const { steps, xs } = untilInHole(r);
+    // 2 cells at 5 cells/s + a 1 s topsoil block + the drop: bounded, one straight walk.
+    expect(steps).toBeLessThan(Math.round(((x0 - SPAWN_X) / 5 + 1) * 60) + 15);
+    expect(turns(xs)).toBe(0);
+    holeAtSpawn(r);
+    expect(named(r, 'lift:rideStart').length).toBe(0); // the first hole is dropped into, not ridden
+    // Space held on: straight down the FTUE column.
+    r.until(() => r.player.y === 6 && r.player.mode !== 'fall');
+    expect(r.world.breaks.every((b) => b.x === SPAWN_X)).toBe(true);
+    key(r, 'keyup', 'Space');
+  });
+
+  it('A tapped, then S (or ↓): the same from the left; a dig tap only walks him to the column', () => {
+    const r = rig({ dom: true });
+    tap(r, 'KeyA', 350);
+    expect(r.player.x).toBeLessThan(SPAWN_X);
+    key(r, 'keydown', 'KeyS');
+    untilInHole(r);
+    holeAtSpawn(r);
+    key(r, 'keyup', 'KeyS');
+
+    // A short tap of ↓ starts the walk (committed, like Ride down) but digs only while held.
+    const t = rig({ dom: true });
+    tap(t, 'KeyA', 350);
+    key(t, 'keydown', 'ArrowDown');
+    t.step(1);
+    key(t, 'keyup', 'ArrowDown');
+    t.until(() => t.player.mode === 'idle');
+    expect(t.player.x).toBe(SPAWN_X);
+    t.step(120);
+    expect(t.world.breaks.length).toBe(0);
+    expect(t.player.atSurface).toBe(true);
+  });
+
+  it('D held together with Space: no hole at the lawn edge and no back-and-forth, the hole is at the spawn column', () => {
+    const r = rig({ dom: true });
+    tap(r, 'KeyD', 350);
+    key(r, 'keydown', 'KeyD');
+    key(r, 'keydown', 'Space');
+    const { xs } = untilInHole(r);
+    expect(turns(xs)).toBe(0);
+    holeAtSpawn(r);
+    key(r, 'keyup', 'KeyD');
+    key(r, 'keyup', 'Space');
+  });
+
+  it('a pointer held on the grass 2 cells right walks him there but never digs there; no oscillation', () => {
+    const target = { x: SPAWN_X + 2, y: -1 };
+    const r = rig();
+    r.ctx.render = { ...noopRender(), screenToCell: (_px, _py, out) => void ((out.x = target.x), (out.y = target.y)) };
+    r.input.internals.mouse.down(1, 100, 100, 0, 0);
+    r.until(() => r.player.x === SPAWN_X + 2 && r.player.mode === 'idle');
+    const xs: number[] = [];
+    for (let i = 0; i < 300; i++) {
+      r.step(1);
+      xs.push(r.player.x);
+    }
+    expect(new Set(xs)).toEqual(new Set([SPAWN_X + 2])); // he stays where the pointer is
+    expect(r.world.breaks.length).toBe(0);
+    expect(r.player.mode).toBe('idle');
+    // The player digs (Space, pointer still held): the first hole is at the spawn column.
+    r.input.setVirtual('dig', true);
+    const { xs: walk } = untilInHole(r);
+    expect(turns(walk)).toBe(0);
+    holeAtSpawn(r);
+    r.input.internals.mouse.up();
+    r.input.setVirtual('dig', false);
+  });
+
+  it('a pointer held below the grass beside him (or on the grass block 2 right) digs the first hole at the spawn column', () => {
+    // Below the grass, under the miner who stands 2 cells right: dig intent.
+    const below = { x: SPAWN_X + 2, y: 9 };
+    const r = rig();
+    r.ctx.render = { ...noopRender(), screenToCell: (_px, _py, out) => void ((out.x = below.x), (out.y = below.y)) };
+    r.player.teleport(SPAWN_X + 2, -1);
+    r.input.internals.mouse.down(1, 100, 100, 0, 0);
+    const a = untilInHole(r);
+    expect(turns(a.xs)).toBe(0);
+    holeAtSpawn(r);
+    // The still-held pointer keeps digging down the spawn column (2 right, far below = "down").
+    r.until(() => r.player.y === 3 && r.player.mode !== 'fall');
+    expect(r.world.breaks.every((b) => b.x === SPAWN_X)).toBe(true);
+    r.input.internals.mouse.up();
+
+    // The grass block itself 2 cells right (row 0) is below the grass: a dig at the column he
+    // stands on (review: no step toward it first); the held pointer never re-targets him.
+    const grass = { x: SPAWN_X + 2, y: 0 };
+    const g = rig();
+    g.ctx.render = { ...noopRender(), screenToCell: (_px, _py, out) => void ((out.x = grass.x), (out.y = grass.y)) };
+    g.input.internals.mouse.down(1, 100, 100, 0, 0);
+    const b = untilInHole(g, 400);
+    expect(b.xs).toEqual([SPAWN_X]);
+    expect(b.steps).toBeLessThan(200);
+    holeAtSpawn(g);
+    g.input.internals.mouse.up();
+  });
+
+  it('touch: ▶ held 400 ms, then a playfield hold (also with ▶ still held) digs at the spawn column', () => {
+    const r = rig({ dom: true });
+    r.input.setVirtual('right', true); // the ▶ button
+    r.step(24);
+    r.input.setVirtual('right', false);
+    r.until(() => r.player.mode === 'idle');
+    expect(r.player.x).toBeGreaterThanOrEqual(SPAWN_X + 2);
+    r.canvas!.fire('touchstart', { changedTouches: [{ identifier: 7 }] }); // hold on the playfield
+    r.step(1);
+    expect(r.player.mode).toBe('walk'); // not 'autoWalk': the touch controls stay up
+    untilInHole(r);
+    holeAtSpawn(r);
+    r.canvas!.fire('touchend', { changedTouches: [{ identifier: 7 }] });
+
+    const t = rig({ dom: true });
+    t.input.setVirtual('right', true);
+    t.step(24);
+    t.canvas!.fire('touchstart', { changedTouches: [{ identifier: 3 }] }); // second finger, ▶ still held
+    const { xs } = untilInHole(t);
+    expect(turns(xs)).toBeLessThanOrEqual(1);
+    holeAtSpawn(t);
+  });
+
+  it('a fresh Field #2 lawn after a rebirth: a step, then dig, still starts at the spawn column', () => {
+    const r = rig({ dom: true, economy: { digPower: () => 100 } });
+    key(r, 'keydown', 'Space');
+    r.until(() => r.player.y === 11 && r.player.mode !== 'fall');
+    key(r, 'keyup', 'Space');
+    r.player.callLift();
+    r.until(() => named(r, 'surface:arrived').length > 0);
+    hubVisit(r);
+    // Rebirth (src/characters/cinematic.ts): new field, return point on the lawn, miner at the lift.
+    r.world.reset(2);
+    r.ctx.state.player.returnX = SPAWN_X;
+    r.ctx.state.player.returnY = -1;
+    r.player.teleport(SPAWN_X, -1);
+    tap(r, 'KeyD', 550);
+    expect(r.player.x).toBeGreaterThan(SPAWN_X + 1);
+    const breaks = r.world.breaks.length;
+    key(r, 'keydown', 'Space');
+    untilInHole(r);
+    expect(r.world.breaks[breaks]).toEqual({ x: SPAWN_X, y: 0, cause: 'dig' });
+    for (let x = DIG_MIN_X; x <= DIG_MAX_X; x++) if (x !== SPAWN_X) expect(r.world.isDug(x, 0)).toBe(false);
+    key(r, 'keyup', 'Space');
+  });
+
+  it('a reload on the lawn off the column (adopted state) keeps the rule; with a return point dig is Ride down as before', () => {
+    const r = rig({ dom: true });
+    r.ctx.state = { ...r.ctx.state, player: { x: SPAWN_X - 3, y: -1, returnX: SPAWN_X, returnY: -1 } };
+    r.step(1);
+    expect(r.player.x).toBe(SPAWN_X - 3);
+    key(r, 'keydown', 'Space');
+    untilInHole(r);
+    holeAtSpawn(r);
+    key(r, 'keyup', 'Space');
+
+    // After the first hole exists (QA R2-03, unchanged): a step on the lawn then dig is Ride down.
+    const s = rig({ dom: true, economy: { digPower: () => 100 } });
+    key(s, 'keydown', 'Space');
+    s.until(() => s.player.y === 11 && s.player.mode !== 'fall');
+    key(s, 'keyup', 'Space');
+    s.player.callLift();
+    s.until(() => named(s, 'surface:arrived').length > 0);
+    hubVisit(s);
+    tap(s, 'KeyA', 350);
+    const breaks = s.world.breaks.length;
+    key(s, 'keydown', 'Space');
+    s.step(1);
+    expect(s.player.mode).toBe('autoWalk'); // the hub's Ride down path
+    s.until(() => named(s, 'lift:arrived').length === 2);
+    expect(s.player).toMatchObject({ x: SPAWN_X, y: 11 });
+    expect(s.world.breaks.slice(breaks).every((b) => b.y > 11)).toBe(true);
+    key(s, 'keyup', 'Space');
+  });
+
+  // Review of QA R3-01: a pointer below the grass is a dig wherever it points, so the miner never
+  // walks off toward it first and then turns back to the column.
+  it('a pointer held below the grass far to one side digs at the spawn column straight away (no walk toward it first)', () => {
+    for (const target of [
+      { x: SPAWN_X + 4, y: 1 },
+      { x: SPAWN_X - 4, y: 0 },
+      { x: DIG_MAX_X, y: 2 },
+    ]) {
+      const r = rig();
+      r.ctx.render = { ...noopRender(), screenToCell: (_px, _py, out) => void ((out.x = target.x), (out.y = target.y)) };
+      r.input.internals.mouse.down(1, 100, 100, 0, 0);
+      const { xs } = untilInHole(r);
+      expect(xs, JSON.stringify(target)).toEqual([SPAWN_X]); // he never left the column
+      holeAtSpawn(r);
+      r.input.internals.mouse.up();
+    }
+    // Off the column, the pointer below the grass on his far side: one straight walk to the column.
+    const o = rig({ dom: true });
+    tap(o, 'KeyD', 350);
+    const x0 = o.player.x;
+    expect(x0).toBeGreaterThan(SPAWN_X);
+    const far = { x: DIG_MAX_X, y: 1 };
+    o.ctx.render = { ...noopRender(), screenToCell: (_px, _py, out) => void ((out.x = far.x), (out.y = far.y)) };
+    o.input.internals.mouse.down(1, 100, 100, 0, 0);
+    const { xs } = untilInHole(o);
+    expect(Math.max(...xs)).toBe(x0);
+    expect(turns(xs)).toBe(0);
+    holeAtSpawn(o);
+    o.input.internals.mouse.up();
+  });
+
+  it('a new press on the miner himself off the column digs (at the spawn column); only a press that walked him there does not', () => {
+    const r = rig({ dom: true });
+    tap(r, 'KeyD', 350);
+    const x0 = r.player.x;
+    expect(x0).toBeGreaterThan(SPAWN_X);
+    const on = { x: x0, y: -1 };
+    r.ctx.render = { ...noopRender(), screenToCell: (_px, _py, out) => void ((out.x = on.x), (out.y = on.y)) };
+    r.input.internals.mouse.down(1, 100, 100, 0, 0);
+    const { xs } = untilInHole(r);
+    expect(turns(xs)).toBe(0);
+    holeAtSpawn(r);
+    r.input.internals.mouse.up();
+
+    // The press that walked him to the cell: he stays there; a release and a new press on him digs.
+    const w = rig();
+    const grass = { x: SPAWN_X + 2, y: -1 };
+    w.ctx.render = { ...noopRender(), screenToCell: (_px, _py, out) => void ((out.x = grass.x), (out.y = grass.y)) };
+    w.input.internals.mouse.down(1, 100, 100, 0, 0);
+    w.until(() => w.player.x === SPAWN_X + 2 && w.player.mode === 'idle');
+    w.step(120);
+    expect(w.player.x).toBe(SPAWN_X + 2);
+    expect(w.world.breaks.length).toBe(0);
+    w.input.internals.mouse.up();
+    w.step(1);
+    w.input.internals.mouse.down(1, 100, 100, 0, 0);
+    untilInHole(w);
+    holeAtSpawn(w);
+    w.input.internals.mouse.up();
   });
 });
 

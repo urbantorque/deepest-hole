@@ -3,8 +3,9 @@
  * contents, lamp shader, particles, surface, lift cage, cavern shell and every §9/§3.1 event effect.
  *
  * Budget (SPEC §18): one terrain material, one ambient + one directional light, no shadows or
- * post-processing, <= 1 chunk rebuild per frame, chunks only within ±2 screens, pooled particles,
- * zero allocations in render(). The WebGLRenderer is created in init(canvas); before that (and in
+ * post-processing, <= 1 chunk job per frame (in-frame and idle time together, QA R3-03), chunks
+ * only within ±2 screens, pooled particles, zero allocations in render() (the perf-probe part
+ * timings are plain number writes). The WebGLRenderer is created in init(canvas); before that (and in
  * Node tests) render() still runs the whole update path, it just skips the GPU draw.
  */
 import {
@@ -57,7 +58,11 @@ const CAPTURE_LAMP_RADIUS = 7;
 const CAPTURE_MIN_LIGHT = 0.5;
 /** The hero shot fits the miner when he is staged within this many rows above the cavern roof. */
 const CAPTURE_STAGE_ROWS = 24;
-/** Idle prefetch of far chunks: a page that is never idle still gets one job per this many ms. */
+/**
+ * Idle prefetch of far chunks: a page that is never idle still gets a job after this many ms, but
+ * only in a frame interval that has not run a chunk job yet (one per frame across both paths,
+ * SPEC §18, QA R3-03).
+ */
 const CHUNK_IDLE_TIMEOUT_MS = 250;
 
 export interface RenderInternals {
@@ -186,7 +191,7 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
   const lamp = { x: SPAWN_X + 0.5, y: 0.5, radius: 3 };
   const camIn = { px: SPAWN_X + 0.5, py: 0.5, dt: 0, realTime: 0 };
   /** Last render() split (ms, QA R2-16): overwritten every frame, read by the perf probe. */
-  const timings = { jsMs: 0, drawMs: 0 };
+  const timings = { jsMs: 0, drawMs: 0, chunksMs: 0, contentsMs: 0, particlesMs: 0 };
   const now: () => number = typeof performance !== 'undefined' && typeof performance.now === 'function' ? () => performance.now() : () => Date.now();
 
   const publicParticles: ParticlesApi = {
@@ -587,8 +592,13 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     const centerRow = rig.centerRow;
     const surfaceVisible = centerRow - rig.viewRows * 0.5 < 7;
 
+    const c0 = now();
     chunks.update(centerRow, rig.viewRows);
+    const c1 = now();
     contents.refresh(chunks.active, chunks.contentVersion, chunks.opts.mesh.seed);
+    // QA R3-02: parts of the scene-update JS for the perf probe (block:broken frames).
+    timings.chunksMs = c1 - c0;
+    timings.contentsMs = now() - c1;
 
     updateLamp(dt);
     updateLights(dt);
@@ -615,7 +625,9 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     v.cy = rig.ty;
     v.halfW = rig.viewCols * 0.5;
     v.halfH = rig.viewRows * 0.5;
+    const p0 = now();
     particles.update(dt);
+    timings.particlesMs = now() - p0;
 
     uniforms.uTime.value = ctx.clock.gameS;
     uniforms.uRealTime.value = realTime;

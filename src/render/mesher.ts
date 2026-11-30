@@ -15,7 +15,7 @@
  */
 import type { CellInfo } from '../core/contracts';
 import { emptyCell } from '../core/contracts';
-import { FIELD_COLS, isEdgeX } from '../core/field';
+import { DIG_MAX_X, DIG_MIN_X, FIELD_COLS, isEdgeX } from '../core/field';
 import { LAYER, SPECIAL } from '../core/ids';
 import { phaseOffset } from '../core/phase';
 import { hash01 } from '../core/rng';
@@ -273,6 +273,11 @@ export class MeshBuffers {
   idx: Uint32Array;
   vCount = 0;
   iCount = 0;
+  /**
+   * Added to every index written (QA R3-02): a band-only rebuild meshes into fresh buffers but its
+   * indices point past the chunk's static vertices, which stay in the GPU buffer.
+   */
+  base = 0;
   readonly faces: FaceCounts = { front: 0, side: 0, back: 0, decal: 0 };
 
   constructor(maxVerts = 16384) {
@@ -291,6 +296,7 @@ export class MeshBuffers {
   reset(): void {
     this.vCount = 0;
     this.iCount = 0;
+    this.base = 0;
     this.faces.front = 0;
     this.faces.side = 0;
     this.faces.back = 0;
@@ -337,9 +343,10 @@ export class MeshBuffers {
 
   tri(a: number, b: number, c: number): void {
     const i = this.iCount;
-    this.idx[i] = a;
-    this.idx[i + 1] = b;
-    this.idx[i + 2] = c;
+    const o = this.base;
+    this.idx[i] = a + o;
+    this.idx[i + 1] = b + o;
+    this.idx[i + 2] = c + o;
     this.iCount = i + 3;
   }
 
@@ -363,19 +370,40 @@ const AO = [1, 0.72, 0.55, 0.42];
 const SQ = Math.SQRT1_2;
 
 /**
+ * The band of columns whose geometry a change in the diggable columns (DIG_MIN_X..DIG_MAX_X) can
+ * alter: those cells plus one column each side (side faces, AO and decal links read one neighbour).
+ * Every edit (dig, chains, blasts, pets, Wendy, ore pulled, rival seams) is inside the diggable
+ * columns, so a rebuild only re-meshes this band (QA R3-02). Content records come only from here.
+ */
+export const DYN_X0 = DIG_MIN_X - 1;
+export const DYN_X1 = DIG_MAX_X + 1;
+/** meshChunk parts: every column, only the edit band, or every column outside it. */
+export const PART_ALL = 0;
+export const PART_DYN = 1;
+export const PART_STATIC = 2;
+
+/**
  * Meshes one chunk grid into `out` and its contents into `content`. Returns `out`.
  * Pure function of (grid, opts): deterministic, zero-alloc once `out` has grown.
+ * `part` limits it to the edit band (PART_DYN) or to the columns outside it (PART_STATIC; no
+ * content there); `append` keeps what `out` already holds (a full chunk = static, then band).
  */
-export function meshChunk(grid: ChunkGrid, opts: MeshOptions, out: MeshBuffers, content: ContentList | null): MeshBuffers {
-  out.reset();
+export function meshChunk(grid: ChunkGrid, opts: MeshOptions, out: MeshBuffers, content: ContentList | null, part = PART_ALL, append = false): MeshBuffers {
+  if (!append) out.reset();
   if (content) content.count = 0;
   const W = grid.W;
   const vis = grid.vis;
+  const c0 = part === PART_DYN ? DYN_X0 + 1 : 1;
+  const c1 = part === PART_DYN ? DYN_X1 + 1 : FIELD_COLS;
   for (let r = 1; r <= grid.rows; r++) {
     const y = grid.y0 + r - 1;
     const cavern = y >= opts.cavernTop && y < opts.cavernTop + opts.cavernRows;
-    for (let c = 1; c <= FIELD_COLS; c++) {
+    for (let c = c0; c <= c1; c++) {
       const x = c - 1;
+      if (part === PART_STATIC && x >= DYN_X0 && x <= DYN_X1) {
+        c = DYN_X1 + 1; // skip the band (the loop's c++ lands on DYN_X1 + 2, i.e. x = DYN_X1 + 1)
+        continue;
+      }
       const i = r * W + c;
       out.ensure(128);
       const v = vis[i];

@@ -102,6 +102,7 @@ Full payload types: `src/core/events.ts`. Emitters may reuse payload objects; li
 | `find:found`, `fossil:*`, `room:chest`, `certificate` | F museum / inspector | D (cards), C save, A (plinth glow) |
 | `inspector:say` | F | D (bubble) |
 | `inspector:card` | F (a find or room card claims its Inspector line) | D (the line shows inside the card, never the bubble) |
+| `inspector:hub` | F (first sell, first purchase: once ever) | D (the line shows in the hub's Inspector strip, never the bubble; QA R3-06) |
 | `gerald:*`, `rebirth:*` | F (`rebirth:request` is emitted by D's Rebirth tab) | D, A, E, C |
 | `rival:overtake` | E | D (toast), F (line) |
 | `event:start/end`, `wendy:start/end` | E | A (tint, particles, camera pan), D (chip, sting), F (Wendy model, line) |
@@ -125,12 +126,14 @@ emits `block:hit`, keeps partial damage 2 s after release, calls `world.breakCel
 Mutation roll: Rainbow 0.1% → Golden 1% → (Crystal Rain active) Crystal 20%. Luck shifts rarity weights.
 
 **Surface arrival**: B ride ends → `lift:arrived{surface}` → auto-walk to `SURFACE_LAYOUT.sellStandCol`
-→ `surface:arrived{trip summary}` → F `grade:stamped` → D stamp (~1.6 s) → `grade:done` → E midgame if
+→ `surface:arrived{trip summary}` → F `grade:stamped` → D stamp (BALANCE.inspector.gradeStampS 3.4 s, the last 0.4 s a fade; a fresh tap, click, Space, E or Enter after 0.5 s skips to the fade, QA R3-11) → `grade:done` → E midgame if
 eligible (session > 3 min, ≥ 1 full trip, no revive offered and no rewarded watched this trip) →
 `surface:ready` → D opens the hub (full panel). Leaving: hub "Ride down" → `player.rideDown()`, or
 dig input on the lawn → B emits `surface:left` and resets `state.trip = newTrip(depth)`. While a return point
 exists, lawn dig input is Ride down (over the return shaft the miner drops in when the fall is no slower than
-the ride); only a lawn with no open shaft (fresh field, after a rebirth) digs a new hole (QA R2-03).
+the ride); only a lawn with no open shaft (fresh field, after a rebirth) digs a new hole (QA R2-03), always at
+the spawn column x = 25: dig input elsewhere on such a lawn (keys, touch, a pointer below the grass, a click
+on the miner) walks the miner there first (QA R3-01).
 
 **Room loot** (A world + B player): when the miner stands in any open cell of a Buried Room,
 `collectRoomLoot` (src/world/roomLoot.ts) breaks every loot cell of that room still in the rock through
@@ -196,7 +199,9 @@ post-processing, no textures beyond one ≤ 256 px canvas atlas. Pools for parti
 ripples. Zero allocations in per-frame code: reuse vectors, arrays and payload objects.
 Nothing is built inside a discovery event: every GPU program is compiled on the first frame, Gerald's
 cavern and model and Wendy are built in idle time ahead of need, Museum plinths are built one per idle
-period, and ~100 fixed sound recipes are pre-rendered with OfflineAudioContext (≤ 6 MB, current layer
+period, Buried Room props are built hidden once the camera is within 120 rows of the room (QA R3-13), far
+terrain chunks are prefetched in idle time with at most one chunk job per animation frame across the
+in-frame and idle paths (QA R3-03), a dug cell re-meshes only the diggable band of its chunk (QA R3-02), and ~100 fixed sound recipes are pre-rendered with OfflineAudioContext (≤ 6 MB, current layer
 first) and replayed as single buffer sources. Focus pans keep the miner inside the HUD-safe band.
 
 ## 8. Strings
@@ -256,5 +261,5 @@ When `environment !== 'crazygames'`, main exposes `window.__dh`:
 `shop-tab-<tools|upgrades|eggs|pets|museum|rebirth>`, `shop-buy-tool`, `shop-buy-<upgradeKind>`, `ride-down`,
 `lift-button`, `ride-overlay`, `return-card`, `return-collect`, `return-double`, `cavein-panel`,
 `cavein-ad`, `cavein-pay`, `cavein-letgo`, `event-chip`, `board`, `journal-entry-<findKey>` (with
-`data-found="true|false"`), `toast`, `touch-left`, `touch-right`, `touch-lift`, `touch-float`, `ad-busy`.
+`data-found="true|false"`), `toast`, `touch-left`, `touch-right`, `touch-lift`, `touch-float`, `ad-busy`, `hub-inspector` (the hub's Inspector strip).
 Every rewarded button: `data-ad="<placement>"`; its coin/decline twin: `data-ad-alt="<placement>"`.

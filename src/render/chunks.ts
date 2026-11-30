@@ -3,20 +3,27 @@
  *  - Chunks are BALANCE.perf.chunkRows (16) rows x FIELD_COLS (58) columns.
  *  - Only chunks within ±chunkScreensAround (2) screen heights of the camera exist (+1 chunk of
  *    hysteresis before release so scrolling at a boundary never thrashes).
- *  - Rebuild only on change, and at most `maxBuildsPerFrame` (1) builds per frame: changes mark a chunk
- *    dirty; the queue builds the dirty chunk nearest the camera first. A fault chain or gas blast that
- *    dirties many cells of one chunk costs one rebuild.
+ *  - Rebuild only on change, and at most `maxBuildsPerFrame` (1) chunk jobs per animation frame
+ *    across BOTH paths below (SPEC §18, QA R3-03): changes mark a chunk dirty; the queue builds the
+ *    dirty chunk nearest the camera first. A fault chain or gas blast that dirties many cells of one
+ *    chunk costs one rebuild. A job is a rebuild, or one slice of a new chunk's first sampling (its
+ *    last slice also meshes it).
  *  - Chunk objects (grid cache, content list, mesh, GPU buffers) are pooled; buffers grow, never shrink.
  *  - Idle prefetch (QA R2-16, optional `idle`): chunks more than `prefetchNearRows` beyond the
- *    visible rows are sampled and meshed in the browser's idle time (several jobs per idle period
- *    while it has room, one when it timed out), so the first sampling of a new band of the world
- *    (a layer's fault lines, a room) and the mesh build of a chunk scrolling in stay out of the
- *    frame. Closer chunks still get the in-frame jobs above, so a chunk is never late on screen.
+ *    visible rows are sampled and meshed in the browser's idle time, so the first sampling of a new
+ *    band of the world (a layer's fault lines, a room) and the mesh build of a chunk scrolling in
+ *    stay out of the frame. QA R3-03: an idle callback (even one forced by its timeout) runs at most
+ *    one job, and none when the current frame already ran a chunk job; update() asks for idle time
+ *    again on the next frame. Closer chunks still get the in-frame job, nearest first, so a chunk is
+ *    never late on screen (tests/a-render-chunks: lift rides at 3 rows per frame with no idle time).
+ *  - Edits (dig, ore pulled, Wendy, seams) only touch the diggable columns, so a rebuild re-meshes
+ *    only the band of columns those cells can change (DYN_X0..DYN_X1) into the end of the chunk's
+ *    buffers; the rest of the chunk (rival lanes, edges) is meshed once per sampling (QA R3-02).
  */
 import { BufferAttribute, BufferGeometry, Mesh, Sphere, Vector3, type Material, type Object3D } from 'three';
 import { FIELD_COLS } from '../core/field';
-import type { IdleDeadlineLike, IdleScheduler } from './idle';
-import { ChunkGrid, ContentList, MeshBuffers, meshChunk, type CellSampler, type MeshOptions } from './mesher';
+import { IDLE_CHUNKS, idleMeter, idleNow, type IdleDeadlineLike, type IdleScheduler } from './idle';
+import { ChunkGrid, ContentList, DYN_X0, DYN_X1, MeshBuffers, PART_DYN, PART_STATIC, meshChunk, type CellSampler, type MeshOptions } from './mesher';
 
 export interface ChunkRange {
   k0: number;
@@ -52,6 +59,14 @@ export class Chunk {
   sampleNext = 0;
   built = false;
   dirty = true;
+  /**
+   * The columns outside the edit band must be re-meshed too (first build after sampling, world
+   * reset, a change outside the band). Otherwise a rebuild re-meshes only the band (QA R3-02).
+   */
+  fullDirty = true;
+  /** Vertices / indices of the static part at the front of the GPU buffers (valid once built). */
+  staticV = 0;
+  staticI = 0;
   capV = 0;
   capI = 0;
 
@@ -72,6 +87,7 @@ export class Chunk {
     this.y0 = y0;
     this.grid.begin(y0, rows);
     this.sampleNext = this.grid.firstRow;
+    this.fullDirty = true;
   }
 }
 
@@ -91,18 +107,37 @@ export interface ChunkManagerOptions {
 /** An idle period needs this much room left (ms) for another chunk job. */
 const IDLE_ROOM_MS = 3;
 
-function copyF32(dst: Float32Array, src: Float32Array, n: number): void {
-  for (let i = 0; i < n; i++) dst[i] = src[i];
+function copyF32(dst: Float32Array, at: number, src: Float32Array, n: number): void {
+  for (let i = 0; i < n; i++) dst[at + i] = src[i];
 }
-function copyU32(dst: Uint32Array, src: Uint32Array, n: number): void {
-  for (let i = 0; i < n; i++) dst[i] = src[i];
+function copyU32(dst: Uint32Array, at: number, src: Uint32Array, n: number): void {
+  for (let i = 0; i < n; i++) dst[at + i] = src[i];
 }
 
-/** Flag the first `n` array elements for upload (a fresh buffer uploads whole on first use anyway). */
-function markUsed(a: BufferAttribute, n: number): void {
-  a.clearUpdateRanges();
-  if (n <= 0) return;
-  a.addUpdateRange(0, n);
+/** A change in column x alters only the edit band (cells x-1..x+1 all inside DYN_X0..DYN_X1). */
+function bandOnly(x: number): boolean {
+  return x > DYN_X0 && x < DYN_X1;
+}
+
+/**
+ * Flag array elements [start, start + count) for upload (a fresh buffer uploads whole on first use
+ * anyway). Ranges still waiting are kept (three.js clears them once uploaded): a band rebuild right
+ * after a full build must not drop the full build's upload, e.g. an idle-time build of a chunk that
+ * stays off screen until later (QA R3-02). The pending list is merged into one span past 4 entries.
+ */
+function markRange(a: BufferAttribute, start: number, count: number): void {
+  if (count <= 0) return;
+  const r = a.updateRanges;
+  if (r.length >= 4) {
+    let lo = start;
+    let hi = start + count;
+    for (let i = 0; i < r.length; i++) {
+      if (r[i].start < lo) lo = r[i].start;
+      if (r[i].start + r[i].count > hi) hi = r[i].start + r[i].count;
+    }
+    a.clearUpdateRanges();
+    a.addUpdateRange(lo, hi - lo);
+  } else a.addUpdateRange(start, count);
   a.needsUpdate = true;
 }
 
@@ -120,6 +155,14 @@ export class ChunkManager {
   contentVersion = 0;
   /** Chunk jobs done in idle time (QA R2-16; tests / stats). */
   idleJobs = 0;
+  /** Rebuilds that re-meshed only the edit band (QA R3-02; tests / stats). */
+  bandBuilds = 0;
+  /**
+   * Chunk jobs (both paths) since the last update() call, i.e. in this animation frame: update()
+   * resets it, in-frame and idle jobs add to it, and neither runs once it reaches
+   * maxBuildsPerFrame (QA R3-03).
+   */
+  frameJobs = 0;
   private idleQueued = false;
   private lastCenter = 0;
   private lastScreenRows = 1;
@@ -133,21 +176,22 @@ export class ChunkManager {
     this.opts = opts;
   }
 
-  /** Idle prefetch: as many chunk jobs as the idle period has room for (one if it timed out). */
+  /**
+   * Idle prefetch (QA R3-03): at most one chunk job per idle callback, also when it timed out, and
+   * none when this frame already ran its chunk job. Without a job the next update() asks again
+   * (one request per frame at most), so a page with no frames asks for nothing.
+   */
   private readonly idleRun = (d: IdleDeadlineLike): void => {
     this.idleQueued = false;
-    const center = this.lastCenter;
-    const screenRows = this.lastScreenRows;
-    let n = 0;
-    for (;;) {
-      if (d.didTimeout ? n >= 1 : d.timeRemaining() < IDLE_ROOM_MS) break;
-      const c = this.nearestDirty(center, screenRows, false);
-      if (!c) break;
-      this.job(c, center, screenRows);
-      this.idleJobs++;
-      n++;
-    }
-    if (this.nearestDirty(center, screenRows, false)) this.kickIdle();
+    if (this.frameJobs >= this.opts.maxBuildsPerFrame) return;
+    if (!d.didTimeout && d.timeRemaining() < IDLE_ROOM_MS) return;
+    const c = this.nearestDirty(this.lastCenter, this.lastScreenRows, false);
+    if (!c) return;
+    const t0 = idleNow();
+    this.job(c, this.lastCenter, this.lastScreenRows);
+    this.frameJobs++;
+    this.idleJobs++;
+    idleMeter.record(IDLE_CHUNKS, idleNow() - t0);
   };
 
   private kickIdle(): void {
@@ -209,6 +253,8 @@ export class ChunkManager {
    * of its first sampling (the last slice also meshes it). Returns the number of jobs done.
    */
   update(centerRow: number, screenRows: number): number {
+    // A new animation frame: its chunk-job budget starts again (QA R3-03).
+    this.frameJobs = 0;
     const rows = this.opts.chunkRows;
     const r = chunkRange(centerRow, screenRows, this.opts.screens, rows, this.range);
     // Release chunks outside the window (+1 chunk hysteresis).
@@ -241,10 +287,11 @@ export class ChunkManager {
     this.lastCenter = centerRow;
     this.lastScreenRows = screenRows;
     let done = 0;
-    while (done < this.opts.maxBuildsPerFrame) {
+    while (this.frameJobs < this.opts.maxBuildsPerFrame) {
       const best = this.nearestDirty(centerRow, screenRows, true);
       if (!best) break;
       this.job(best, centerRow, screenRows);
+      this.frameJobs++;
       done++;
     }
     if (this.opts.idle && this.nearestDirty(centerRow, screenRows, false)) this.kickIdle();
@@ -252,11 +299,18 @@ export class ChunkManager {
     return done;
   }
 
-  /** A cell changed (break, ore pulled): re-sample it in every chunk grid that covers it. */
+  /**
+   * A cell changed (break, ore pulled): re-sample it in every chunk grid that covers it. A change in
+   * a diggable column only alters the edit band, so the rebuild re-meshes just that band.
+   */
   cellChanged(x: number, y: number): void {
+    const outside = !bandOnly(x);
     for (let i = 0; i < this.active.length; i++) {
       const c = this.active[i];
-      if (c.grid.resampleCell(this.sampler, x, y, this.opts.mesh.seed)) c.dirty = true;
+      if (c.grid.resampleCell(this.sampler, x, y, this.opts.mesh.seed)) {
+        c.dirty = true;
+        if (outside) c.fullDirty = true;
+      }
     }
   }
 
@@ -266,6 +320,7 @@ export class ChunkManager {
       const c = this.active[i];
       c.sampleNext = c.grid.firstRow;
       c.dirty = true;
+      c.fullDirty = true;
     }
   }
 
@@ -283,7 +338,12 @@ export class ChunkManager {
       const hi = Math.min(y1, c.y0 + rows);
       if (lo > hi) continue;
       let changed = false;
-      for (let y = lo; y <= hi; y++) for (let x = x0; x <= x1; x++) if (c.grid.resampleCellIfChanged(this.sampler, x, y, seed)) changed = true;
+      for (let y = lo; y <= hi; y++)
+        for (let x = x0; x <= x1; x++)
+          if (c.grid.resampleCellIfChanged(this.sampler, x, y, seed)) {
+            changed = true;
+            if (!bandOnly(x)) c.fullDirty = true;
+          }
       if (changed) c.dirty = true;
     }
   }
@@ -293,7 +353,10 @@ export class ChunkManager {
     const rows = this.opts.chunkRows;
     for (let i = 0; i < this.active.length; i++) {
       const c = this.active[i];
-      if (c.y0 <= y1 && c.y0 + rows - 1 >= y0) c.dirty = true;
+      if (c.y0 <= y1 && c.y0 + rows - 1 >= y0) {
+        c.dirty = true;
+        c.fullDirty = true;
+      }
     }
   }
 
@@ -319,21 +382,53 @@ export class ChunkManager {
     this.build(c);
   }
 
+  /**
+   * Mesh and upload a chunk. QA R3-02: when only the edit band changed, re-mesh just that band into
+   * the buffers after the static part (its indices offset past the static vertices) and upload only
+   * that range; the result is the same geometry as a full build. A full build meshes the static
+   * columns first, then the band, so the band always sits at the end of the buffers.
+   */
   private build(c: Chunk): void {
-    const b = meshChunk(c.grid, this.opts.mesh, this.buffers, c.content);
-    this.upload(c, b);
+    const b = this.buffers;
+    const mesh = this.opts.mesh;
+    let total = 0;
+    let band = false;
+    if (c.built && !c.fullDirty) {
+      b.reset();
+      b.base = c.staticV;
+      meshChunk(c.grid, mesh, b, c.content, PART_DYN, true);
+      if (c.staticV + b.vCount <= c.capV && c.staticI + b.iCount <= c.capI) {
+        this.upload(c, b, c.staticV, c.staticI);
+        total = c.staticI + b.iCount;
+        band = true;
+      }
+    }
+    if (band) this.bandBuilds++;
+    else {
+      b.reset();
+      meshChunk(c.grid, mesh, b, null, PART_STATIC);
+      const sv = b.vCount;
+      const si = b.iCount;
+      meshChunk(c.grid, mesh, b, c.content, PART_DYN, true);
+      this.upload(c, b, 0, 0);
+      c.staticV = sv;
+      c.staticI = si;
+      c.fullDirty = false;
+      total = b.iCount;
+    }
     c.built = true;
     c.dirty = false;
-    c.mesh.visible = b.iCount > 0;
+    c.mesh.visible = total > 0;
     this.builds++;
     this.contentVersion++;
   }
 
-  private upload(c: Chunk, b: MeshBuffers): void {
+  /** Copy `b` into the chunk's buffers at vertex `vAt` / index `iAt` (0, 0 = a full build). */
+  private upload(c: Chunk, b: MeshBuffers, vAt: number, iAt: number): void {
     const nv = b.vCount;
     const ni = b.iCount;
     let g = c.mesh.geometry as BufferGeometry;
-    if (nv > c.capV || ni > c.capI) {
+    if (vAt === 0 && iAt === 0 && (nv > c.capV || ni > c.capI)) {
       // Grow (rounded up so small edits never reallocate).
       const capV = Math.ceil((nv * 1.2 + 1) / 2048) * 2048;
       const capI = Math.ceil((ni * 1.2 + 1) / 4096) * 4096;
@@ -356,21 +451,21 @@ export class ChunkManager {
     const glow = g.getAttribute('aGlow') as BufferAttribute;
     const phase = g.getAttribute('aPhase') as BufferAttribute;
     const idx = g.getIndex() as BufferAttribute;
-    copyF32(pos.array as Float32Array, b.pos, nv * 3);
-    copyF32(nor.array as Float32Array, b.nor, nv * 3);
-    copyF32(col.array as Float32Array, b.col, nv * 3);
-    copyF32(glow.array as Float32Array, b.glow, nv);
-    copyF32(phase.array as Float32Array, b.phase, nv);
-    copyU32(idx.array as Uint32Array, b.idx, ni);
-    // Upload only the used part of the (capacity-sized) buffers (QA R1-11: a rebuild used to send
-    // every attribute's full capacity to the GPU).
-    markUsed(pos, nv * 3);
-    markUsed(nor, nv * 3);
-    markUsed(col, nv * 3);
-    markUsed(glow, nv);
-    markUsed(phase, nv);
-    markUsed(idx, ni);
-    g.setDrawRange(0, ni);
+    copyF32(pos.array as Float32Array, vAt * 3, b.pos, nv * 3);
+    copyF32(nor.array as Float32Array, vAt * 3, b.nor, nv * 3);
+    copyF32(col.array as Float32Array, vAt * 3, b.col, nv * 3);
+    copyF32(glow.array as Float32Array, vAt, b.glow, nv);
+    copyF32(phase.array as Float32Array, vAt, b.phase, nv);
+    copyU32(idx.array as Uint32Array, iAt, b.idx, ni);
+    // Upload only the part that was written (QA R1-11: a rebuild used to send every attribute's
+    // full capacity to the GPU; QA R3-02: a band rebuild sends only the band).
+    markRange(pos, vAt * 3, nv * 3);
+    markRange(nor, vAt * 3, nv * 3);
+    markRange(col, vAt * 3, nv * 3);
+    markRange(glow, vAt, nv);
+    markRange(phase, vAt, nv);
+    markRange(idx, iAt, ni);
+    g.setDrawRange(0, iAt + ni);
     const s = g.boundingSphere as Sphere;
     const half = this.opts.chunkRows * 0.5;
     s.center.set(FIELD_COLS * 0.5, -(c.y0 + half), 0);

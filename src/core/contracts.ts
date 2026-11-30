@@ -162,8 +162,16 @@ export interface RenderApi {
    * Split of the last render() call in ms (QA R2-16, Lane A render): jsMs = scene-update JS (chunk
    * jobs, contents, particles, camera, lights), drawMs = the three.js WebGLRenderer.render call.
    * Overwritten every frame (read it, don't keep it). Optional: fakes may leave it out.
+   * QA R3-02 (optional parts of jsMs): chunksMs = chunk window + this frame's chunk job,
+   * contentsMs = instanced contents refresh, particlesMs = particle update.
    */
-  readonly frameTimings?: { readonly jsMs: number; readonly drawMs: number };
+  readonly frameTimings?: {
+    readonly jsMs: number;
+    readonly drawMs: number;
+    readonly chunksMs?: number;
+    readonly contentsMs?: number;
+    readonly particlesMs?: number;
+  };
 }
 
 // =====================================================================================
@@ -460,6 +468,10 @@ export interface GameplayApi {
   sdkHold?(reason: string): void;
   /** Lift an sdkHold(); gameplayStart once when no block reason and no hold remain (after begin()). */
   sdkRelease?(reason: string): void;
+  /** Is `reason` blocking gameplay right now? (QA R3-27: no page-leave save under the return card.) Optional for test stubs. */
+  has?(reason: string): boolean;
+  /** Is `reason` an SDK-only hold right now? (QA R3-20: the ride overlay adopts the hub's ride hold.) Optional for test stubs. */
+  holds?(reason: string): boolean;
 }
 
 /**

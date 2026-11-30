@@ -4,10 +4,15 @@
  *    the first 90 s of the slot). active()/isActive()/next() are computed live from ctx.clock.now(),
  *    so the HUD chip and economy are right even while the sim is paused.
  *  - update(dt) (fixed step) emits 'event:start' / 'event:end' on transitions and runs Wendy.
- *  - Worm Migration: Wendy passes once per live Worm Migration, as soon as the sim runs during it
- *    (at the slot start for a running game; on the first unpaused step for a game that was paused
- *    or booted mid-event). Her tunnel's top row = base row + 5..15 (hash of the slot), nudged off
- *    any Buried Room footprint; base row = the miner's row underground, else their return point.
+ *  - Worm Migration: the event (chip, 'event:start'/'event:end') stays on the slot clock. Wendy
+ *    passes at most once per live Worm Migration, and only where the player can see her (QA
+ *    R3-05): her pass starts on the first step inside the live window when the miner is
+ *    underground and settled (lift state 'none', not riding) with gameplay running (no full panel,
+ *    ad or cinematic), and her tunnel would fall within the camera pan's reach below him. A slot
+ *    that starts during a ride or a hub visit waits for the ride down to settle; if the window
+ *    closes first, her pass (and with it her banner and the Inspector's Wendy line, both keyed on
+ *    'wendy:start' / 'wendy:end') is skipped for that slot. Her tunnel's top row = the miner's row
+ *    + 5..15 (hash of the slot), never above wendyMinRow, nudged off any Buried Room footprint.
  *  - trigger(kind) (debug/e2e) starts that event now for its normal 90 s.
  *  - Gold Rush / Crystal Rain effects are applied by Lane C through isActive().
  * Allocation-free per step: payload and view objects are reused (listeners copy what they keep).
@@ -99,18 +104,31 @@ export function createEvents(ctx: Ctx): EventsImpl {
         ctx.bus.emit('event:start', startEv);
       }
     }
-    if (liveKind === 'wormMigration' && wendyKey !== liveKey && !wendy.active) {
-      wendyKey = liveKey;
-      startWendy(liveSlot);
+    if (liveKind === 'wormMigration' && wendyKey !== liveKey && !wendy.active && minerSettled()) {
+      const y = wendyRow(liveSlot);
+      // Too far below a miner near the top (wendyMinRow keeps her out of the FTUE column): the
+      // camera could not pan to her, so wait until he is deeper (QA R3-05).
+      if (y - ctx.player.y <= B.wendyPanMaxRows) {
+        wendyKey = liveKey;
+        startWendy(y);
+      }
     }
   }
 
-  /** Row Wendy is measured from: the miner underground, else the point the lift returns to. */
-  function baseRow(): number {
+  /**
+   * Can the player watch Wendy pass right now (QA R3-05)? The miner is underground and settled
+   * (not riding the lift) and gameplay runs: no full panel, ad or cinematic. The sim is paused
+   * behind every full panel anyway; the extra checks cover trigger() between steps.
+   */
+  function minerSettled(): boolean {
     const p = ctx.player;
-    if (p && !p.atSurface && p.lift.state === 'none') return Math.max(0, p.y);
-    const ry = ctx.state.player.returnY;
-    return Math.max(0, Number.isFinite(ry) ? ry : 0);
+    if (!p || p.atSurface || p.y < 0 || p.lift.state !== 'none' || p.mode === 'lift') return false;
+    if (ctx.flags.paused) return false;
+    if (ctx.gameplay && ctx.gameplay.active === false) return false;
+    if (ctx.ads && ctx.ads.busy) return false;
+    if (ctx.ui && ctx.ui.isFullPanelOpen()) return false;
+    if (ctx.characters && ctx.characters.cinematic) return false;
+    return true;
   }
 
   function overlapsRoom(y: number, rows: number): boolean {
@@ -122,15 +140,21 @@ export function createEvents(ctx: Ctx): EventsImpl {
     return false;
   }
 
-  function startWendy(slot: number): void {
+  /** Top row of her tunnel for a pass starting now: 5..15 rows below the (settled) miner. */
+  function wendyRow(slot: number): number {
     const rows = B.wendyTunnelRows;
-    const base = baseRow();
+    const base = Math.max(0, ctx.player.y);
     // FTUE: never cut through the guaranteed Topsoil column (DECISIONS.md, Phase 2).
     const minRow = B.wendyMinRow;
     let y = Math.max(minRow, base + wendyOffsetForSlot(slot));
     const [lo, hi] = B.wendyDepthOffset;
     const span = hi - lo + 1;
     for (let k = 0; k < span && overlapsRoom(y, rows); k++) y = Math.max(minRow, base + wendyOffsetForSlot(slot, k + 1));
+    return y;
+  }
+
+  function startWendy(y: number): void {
+    const rows = B.wendyTunnelRows;
     wendy.start(y, B.wendyDurationS, rows);
     wendyStartEv.y = y;
     wendyStartEv.durationS = wendy.durationS;

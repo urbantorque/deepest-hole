@@ -16,8 +16,18 @@
  * under a 'hidden' block, so its unblock('cinematic') cannot send gameplayStart() to a hidden page.
  * Gameplay was already stopped by the cinematic, so the extra reason sends nothing either. The
  * block lifts when the page is visible again, which sends the gameplayStart().
+ *
+ * Leaving the page (QA R3-27): main calls leave('hidden' | 'pagehide'), which runs pageHidden()
+ * and then the save, except while the blocking return card is still open. The offline payout is
+ * only added when the card is collected, and every save stamps lastSeen = now, so a save under
+ * the card would throw the payout away on a reload or a discarded tab. The card pauses the sim, so
+ * nothing worth keeping changed since the last save: skipping it leaves the old save and its
+ * lastSeen, and the next boot shows the same card again (×2 offer included).
  */
 import type { Ctx } from '../core/context';
+
+/** The blocking return card's gameplay block (ReturnCard's RETURN_BLOCK; a test keeps them equal). */
+export const RETURN_CARD_BLOCK = 'panel:return';
 
 /** The slice of the ads manager the shell needs (AdsImpl in the game). */
 export interface OfferView {
@@ -40,6 +50,11 @@ export interface SessionShell {
   pageHidden(): void;
   /** visibilitychange -> visible, or pageshow. */
   pageVisible(): void;
+  /**
+   * visibilitychange -> hidden ('hidden') or pagehide ('pagehide'): pageHidden(), then an immediate
+   * save, skipped while the blocking return card is open (QA R3-27). True when it saved.
+   */
+  leave(reason: 'hidden' | 'pagehide'): boolean;
   /** gameplay.begin() has been called. */
   readonly begun: boolean;
   /** The 'hidden' block is held (a cinematic was cut short by a tab hide). */
@@ -78,7 +93,7 @@ export function createSessionShell(ctx: Ctx, ads: OfferView, opts: SessionShellO
     if (heldS >= holdMaxS) begin();
   }
 
-  return {
+  const shell: SessionShell = {
     firstFrame(): void {
       ready = true;
       tryBegin(0);
@@ -100,6 +115,13 @@ export function createSessionShell(ctx: Ctx, ads: OfferView, opts: SessionShellO
       hiddenHeld = false;
       ctx.gameplay.unblock('hidden');
     },
+    leave(reason: 'hidden' | 'pagehide'): boolean {
+      shell.pageHidden();
+      const gp = ctx.gameplay;
+      if (typeof gp.has === 'function' && gp.has(RETURN_CARD_BLOCK)) return false;
+      ctx.save.save(reason, true);
+      return true;
+    },
     get begun(): boolean {
       return begun;
     },
@@ -107,4 +129,5 @@ export function createSessionShell(ctx: Ctx, ads: OfferView, opts: SessionShellO
       return hiddenHeld;
     },
   };
+  return shell;
 }

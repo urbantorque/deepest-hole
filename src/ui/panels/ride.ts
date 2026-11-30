@@ -12,7 +12,12 @@
  * ends, the skip is used, the player declines, or the offer is hidden. The gate keeps the pairing.
  * When an ad blocker hides the Skip on a ride over 6 s, a short notice says so (QA R2-25,
  * CrazyGames: show a notice on functions blocked because of the ad blocker).
+ * Ride down from the hub (QA R3-20): the hub takes this hold before it closes when the coming ride
+ * will offer Skip (rideDownFromHub), and the overlay adopts it, so closing the hub sends no
+ * gameplayStart that the Skip offer would stop again a moment later.
  */
+import type { Ctx } from '../../core/context';
+import { DIG_MAX_X, DIG_MIN_X } from '../../core/field';
 import { Flag, NumSlot, TextSlot, VarSlot, Vis, add, button, h, icon, testid } from '../dom';
 import { ICON_DOWN, ICON_UP, ICON_VIDEO } from '../icons';
 import { t } from '../i18n';
@@ -21,6 +26,59 @@ import type { Kit } from '../kit';
 
 /** SDK-only hold reason while the rewarded Skip is offered. */
 export const RIDE_HOLD = 'ride';
+
+/** Least seconds left on a ride for the Skip to show (the overlay's own rule below). */
+const SKIP_MIN_LEFT_S = 1.5;
+
+/**
+ * The hub's Ride down (QA R3-20). Closing the hub used to send gameplayStart at once, and the Skip
+ * offer's hold sent gameplayStop 0.1 to 1 s later, once the miner had walked to the shaft and the
+ * ride began: a sub-second gameplay segment with no player control. Now the ride's SDK-only hold
+ * is taken before the hub closes, and kept when the coming ride will offer Skip (the overlay's
+ * rule: longer than skipRideMinS, no ad pending, Skip off cooldown by the time the ride starts).
+ * The overlay adopts it: it keeps it through the walk and decides when the ride starts. Otherwise
+ * it is released at once, so gameplayStart goes out when the hub closes, as before.
+ * A hold that is already there (the overlay's, or an earlier hand-over) is not this call's: it is
+ * neither taken again nor released here (review of QA R3-20), and the overlay goes on owning it.
+ * Returns player.rideDown()'s result.
+ */
+export function rideDownFromHub(ctx: Ctx, closeHub: () => void): boolean {
+  const gp = ctx.gameplay;
+  const held = typeof gp.holds === 'function' && gp.holds(RIDE_HOLD);
+  const canHold = !held && typeof gp.sdkHold === 'function' && typeof gp.sdkRelease === 'function';
+  if (canHold) gp.sdkHold!(RIDE_HOLD);
+  let ok = false;
+  try {
+    closeHub();
+    ok = ctx.player.rideDown();
+  } finally {
+    if (canHold && !(ok && keepHold(ctx))) gp.sdkRelease!(RIDE_HOLD);
+  }
+  return ok;
+}
+
+/** rideWillOfferSkip, but a failing estimate lets the hold go (gameplayStart at the hub close). */
+function keepHold(ctx: Ctx): boolean {
+  try {
+    return rideWillOfferSkip(ctx);
+  } catch {
+    return false;
+  }
+}
+
+/** Right after a successful player.rideDown(): will that ride offer the rewarded Skip? */
+function rideWillOfferSkip(ctx: Ctx): boolean {
+  const b = ctx.balance.lift;
+  const lift = ctx.player.lift;
+  // Already in the shaft column: the ride has begun. Else rideDown() set the trip's start depth to
+  // the ride's target, and the ride lasts what the controller's rideDuration gives for it.
+  const dur = lift.state !== 'none' ? lift.durationS : Math.min(b.maxRideS, ctx.economy.rideSeconds(ctx.state.trip.startDepth));
+  if (!(dur > b.skipRideMinS) || !(dur > SKIP_MIN_LEFT_S) || ctx.ads.busy) return false;
+  // The walk to the shaft is at most the lawn's width; a cooldown that ends on the way still counts
+  // (a wrong "yes" only moves gameplayStart to the ride start; a wrong "no" would be the old pair).
+  const walkS = lift.state !== 'none' ? 0 : (DIG_MAX_X - DIG_MIN_X) / Math.max(0.1, b.autoWalkCellsPerS) + 0.5;
+  return ctx.ads.cooldownLeftS('skipRide') <= walkS;
+}
 
 export class RideOverlay {
   readonly el: HTMLElement;
@@ -39,6 +97,8 @@ export class RideOverlay {
   private readonly pair = newPair();
   /** gameplay.sdkHold(RIDE_HOLD) is held. */
   private holding = false;
+  /** The hold came from the hub's Ride down and the ride has not started yet (QA R3-20). */
+  private handoff = false;
 
   constructor(private readonly kit: Kit) {
     const doc = kit.doc;
@@ -116,21 +176,31 @@ export class RideOverlay {
 
   update10(): void {
     const ctx = this.kit.ctx;
+    const gp = ctx.gameplay;
+    // The hub's Ride down took the hold before it closed (rideDownFromHub): adopt it (QA R3-20).
+    if (!this.holding && typeof gp.holds === 'function' && gp.holds(RIDE_HOLD)) {
+      this.holding = true;
+      this.handoff = true;
+    }
     const lift = ctx.player.lift;
     const on = lift.state !== 'none';
     this.vis.set(on);
     if (!on) {
-      this.setHold(false);
       this.noticeVis.set(false);
+      // A handed-over hold lasts while the miner walks to the shaft (no control); the ride decides.
+      if (this.handoff && ctx.player.mode === 'autoWalk') return;
+      this.handoff = false;
+      this.setHold(false);
       return;
     }
+    this.handoff = false;
     const up = lift.state === 'up';
     this.upGone.set(!up);
     this.downGone.set(up);
     this.label.set(up ? t('ride.up') : t('ride.down'));
     this.depth.set(Math.floor(ctx.player.depth()));
     this.prog.set(Math.round(Math.max(0, Math.min(1, lift.t)) * 100) / 100);
-    const long = lift.durationS > ctx.balance.lift.skipRideMinS && lift.remainingS > 1.5;
+    const long = lift.durationS > ctx.balance.lift.skipRideMinS && lift.remainingS > SKIP_MIN_LEFT_S;
     const open = !this.declined && !ctx.ads.busy && long;
     pairState(ctx.ads, 'skipRide', open, this.pair);
     this.adVis.set(this.pair.ad);

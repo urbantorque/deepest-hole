@@ -1,7 +1,10 @@
 /**
  * Lane D / Lane A (Phase 4 round 2). Return card (SPEC §7, §16 placement 4) on 'offline:earnings':
- * "Your pets mined 12.4K coins while you were away." (+ "Mole Patrol and Rock Bottom passed you
- * while you were away." when crews passed you: up to 3 names, 'return.and' joins the last two).
+ * "Your pets mined 12.4K coins while you were away." (+ "Meanwhile, Mole Patrol and Rock Bottom dug
+ * past you." when crews passed you: up to 3 names, 'return.and' joins the last two). With no pet
+ * coins the pets sentence is hidden and the crews line stands alone: "While you were away, …"
+ * (QA R3-08). A page hide or unload while the card is open writes no save (session.ts leave(),
+ * QA R3-27): the payout is only added on collect, so the next boot shows the same card.
  * [Collect] (data-ad-alt) and [▶ Watch ad: x2] (data-ad) of identical size and style (.dh-pair);
  * either one closes it.
  *
@@ -109,7 +112,12 @@ export class ReturnCard {
     const shown: string[] = [];
     for (let i = 0; i < passedBy.length && i < (more ? 2 : 3); i++) shown.push(displayName(passedBy[i]));
     const names = more ? shown.join(', ') : joinNames(shown, andPair);
-    const passedText = !names ? '' : more ? t('return.passedMore', { crews: names, n: more }) : t('return.passed', { crews: names });
+    // "Meanwhile, …" follows the pets sentence; without it the card opens on "While you were away, …" (QA R3-08).
+    const passedText = !names
+      ? ''
+      : more
+        ? t(c > 0 ? 'return.passedMore' : 'return.passedMoreAlone', { crews: names, n: more })
+        : t(c > 0 ? 'return.passed' : 'return.passedAlone', { crews: names });
     this.passed.set(passedText);
     this.passedVis.set(names.length > 0);
     this.el.setAttribute('aria-label', c > 0 ? titleText : passedText);

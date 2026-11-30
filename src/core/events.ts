@@ -149,6 +149,8 @@ export interface GameEvents {
   'inspector:say': { key: string; trigger: string; priority: boolean; params?: Record<string, string | number> };
   /** The Inspector's line shown inside a discovery card (find / room), never in the bubble (QA R2-07). */
   'inspector:card': { key: string; kind: 'find' | 'room'; id: number };
+  /** The Inspector's first-sell / first-purchase line, shown in the hub's strip, never in the bubble (QA R3-06). */
+  'inspector:hub': { key: string; trigger: string };
   'grade:stamped': { grade: Grade; verdictKey: string };
   'gerald:seen': Record<string, never>;
   'gerald:snore': { strength: number };

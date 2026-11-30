@@ -12,12 +12,14 @@ import { layerOfRow } from '../src/core/field';
 import { SPECIAL, type BreakCause, type LayerId, type RarityId } from '../src/core/ids';
 import { createTestCtx, defaultFakeGen, FakeWorld, noopEconomy } from '../src/core/testing';
 import { createMuseum } from '../src/museum/museum';
-import { PROP_MODEL_BACK_Z, PROP_MODEL_FRONT_Z, ROOM_PROP_BACK_Z, ROOM_PROP_FRONT_Z, createMuseumRender, roomPropZ } from '../src/museum/render';
+import { PROP_MODEL_BACK_Z, PROP_MODEL_FRONT_Z, ROOM_PREBUILD_ROWS, ROOM_PROP_BACK_Z, ROOM_PROP_FRONT_Z, createMuseumRender, roomPropZ } from '../src/museum/render';
 import { buildRoomProp } from '../src/museum/models';
 import { GeoBuilder } from '../src/characters/geo';
 import { buildMinerBody } from '../src/characters/miner';
 import { BACK_Z } from '../src/render/mesher';
 import type { Mesh } from 'three';
+import { DIG_MIN_X, SURFACE_LAYOUT } from '../src/core/field';
+import { PLINTHS_PER_ROW, plinthX, plinthZ } from '../src/museum/render';
 
 type Spec = Partial<CellInfo>;
 
@@ -254,16 +256,18 @@ describe('Phase 4 perf: museum builds never run inside a discovery event (QA R1-
   it('room props are built one room per unit, and dropped on a new field', () => {
     const { ctx, museum } = setup({});
     const world = ctx.world as FakeWorld;
+    // Far below the camera (QA R3-13 prebuilds rooms within ROOM_PREBUILD_ROWS of it): only
+    // discovery asks for these.
     (world as unknown as { rooms: () => { roomId: number; x0: number; y0: number; w: number; h: number }[] }).rooms = () => [
-      { roomId: 0, x0: 22, y0: 40, w: 7, h: 5 },
-      { roomId: 1, x0: 22, y0: 120, w: 7, h: 5 },
+      { roomId: 0, x0: 22, y0: 400, w: 7, h: 5 },
+      { roomId: 1, x0: 22, y0: 480, w: 7, h: 5 },
     ];
     museum.init();
     const r = museum.render!;
     const base = r.triangles();
     ctx.state.rooms[0] = true;
     ctx.state.rooms[1] = true;
-    ctx.bus.emit('room:discovered', { roomId: 0, x: 25, y: 40 });
+    ctx.bus.emit('room:discovered', { roomId: 0, x: 25, y: 400 });
     expect(r.triangles()).toBe(base);
     museum.update(1 / 60);
     const oneRoom = r.triangles();
@@ -278,6 +282,49 @@ describe('Phase 4 perf: museum builds never run inside a discovery event (QA R1-
     ctx.bus.emit('world:reset', { fieldNumber: ctx.state.fieldNumber });
     r.flush();
     expect(r.triangles()).toBeLessThan(oneRoom);
+  });
+
+  // QA R3-13: props used to build one unit per idle period after the room opened (up to ~1.5 s of
+  // an empty room on screen). Now they exist, hidden, once the camera comes within range.
+  it('room props exist before discovery once the room is in range, and show in the discovery frame with no build', () => {
+    const { ctx, museum } = setup({});
+    const world = ctx.world as FakeWorld;
+    (world as unknown as { rooms: () => { roomId: number; x0: number; y0: number; w: number; h: number }[] }).rooms = () => [
+      { roomId: 0, x0: 22, y0: 400, w: 7, h: 5 },
+    ];
+    museum.init();
+    const r = museum.render!;
+    const props = () => {
+      let m: Mesh | null = null;
+      ctx.render.scene.traverse((o) => {
+        if (o.name === 'room-props-0') m = o as Mesh;
+      });
+      return m as Mesh | null;
+    };
+    const cam = ctx.render.camera.position;
+    cam.set(25, -2, 20); // on the lawn: the room is far away
+    museum.update(0.6);
+    expect(props()).toBeNull();
+    // Digging down: the camera comes within range of the room (fixed depth for this field).
+    cam.set(25, -(402.5 - ROOM_PREBUILD_ROWS + 5), 20);
+    museum.update(0.6);
+    museum.update(1 / 60);
+    expect(props()).not.toBeNull();
+    expect(props()!.visible).toBe(false); // hidden until it is discovered
+    expect(r.pendingWork()).toBe(0);
+    // At the room, not yet discovered: still hidden.
+    cam.set(25, -398, 20);
+    museum.update(1 / 60);
+    expect(props()!.visible).toBe(false);
+    // Discovery: shown in that very update, and nothing is built for it.
+    const tris = r.triangles();
+    ctx.bus.emit('room:discovered', { roomId: 0, x: 25, y: 400 });
+    museum.update(1 / 60);
+    expect(props()!.visible).toBe(true);
+    expect(r.triangles()).toBe(tris);
+    museum.update(0.6);
+    expect(r.pendingWork()).toBe(0);
+    expect(r.triangles()).toBe(tris);
   });
 
   it('with an idle scheduler the work waits for idle time', () => {
@@ -369,5 +416,47 @@ describe('Buried Room props sit behind the miner (QA R2-30)', () => {
     // The press is affine inside that range: distinct depths stay distinct.
     expect(roomPropZ(0.3)).toBeLessThan(roomPropZ(0.31));
     expect(roomPropZ(-0.54)).toBeGreaterThan(roomPropZ(-0.55));
+  });
+});
+
+describe('plinth slots fill from the sell-stand side outward (QA R3-14)', () => {
+  const stand = SURFACE_LAYOUT.sellStandCol + 0.5;
+  const SLOTS = PLINTHS_PER_ROW * 2;
+
+  it('the Rubber Duck (find 0) and the first finds stand nearest the sell stand, in the normal lawn view', () => {
+    expect(FINDS[0].key).toBe('rubberDuck');
+    expect(FINDS.length).toBeLessThanOrEqual(SLOTS);
+    // Each row runs from the stand side outward (left), evenly spaced.
+    for (let row = 0; row < 2; row++)
+      for (let c = 1; c < PLINTHS_PER_ROW; c++) {
+        const id = row * PLINTHS_PER_ROW + c;
+        expect(plinthX(id), `slot ${id}`).toBeLessThan(plinthX(id - 1));
+      }
+    expect(plinthX(0)).toBeCloseTo(DIG_MIN_X - 0.5, 9);
+    // QA R3-14 measured at 1280x720 with the miner at the stand: x 12 at screen x -123 and x 14 at
+    // -23 (50 px per unit), so the view's left edge is at about x 14.5 and the old first slot (x 12)
+    // was off screen. The duck now stands 8 units from the stand.
+    const viewLeftX = 14 + 23 / 50;
+    expect(stand - plinthX(0)).toBeLessThanOrEqual(8);
+    // The Topsoil and Clay finds (the first half hour) all stand in that view, with a margin.
+    for (let id = 0; id < FINDS.length && FINDS[id].maxDepth <= 75; id++) expect(plinthX(id), FINDS[id].key).toBeGreaterThan(viewLeftX + 1.5);
+  });
+
+  it('no plinth stands in the Museum building, on the egg pedestal, under the lift or at the sell stand', () => {
+    const half = 0.17; // plinth base half width (src/museum/models.ts buildPlinth)
+    const m = SURFACE_LAYOUT.museum;
+    const spots = new Set<string>();
+    for (let id = 0; id < SLOTS; id++) {
+      const x = plinthX(id);
+      const z = plinthZ(id);
+      spots.add(`${x.toFixed(3)},${z}`);
+      // Museum base 5.4 x 2.7 around its anchor (buildMuseumBuilding).
+      expect(Math.abs(x - m.x) < 2.7 + half && Math.abs(z - m.z) < 1.35 + half, `slot ${id} in the Museum`).toBe(false);
+      expect(x + half, `slot ${id}`).toBeLessThan(SURFACE_LAYOUT.eggPedestal.x - 0.58);
+      expect(x + half, `slot ${id}`).toBeLessThan(SURFACE_LAYOUT.inspector.x - 0.5);
+      expect(x + half, `slot ${id}`).toBeLessThan(DIG_MIN_X); // never over the diggable lawn (lift, stand, the miner's walk)
+      expect(z).toBeLessThan(-1.5); // behind the walk line
+    }
+    expect(spots.size).toBe(SLOTS);
   });
 });

@@ -35,6 +35,8 @@ interface RowNode {
   hatVis: Vis;
   name: TextSlot;
   lastName: string;
+  /** Your row: the raw name last shown (the display name is looked up only when it changes). */
+  lastRaw: string | null;
   lastReb: number;
   nem: Vis;
   reb: TextSlot;
@@ -146,6 +148,7 @@ export class Board {
         hatVis: new Vis(hat),
         name: new TextSlot(name),
         lastName: '#',
+        lastRaw: null,
         lastReb: -1,
         nem: new Vis(nem),
         reb: new TextSlot(reb),
@@ -285,9 +288,14 @@ export class Board {
       nd.nem.set(!row.isPlayer && row.isNemesis);
       if (row.isPlayer) {
         myRank = r + 1;
-        const nm = row.name && row.name !== 'You' ? displayName(row.name) : t('board.you');
-        nd.name.set(nm);
-        nd.lastName = nm;
+        // Name lookups (string building) only when the name changes (QA R3-02: nothing is built
+        // at the HUD rate when nothing changed).
+        if (row.name !== nd.lastRaw) {
+          nd.lastRaw = row.name;
+          const nm = row.name && row.name !== 'You' ? displayName(row.name) : t('board.you');
+          nd.name.set(nm);
+          nd.lastName = nm;
+        }
         const url = row.avatarUrl ?? null;
         if (url !== nd.avatarUrl) {
           nd.avatarUrl = url;

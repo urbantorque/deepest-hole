@@ -5,7 +5,9 @@
  *    two rows of fixed slots by find id, so the lawn fills up over time),
  *  - a big low-poly skeleton per completed fossil set (SURFACE_LAYOUT.skeletons),
  *  - props inside discovered Buried Rooms (hut, lantern, note, nest, bones, rowboat...), behind
- *    the cut plane, from ctx.world.rooms() + ROOM_DEFS props.
+ *    the cut plane, from ctx.world.rooms() + ROOM_DEFS props. QA R3-13: a room's props are built
+ *    hidden once the camera is within ROOM_PREBUILD_ROWS of it and shown when it is discovered, so
+ *    they are on screen in the frame the room opens.
  * Surface groups exist only while the camera is near the surface; room props only near their room.
  *
  * Perf (QA R1-11): nothing is built inside a discovery event. refreshFinds/refreshRooms/... only
@@ -22,6 +24,7 @@ import type { Ctx } from '../core/context';
 import type { RoomPlacement } from '../core/contracts';
 import { SURFACE_LAYOUT } from '../core/field';
 import { GeoBuilder } from '../characters/geo';
+import { IDLE_MUSEUM, idleMeter, idleNow } from '../render/idle';
 import { buildFindModel, buildMuseumBuilding, buildPlinth, buildRoomProp, buildSkeleton } from './models';
 
 /** Plinth slots per row (two rows: 40 finds). */
@@ -31,6 +34,12 @@ const PLINTH_ROW_Z = [SURFACE_LAYOUT.plinths.z, SURFACE_LAYOUT.plinths.z - 0.55]
 const SURFACE_CAM_Y = -26;
 /** Room props are shown while the camera is within this many rows of the room. */
 const ROOM_NEAR_ROWS = 28;
+/**
+ * QA R3-13: a room's props are built (in idle time, hidden) once the camera comes within this many
+ * rows of the room, discovered or not, so they are there the moment it opens. Room depths are fixed
+ * per field; this is well beyond the terrain chunk window (±2 screens), as for Gerald.
+ */
+export const ROOM_PREBUILD_ROWS = 120;
 /**
  * QA R2-30: Buried Room props are pressed into the back of the room, z in [ROOM_PROP_BACK_Z,
  * ROOM_PROP_FRONT_Z], behind the miner (his body reaches z -0.2 at most when turned) and his pets,
@@ -128,6 +137,7 @@ export function skeletonX(set: number): number {
 
 interface RoomMesh {
   roomId: number;
+  x0: number;
   y0: number;
   h: number;
   mesh: Mesh | null;
@@ -304,7 +314,7 @@ export function createMuseumRender(ctx: Ctx, opts: { idle?: MuseumIdle | null } 
         buildRoomProp(b, g, prop.kind, { x: cx + 0.5, y: -(cy + 0.5), floorY, ceilY });
       }
     }
-    const rm: RoomMesh = { roomId: pl.roomId, y0: pl.y0, h: pl.h, mesh: null, glow: null };
+    const rm: RoomMesh = { roomId: pl.roomId, x0: pl.x0, y0: pl.y0, h: pl.h, mesh: null, glow: null };
     if (b.vertexCount > 0) {
       rm.mesh = new Mesh(pressBack(b.build()), mat);
       rm.mesh.name = 'room-props-' + pl.roomId;
@@ -333,28 +343,52 @@ export function createMuseumRender(ctx: Ctx, opts: { idle?: MuseumIdle | null } 
     return false;
   }
 
+  /** The camera's row (rows grow downward; world y = -row). */
+  function camRow(): number {
+    return -ctx.render.camera.position.y;
+  }
+
+  /** Should this room's props exist now: discovered, or close enough to be reached soon (QA R3-13)? */
+  function roomWanted(pl: RoomPlacement, cr: number): boolean {
+    if (ctx.state.rooms[pl.roomId]) return true;
+    return Math.abs(cr - (pl.y0 + pl.h * 0.5)) < ROOM_PREBUILD_ROWS;
+  }
+
+  /** A wanted room without props (checked at 2 Hz: at most 3 rooms per field). */
+  function roomDue(): boolean {
+    const pls = placements();
+    const cr = camRow();
+    for (let i = 0; i < pls.length; i++) if (!hasRoom(pls[i].roomId) && roomWanted(pls[i], cr)) return true;
+    return false;
+  }
+
   /**
    * One unit of room work: drop every room after a field change (new placements), else build the
-   * props of ONE newly discovered room. Returns true when the rooms are up to date.
+   * props of ONE wanted room: a discovered one, or (QA R3-13) one the camera is approaching, built
+   * hidden ahead of its discovery so it never builds in (or pops in after) the discovery frame.
+   * Discovery only shows it (updateVisibility). Returns true when the rooms are up to date.
    */
   function stepRooms(): boolean {
     const field = ctx.state.fieldNumber;
-    const seen = ctx.state.rooms;
     if (field !== builtField) {
       disposeRooms();
       builtField = field;
     }
-    // A room no longer discovered (state replaced on load): rebuild from scratch.
+    const pls = placements();
+    // A room whose placement moved (a new world under the same field number): rebuild from scratch.
     for (let i = 0; i < roomMeshes.length; i++) {
-      if (!seen[roomMeshes[i].roomId]) {
+      const rm = roomMeshes[i];
+      let same = false;
+      for (let j = 0; j < pls.length; j++) if (pls[j].roomId === rm.roomId && pls[j].x0 === rm.x0 && pls[j].y0 === rm.y0) same = true;
+      if (!same) {
         disposeRooms();
         break;
       }
     }
-    const pls = placements();
+    const cr = camRow();
     for (let i = 0; i < pls.length; i++) {
       const pl = pls[i];
-      if (seen[pl.roomId] && !hasRoom(pl.roomId)) {
+      if (!hasRoom(pl.roomId) && roomWanted(pl, cr)) {
         roomMeshes.push(buildRoom(pl));
         return false;
       }
@@ -394,7 +428,10 @@ export function createMuseumRender(ctx: Ctx, opts: { idle?: MuseumIdle | null } 
 
   function onIdle(): void {
     idleQueued = false;
+    const t0 = idleNow();
     workOne();
+    // Perf probe (QA R3-02): idle work is outside the frame timings.
+    idleMeter.record(IDLE_MUSEUM, idleNow() - t0);
   }
 
   function camY(): number {
@@ -404,10 +441,12 @@ export function createMuseumRender(ctx: Ctx, opts: { idle?: MuseumIdle | null } 
   function updateVisibility(): void {
     const cy = camY();
     surface.visible = cy > SURFACE_CAM_Y;
+    const seen = ctx.state.rooms;
     for (let i = 0; i < roomMeshes.length; i++) {
       const r = roomMeshes[i];
       const ry = -(r.y0 + r.h * 0.5);
-      const near = Math.abs(cy - ry) < ROOM_NEAR_ROWS;
+      // Props built ahead of discovery stay hidden until the room opens (QA R3-13).
+      const near = Math.abs(cy - ry) < ROOM_NEAR_ROWS && !!seen[r.roomId];
       if (r.mesh) r.mesh.visible = near;
       if (r.glow) r.glow.visible = near;
     }
@@ -431,7 +470,7 @@ export function createMuseumRender(ctx: Ctx, opts: { idle?: MuseumIdle | null } 
         checkT = 0.5;
         if (findSignature() !== findSig) findsDirty = true;
         if (setSignature() !== setSig) setsDirty = true;
-        if (roomSignature() !== roomSig) roomsDirty = true;
+        if (roomSignature() !== roomSig || (!roomsDirty && roomDue())) roomsDirty = true;
       }
       if (pendingWork() > 0) {
         if (!idle) workOne();

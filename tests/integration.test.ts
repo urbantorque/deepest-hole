@@ -15,14 +15,16 @@ import { BALANCE } from '../src/config/balance';
 import type { Ctx } from '../src/core/context';
 import type { AdCallbacks, Platform, UiApi } from '../src/core/contracts';
 import { SPAWN_X, SURFACE_Y, rowOfDepth } from '../src/core/field';
+import { COOLDOWN } from '../src/core/state';
 import { FakePlatform, noopAudio, noopInput, noopRender } from '../src/core/testing';
 import { TestClock } from '../src/core/time';
 import { createGame, type Game } from '../src/game';
 import { MockPlatform } from '../src/platform/mock';
-import { createSessionShell, type SessionShell } from '../src/platform/session';
+import { RETURN_CARD_BLOCK, createSessionShell, type SessionShell } from '../src/platform/session';
 import { FakeDocument, FakeEvent, byTestId, fakeRoot, isShown, type FakeElement } from '../src/ui/dev/fakeDom';
 import type { Kit } from '../src/ui/kit';
 import { PanelStack, Throttle } from '../src/ui/logic/core';
+import { RETURN_BLOCK } from '../src/ui/panels/returnCard';
 import { RideOverlay } from '../src/ui/panels/ride';
 import { createUi, type UiImpl } from '../src/ui/ui';
 
@@ -392,7 +394,7 @@ describe('integration: the real game composition', () => {
     };
     const blocked = await shown(true, 60);
     expect(blocked).toMatchObject({ notice: true, skip: false, held: false });
-    expect(blocked.text).toBe('Video skip is off because an ad blocker is on.');
+    expect(blocked.text).toBe('Skip ride is off while an ad blocker is on.'); // names the button the player knows (R3-21)
     expect(await shown(false, 60)).toMatchObject({ notice: false, skip: true, held: true });
     expect(await shown(true, 15)).toMatchObject({ notice: false, skip: false }); // a short ride offers no Skip anyway
   });
@@ -403,6 +405,7 @@ describe('integration: the real game composition', () => {
     g0.ctx.economy.addCoins(g0.ctx.pets.eggPrice('dirt') + 5, 'grant');
     expect(g0.ctx.pets.buyEgg('dirt')).toBe(true);
     expect(g0.ctx.pets.hatch(g0.ctx.state.eggs[g0.ctx.state.eggs.length - 1].id)).not.toBeNull();
+    await Promise.resolve(); // flush g0's own microtask saves (hatch, purchase) before the clock jumps
     g0.ctx.save.save('test', true);
     g0.clock.wallMs += 3600 * 1000;
     const platform = new FakePlatform();
@@ -557,6 +560,123 @@ describe('integration: the real game composition', () => {
     expect(basic.g.ctx.gameplay.active).toBe(false);
     basic.tid('return-collect').click();
     expect(sdkSeq(basic.platform)).toEqual(['gameplayStart']);
+  });
+
+  it('leaving the page under the return card keeps the payout: no save, the next boot shows the same card (R3-27)', async () => {
+    const r = await returningPlayer();
+    const { g, platform, shell, tid } = r;
+    await run(g, 0.2);
+    expect(isShown(tid('return-card'))).toBe(true);
+    expect(RETURN_CARD_BLOCK).toBe(RETURN_BLOCK); // the shell skips the save under exactly this block
+    const key = BALANCE.save.key;
+    const before = platform.store.get(key);
+    expect(before).toBeTruthy();
+    // A tab switch, then a reload or close, while the card is still up: nothing overwrites lastSeen.
+    expect(shell.leave('hidden')).toBe(false);
+    expect(shell.leave('pagehide')).toBe(false);
+    expect(platform.store.get(key)).toBe(before);
+    // The reload: the same payout is waiting, so the next boot opens the card again.
+    const again = boot(platform, r.clock);
+    const off2 = again.computeOffline();
+    expect(off2 && off2.coins).toBeGreaterThanOrEqual(r.off.coins);
+    // The card still works after the tab comes back; once it is collected, leaving saves as usual.
+    shell.pageVisible();
+    const coins = g.ctx.state.coins;
+    tid('return-collect').click();
+    expect(g.ctx.state.coins).toBe(coins + r.off.coins);
+    expect(shell.leave('pagehide')).toBe(true);
+    expect(platform.store.get(key)).not.toBe(before);
+    const after = boot(platform, r.clock);
+    expect(after.ctx.state.coins).toBe(g.ctx.state.coins); // paid once, kept
+    expect(after.computeOffline()).toBeNull(); // nothing left to pay twice
+  });
+
+  /** A fresh game with the REAL UI on a fake DOM (hub, ride overlay, return card), gameplay begun. */
+  async function freshRealUi(platform = new FakePlatform()) {
+    let real: UiImpl | null = null;
+    const clock = new TestClock();
+    const g = createGame({
+      platform,
+      clock,
+      debug: true,
+      rngSeed: 7,
+      overrides: { render: () => noopRender(), ui: (c) => (real = createUi(c)), audio: () => noopAudio(), input: () => noopInput() },
+    });
+    g.ctx.bus.strict = true;
+    g.ctx.characters.init();
+    g.ctx.museum.init();
+    const d = fakeRoot(1280, 720);
+    real!.init(d.asHtml);
+    await Promise.resolve();
+    await Promise.resolve(); // the ads manager's startup hasAdblock() check
+    g.ctx.gameplay.begin();
+    const q = (sel: string): FakeElement => d.root.querySelector(sel)!;
+    return { g, platform, clock, q, tid: (id: string): FakeElement => byTestId(d.root, id)! };
+  }
+
+  /** Dig to `depthM`, ride up (declining any Skip) and wait for the hub. */
+  async function toHubFrom(r: Awaited<ReturnType<typeof freshRealUi>>, depthM: number): Promise<void> {
+    const { ctx } = r.g;
+    ctx.player.teleport(SPAWN_X, rowOfDepth(depthM));
+    await run(r.g, 0.5);
+    expect(ctx.player.callLift()).toBe(true);
+    await run(r.g, 0.5);
+    const alt = r.q('[data-ad-alt="skipRide"]');
+    if (isShown(alt)) alt.click();
+    await run(r.g, 40);
+    expect(ctx.player.atSurface).toBe(true);
+    expect(ctx.ui.isFullPanelOpen()).toBe(true); // the hub (no midgame in the first 3 minutes)
+  }
+
+  it('Ride down from the hub: no sub-second gameplayStart/Stop pair before a ride that offers Skip (R3-20, L52, L63)', async () => {
+    const r = await freshRealUi();
+    const { g, platform } = r;
+    const { ctx } = g;
+    const seq = (): string[] => sdkSeq(platform);
+    await toHubFrom(r, 60);
+    const n = seq().length;
+    expect(seq()[n - 1]).toBe('gameplayStop'); // the hub
+    r.tid('ride-down').click();
+    expect(ctx.ui.isFullPanelOpen()).toBe(false);
+    expect(ctx.gameplay.active).toBe(true); // the sim runs: the miner walks to the shaft
+    expect(g.gameplay.holds('ride')).toBe(true); // the ride's SDK-only hold, taken before the hub closed
+    expect(seq().length).toBe(n); // no gameplayStart at the hub close
+    for (let i = 0; i < 40 && ctx.player.lift.state === 'none'; i++) await run(g, 0.1);
+    expect(ctx.player.lift.state).toBe('down');
+    await run(g, 0.3);
+    const skip = r.q('[data-ad="skipRide"]');
+    expect(isShown(skip)).toBe(true);
+    expect(seq().length).toBe(n); // still stopped while the Skip is on screen: no start/stop pair
+    r.q('[data-ad-alt="skipRide"]').click(); // decline: the offer ends, gameplay starts once
+    expect(seq().slice(n)).toEqual(['gameplayStart']);
+    await run(g, 15);
+    expect(ctx.player.lift.state).toBe('none');
+    expect(g.gameplay.holds('ride')).toBe(false);
+    expect(seq().slice(n)).toEqual(['gameplayStart']);
+    expectAlternating(seq());
+  });
+
+  it('Ride down from the hub with no Skip coming (short ride, or the Skip on cooldown): gameplayStart when the hub closes', async () => {
+    // A 15 m ride lasts 3 s: no Skip, so the hub's hold is let go at once.
+    const short = await freshRealUi();
+    await toHubFrom(short, 15);
+    const n = sdkSeq(short.platform).length;
+    short.tid('ride-down').click();
+    expect(short.g.gameplay.holds('ride')).toBe(false);
+    expect(sdkSeq(short.platform).slice(n)).toEqual(['gameplayStart']);
+    await run(short.g, 6);
+    expect(sdkSeq(short.platform).slice(n)).toEqual(['gameplayStart']);
+    // A long ride, but the Skip was just used: same.
+    const cool = await freshRealUi();
+    await toHubFrom(cool, 60);
+    cool.g.ctx.state.cooldowns[COOLDOWN.skipRideReadyAt] = cool.clock.now() + 60_000;
+    const m = sdkSeq(cool.platform).length;
+    cool.tid('ride-down').click();
+    expect(cool.g.gameplay.holds('ride')).toBe(false);
+    expect(sdkSeq(cool.platform).slice(m)).toEqual(['gameplayStart']);
+    await run(cool.g, 4);
+    expect(sdkSeq(cool.platform).slice(m)).toEqual(['gameplayStart']);
+    expectAlternating(sdkSeq(cool.platform));
   });
 
   it('a tab hidden during the rebirth cinematic sends no gameplayStart until the page is visible (R1-38)', async () => {

@@ -8,9 +8,12 @@
  *  - Full panels pair gameplay.block('panel:<id>') / unblock exactly once (logic/core PanelStack)
  *    and emit 'ui:panel'. Cards, toasts and the ride overlay never block. The return card blocks
  *    ('panel:return', held by ReturnCard itself, QA R2-11) but is not a PanelStack panel.
- *  - Grade flow: 'grade:stamped' + 'surface:arrived' (either order) -> stamp ~1.6 s ->
- *    exactly one 'grade:done' -> Lane E (midgame if eligible) -> 'surface:ready' -> hub opens.
- *    If 'surface:ready' never comes (and no ad is running) the hub opens after 2.5 s anyway.
+ *  - Grade flow: 'grade:stamped' + 'surface:arrived' (either order) -> stamp
+ *    BALANCE.inspector.gradeStampS (3.4 s, QA R3-11: the verdict is readable for ~2.7 s), its
+ *    fade-out over the last gradeStampFadeS -> exactly one 'grade:done' -> Lane E (midgame if
+ *    eligible) -> 'surface:ready' -> hub opens. A fresh tap, click, Space, E or Enter skips to the
+ *    fade (the arrival hold swallows that press in the game). If 'surface:ready' never comes (and
+ *    no ad is running) the hub opens after 2.5 s anyway.
  *  - update(dt) runs every render frame: timers only; DOM text/classes are written at
  *    <= BALANCE.perf.hudHz and only when values change; no layout reads in the frame path.
  */
@@ -18,7 +21,8 @@ import type { Ctx } from '../core/context';
 import type { UiApi } from '../core/contracts';
 import { LAYER_KEYS, RARITY_KEYS, type PanelId, type RewardedPlacement } from '../core/ids';
 import { emptyCell } from '../core/contracts';
-import { SURFACE_LAYOUT, isDiggable } from '../core/field';
+import { SPAWN_X, SURFACE_LAYOUT, isDiggable } from '../core/field';
+import { UI_BOARD, UI_BUBBLE, UI_CARDS, UI_FOCUS, UI_HINTS, UI_HUD, UI_PANELS, UI_POPS, UI_TOASTS, uiParts } from '../core/loop';
 import { FOSSIL_SETS } from '../content/fossils';
 import { Board } from './board';
 import { InspectorBubble } from './bubble';
@@ -38,7 +42,7 @@ import { ReturnCard } from './panels/returnCard';
 import { RideOverlay } from './panels/ride';
 import { Popups } from './popups';
 import { injectStyles } from './styles';
-import { Banners, MechHint, RewardBurst, Toasts } from './toasts';
+import { Banners, Caption, MechHint, RewardBurst, Toasts } from './toasts';
 import { TouchControls } from './touch';
 
 export interface UiInternals {
@@ -50,6 +54,8 @@ export interface UiInternals {
   readonly returnCard: () => ReturnCard | null;
   /** Number of throttled DOM passes so far (tests: HUD rate). */
   readonly ticks: () => number;
+  /** Test hook (e2e screenshots, QA R3-26): drop queued and shown cards, banners, toasts and the caption. */
+  readonly clearNews: () => void;
 }
 
 export type UiImpl = UiApi & { readonly internals: UiInternals };
@@ -61,6 +67,7 @@ interface Views {
   bubble: InspectorBubble;
   toasts: Toasts;
   banners: Banners;
+  caption: Caption;
   reward: RewardBurst;
   mech: MechHint;
   pops: Popups;
@@ -77,6 +84,10 @@ interface Views {
 }
 
 const EPIC_TOAST_GAP_S = 2.5;
+/** The grade stamp ignores skip presses for this long, so the letter lands first (QA R3-11). */
+const STAMP_SKIP_AFTER_S = 0.5;
+/** After Gerald's reveal hold, the "wake Gerald" toast waits this long more (the certificate card goes first, QA R3-28). */
+const GERALD_TOAST_AFTER_S = 2;
 /** state.hints flag set on the first real sale ('sell' with coins): gates the sideways hint (QA R2-01). */
 export const SOLD_FLAG = 'ftue.sold';
 /** World height (units above the grass) of the Inspector's head: the anchored surface bubble's bottom. */
@@ -89,7 +100,11 @@ export function createUi(ctx: Ctx): UiImpl {
     (shown, id) => ctx.bus.emit(shown ? 'hint:show' : 'hint:hide', { id }),
   );
   const ftue = new Ftue(book);
-  const grade = new GradeFlow(1.6, 2.5);
+  const grade = new GradeFlow(ctx.balance.inspector.gradeStampS, 2.5);
+  /** The stamp starts fading this far into it, so it has gone before the hub slides in (QA R3-11). */
+  const stampFadeAt = Math.max(0, grade.stampS - ctx.balance.inspector.gradeStampFadeS);
+  /** A skip press arrived (tap, click, Space, E, Enter): the stamp jumps to its fade-out. */
+  let stampSkip = false;
   const record = new RecordBanner(10);
   const overtakes = new OvertakeBatch();
   /** Seconds left of the Gerald reveal camera moment (HUD bottom steps aside, cards wait). */
@@ -109,8 +124,11 @@ export function createUi(ctx: Ctx): UiImpl {
   let screenW = 1280;
   /** A full panel (or the blocking return card) was up last frame: toasts clear when one opens. */
   let wasFullUp = false;
-  /** The "you can wake Gerald now" toast waits for the end of his reveal (QA R2-29). */
-  let geraldToastDue = false;
+  /**
+   * The "you can wake Gerald now" toast waits for the end of his reveal (QA R2-29), then
+   * GERALD_TOAST_AFTER_S more, after the certificate card (QA R3-28). Seconds left; < 0 = none.
+   */
+  let geraldToastIn = -1;
   let uiTime = 0;
   let tickCount = 0;
   let acc10 = 0;
@@ -342,6 +360,34 @@ export function createUi(ctx: Ctx): UiImpl {
 
   // ---- helpers ----------------------------------------------------------------------------
 
+  /** Lowest ore rarity that toasts in this layer (BALANCE.rarity.toastMinByLayer, QA R3-31). */
+  function oreToastMin(layer: number): number {
+    const m = ctx.balance.rarity.toastMinByLayer[layer];
+    return typeof m === 'number' && Number.isFinite(m) ? m : 3;
+  }
+
+  /**
+   * A fresh field (QA R3-30): toasts, merged overtake toasts, banners, the Gerald caption and
+   * cards held from the old field no longer apply (a "+66.5K coins" toast over a 0-coin lawn).
+   */
+  function dropOldFieldNews(): void {
+    overtakes.clearPass();
+    overtakes.clearPassedBy();
+    geraldToastIn = -1;
+    revealLeft = 0;
+    if (!v) return;
+    v.root.classList.remove('is-reveal');
+    v.toasts.clear();
+    v.banners.clear();
+    v.caption.clear();
+    v.cards.clear();
+  }
+
+  /** Grade stamp skip (QA R3-11): a fresh press once the letter has landed. */
+  function skipStamp(): void {
+    if (stampShown && grade.stamping && grade.elapsed >= STAMP_SKIP_AFTER_S) stampSkip = true;
+  }
+
   function oreBeside(): boolean {
     const p = ctx.player;
     if (p.atSurface || p.y < 0) return false;
@@ -368,7 +414,10 @@ export function createUi(ctx: Ctx): UiImpl {
     // overtake bonus pays +5 at about 0:08). 'insp.firstSell' is the older saves' sale flag.
     probe.soldOnce = st.hints[SOLD_FLAG] === true || st.hints['insp.firstSell'] === true;
     probe.cinematic = cinematic;
-    probe.oreBeside = probe.soldOnce && book.seen('dig') && !book.seen('sideways') ? oreBeside() : false;
+    // QA R3-01 (EARLY-D): a miner who stepped off the spawn column above the side band before the
+    // first sale has his starter ore beside him (column 25), so the tip may point him back at it.
+    probe.offSpawnEarly = !probe.soldOnce && !p.atSurface && p.y >= 0 && p.x !== SPAWN_X && p.y < ctx.balance.world.spawnVein.sideFromRow;
+    probe.oreBeside = (probe.soldOnce || probe.offSpawnEarly) && book.seen('dig') && !book.seen('sideways') ? oreBeside() : false;
     probe.coins = st.coins;
     probe.dirtEggPrice = probe.hubOpen && !book.seen('egg') ? ctx.pets.eggPrice('dirt') : 0;
     probe.blocksBroken = st.stats.blocksBroken;
@@ -431,6 +480,10 @@ export function createUi(ctx: Ctx): UiImpl {
       v.bubble.say(p.key, params, ctx.player.atSurface);
       placeSurfaceBubble();
     });
+    // First sell / first purchase: his line goes in the hub's strip, not the bubble (QA R3-06).
+    bus.on('inspector:hub', (p) => {
+      if (v && has(p.key)) v.hub.showLine(fillLeftovers(t(p.key)));
+    });
     // The first real sale unlocks the sideways hint (QA R2-01); saved with the other hint flags.
     bus.on('sell', (p) => {
       if (p.amount > 0) ctx.state.hints[SOLD_FLAG] = true;
@@ -439,8 +492,10 @@ export function createUi(ctx: Ctx): UiImpl {
     bus.on('grade:stamped', (p) => {
       if (!v) return;
       const verdict = fillLeftovers(t(p.verdictKey));
-      if (grade.onStamped(p.grade, p.verdictKey)) v.stamp.show(p.grade, verdict);
-      else v.stamp.setText(p.grade, verdict);
+      if (grade.onStamped(p.grade, p.verdictKey)) {
+        v.stamp.show(p.grade, verdict);
+        stampSkip = false;
+      } else v.stamp.setText(p.grade, verdict);
       stampShown = true;
     });
     bus.on('surface:arrived', () => {
@@ -464,7 +519,8 @@ export function createUi(ctx: Ctx): UiImpl {
     bus.on('layer:entered', (p) => {
       if (!v || !p.first || p.layer <= 0) return;
       const name = t('layer.' + LAYER_KEYS[p.layer]).toUpperCase();
-      v.banners.show(t('banner.layer', { layer: name, depth: ctx.balance.layers[p.layer].startDepth }), '');
+      // Shown first; a record landing with it becomes its subline (QA R3-16, Banners.showLayer).
+      v.banners.showLayer(t('banner.layer', { layer: name, depth: ctx.balance.layers[p.layer].startDepth }), t('banner.layerRecordSub'));
     });
     bus.on('depth:record', (p) => {
       if (v && record.onRecord(p.depth)) v.banners.show(t('banner.record'), t('banner.recordSub', { depth: Math.floor(p.depth) }), true);
@@ -480,7 +536,9 @@ export function createUi(ctx: Ctx): UiImpl {
     bus.on('ore:collected', (p) => {
       if (!v) return;
       v.pops.queueOre(p.x, p.y, p.rarity, p.mutation, p.goldRush, p.value, p.lucky === true);
-      if (p.rarity >= 3 && (p.rarity >= 4 || uiTime - lastEpicToast > EPIC_TOAST_GAP_S)) {
+      // The toast bar rises with depth (QA R3-31): its lowest tier at most once per gap, rarer always.
+      const min = oreToastMin(p.layer);
+      if (p.rarity >= min && (p.rarity > min || uiTime - lastEpicToast > EPIC_TOAST_GAP_S)) {
         lastEpicToast = uiTime;
         kit.toast('toast.epicOre', { rarity: t('rarity.' + RARITY_KEYS[p.rarity]) }, 'epic');
       }
@@ -595,7 +653,11 @@ export function createUi(ctx: Ctx): UiImpl {
       else overtakes.onPassedBy(crew);
     });
     bus.on('event:start', (p) => {
-      if (v) v.banners.show(t('banner.event.' + p.kind), t('banner.event.' + p.kind + '.sub'));
+      // "HERE COMES WENDY" shows when her pass starts, not at the slot start (QA R3-05).
+      if (v && p.kind !== 'wormMigration') v.banners.show(t('banner.event.' + p.kind), t('banner.event.' + p.kind + '.sub'));
+    });
+    bus.on('wendy:start', () => {
+      if (v) v.banners.show(t('banner.event.wormMigration'), t('banner.event.wormMigration.sub'));
     });
     bus.on('oreBoost:changed', (p) => {
       if (p.active) kit.toast('toast.oreBoost', { time: fmtClock(Math.max(0, (p.until - ctx.clock.now()) / 1000)) }, 'good');
@@ -608,17 +670,24 @@ export function createUi(ctx: Ctx): UiImpl {
     bus.on('gerald:seen', () => {
       // The camera holds on his face with the miner low in frame: the bottom HUD steps aside
       // and cards wait, so Gerald's scale reference stays visible (QA R1-17). Banners wait too
-      // (QA R2-29: "GERALD" and "THE VOID" sat across his eyes), and the "wake Gerald" toast
-      // lands after the hold, not in the same second as the reveal.
-      if (v) v.banners.show(t('banner.gerald'), t('banner.gerald.sub'));
-      geraldToastDue = true;
+      // (QA R2-29: "GERALD" and "THE VOID" sat across his eyes). His title is a low caption during
+      // the face shot instead, in the bottom slot the HUD vacates (QA R3-28: the held banner used
+      // to land after the camera had left him). After the hold: the queued banners and the
+      // certificate card, then GERALD_TOAST_AFTER_S later the "wake Gerald" toast.
+      if (v) v.caption.show(t('banner.gerald'), t('banner.gerald.sub'));
+      geraldToastIn = ctx.balance.gerald.revealHoldS + GERALD_TOAST_AFTER_S;
       revealLeft = ctx.balance.gerald.revealHoldS;
       if (v) v.root.classList.add('is-reveal');
     });
     bus.on('rebirth:request', () => {
       closeHub();
     });
+    // A new field: what was held from the old one no longer applies (QA R3-30).
+    bus.on('rebirth:cinematicStart', () => dropOldFieldNews());
+    bus.on('world:reset', () => dropOldFieldNews());
     bus.on('rebirth:done', (p) => {
+      overtakes.clearPass();
+      overtakes.clearPassedBy();
       if (v) v.banners.show(t('banner.field', { n: p.fieldNumber }), t('banner.field.sub'));
       kit.toast('toast.rebirth', { field: p.fieldNumber, pct: Math.round(p.rebirths * ctx.balance.rebirth.valueBonusPerRebirth * 100) }, 'epic');
       record.startTrip(ctx.state.recordDepth);
@@ -648,6 +717,7 @@ export function createUi(ctx: Ctx): UiImpl {
   let cinematic = false;
   function tick10(dt: number): void {
     if (!v) return;
+    uiParts.mark(UI_PANELS); // perf probe parts (QA R3-02): no-ops unless the probe is on
     tickCount++;
     setTouchMode(isTouch());
     // The return card blocks gameplay while it is open (QA R2-11): like a full panel, hints, touch
@@ -659,18 +729,22 @@ export function createUi(ctx: Ctx): UiImpl {
       v.root.classList.toggle('has-panel', any);
     }
     v.hud.update10();
+    uiParts.mark(UI_HUD);
     // On the lawn the board shrinks to your row and your nemesis, so the Museum shows (QA R2-31).
     v.board.setCompact(ctx.player.atSurface && ctx.player.lift.state === 'none' && !cinematic);
     v.board.update();
+    uiParts.mark(UI_BOARD);
     v.ride.update10();
     v.returnCard.update10();
-    v.hub.update10();
+    v.hub.update10(dt);
     if (panels.isOpen('caveIn')) v.cavein.update10();
+    uiParts.mark(UI_PANELS);
     // Position is chosen when a line starts; it never jumps mid-line (first dig drops you in).
     if (!v.bubble.showing) v.bubble.setSurface(ctx.player.atSurface);
     ftue.update(dt, fillProbe());
     v.hints.update10(any || adBusy || cinematic);
     v.touch.update10(touchMode, any || adBusy);
+    uiParts.mark(UI_HINTS);
   }
 
   const api: UiImpl = {
@@ -692,6 +766,7 @@ export function createUi(ctx: Ctx): UiImpl {
       parts.hud.insertAboveBars(parts.ride.el);
       parts.bubble = new InspectorBubble(doc, root, ctx.balance.inspector.bubbleS);
       parts.banners = new Banners(doc, root);
+      parts.caption = new Caption(doc, root);
       const cardsCol = h(doc, 'div', 'dh-cards');
       root.appendChild(cardsCol);
       parts.returnCard = new ReturnCard(kit, (_coins, from) => {
@@ -758,10 +833,17 @@ export function createUi(ctx: Ctx): UiImpl {
             ctx.characters.skipCinematic();
             return;
           }
+          // A fresh Space / E / Enter skips the grade stamp; a held key's repeats never do (QA R3-11).
+          if (!k.repeat && (k.code === 'Space' || k.code === 'KeyE' || k.code === 'Enter')) skipStamp();
           if (k.key !== 'Escape' && k.code !== 'Escape') return;
           if (!v) return;
           if (v.hatch.open) v.hatch.skip();
           else if (panels.isOpen('hub')) closeHub();
+        });
+        // A tap or click anywhere skips the grade stamp too (QA R3-11); the game ignores that
+        // press (arrival hold). Passive: nothing else is stopped or prevented.
+        win.addEventListener('pointerdown', () => {
+          if (!adIsBusy()) skipStamp();
         });
         win.addEventListener('resize', () => {
           if (v) applyScreenClasses(v.root);
@@ -780,13 +862,18 @@ export function createUi(ctx: Ctx): UiImpl {
 
     update(dt: number): void {
       if (!v) return;
+      // Perf probe parts (QA R3-02): uiParts.begin/mark are no-ops unless the probe is on.
+      uiParts.begin();
       // Reads before writes: a dialog opened last frame takes focus before this frame touches the DOM.
       if (focusNext) flushFocus();
+      uiParts.mark(UI_FOCUS);
       const d = dt > 0 && Number.isFinite(dt) ? Math.min(dt, 0.25) : 0;
       uiTime += d;
       acc10 += d;
       v.hud.frame(d);
+      uiParts.mark(UI_HUD);
       v.banners.update(d, revealLeft > 0);
+      v.caption.update(d);
       // A full panel (or the blocking return card) opening clears the toasts released just before
       // it, which used to sit over the hub header (QA R2-12). Toasts shown while it is open stay.
       const fullUp = panels.any() || v.returnCard.blocking === true;
@@ -800,30 +887,44 @@ export function createUi(ctx: Ctx): UiImpl {
       v.toasts.update(d);
       // Mechanic hints wait (and step back) while a surface line covers their slot (QA R1-13).
       v.mech.update(d, v.bubble.showingSurface);
+      uiParts.mark(UI_TOASTS);
       v.bubble.update(d);
       if (revealLeft > 0) {
         revealLeft -= d;
         if (revealLeft <= 0) v.root.classList.remove('is-reveal');
       }
-      if (geraldToastDue && revealLeft <= 0) {
-        geraldToastDue = false;
-        kit.toast('toast.gerald', undefined, 'epic');
+      if (geraldToastIn >= 0) {
+        geraldToastIn -= d;
+        if (geraldToastIn < 0) kit.toast('toast.gerald', undefined, 'epic');
       }
+      uiParts.mark(UI_BUBBLE);
       const busyScreen = fullUp || adBusy || cinematic;
       v.cards.update(d, busyScreen || revealLeft > 0);
       flushOvertakes(d, busyScreen || revealLeft > 0);
+      uiParts.mark(UI_CARDS);
       v.returnCard.update(d);
       v.hatch.update(d);
+      // A skip press jumps the stamp to its fade-out (QA R3-11); the hub still waits for the fade.
+      if (stampSkip) {
+        stampSkip = false;
+        // Never to the end itself: grade:done is emitted only by the update below.
+        const to = Math.min(stampFadeAt, grade.stampS - 0.05);
+        if (grade.stamping && grade.elapsed < to) grade.update(to - grade.elapsed);
+      }
       if (grade.update(d)) {
         v.stamp.hide();
         stampShown = false;
         readyFallback = 2.5; // set before emitting: 'surface:ready' may arrive synchronously
         ctx.bus.emit('grade:done', {});
-      } else if (stampShown && !grade.stamping) {
+      } else if (stampShown && (!grade.stamping || grade.elapsed >= stampFadeAt)) {
+        // The stamp fades out fully before the hub slides in (QA R3-11: the half-faded verdict
+        // used to sit over the Pickaxe card).
         v.stamp.hide();
         stampShown = false;
       }
+      uiParts.mark(UI_PANELS);
       v.pops.flush();
+      uiParts.mark(UI_POPS);
       if (readyFallback > 0 && !ctx.ads.busy) {
         readyFallback -= d;
         if (readyFallback <= 0) {
@@ -836,6 +937,7 @@ export function createUi(ctx: Ctx): UiImpl {
         acc10 = 0;
         tick10(a);
       }
+      uiParts.mark(UI_PANELS);
     },
 
     openPanel(panel: PanelId): void {
@@ -875,6 +977,7 @@ export function createUi(ctx: Ctx): UiImpl {
       hub: () => (v ? v.hub : null),
       returnCard: () => (v ? v.returnCard : null),
       ticks: () => tickCount,
+      clearNews: () => dropOldFieldNews(),
     },
   };
   return api;

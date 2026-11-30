@@ -1,0 +1,516 @@
+
+> deepest-hole@1.0.0 verify
+> node tools/verify.mjs
+
+
+=== npm run typecheck ===
+
+> deepest-hole@1.0.0 typecheck
+> tsc --noEmit -p tsconfig.json
+
+=== typecheck: PASS (0.9s) ===
+
+=== npm run test ===
+
+> deepest-hole@1.0.0 test
+> vitest run
+
+
+ RUN  v5.1.2 <project>
+
+
+ Test Files  36 passed (36)
+      Tests  768 passed (768)
+   Start at  12:21:28
+   Duration  7.53s (tests 72%, import 19%, transform 8%, worker 2%)
+
+    Isolate  36 workers spawned · ~115ms startup each (spawn + environment, per file)
+             at least ~1.95s faster with isolate: false — reuses workers across files instead of one per file
+
+=== test: PASS (8.5s) ===
+
+=== npm run sim ===
+
+> deepest-hole@1.0.0 sim
+> node tools/run-ts.mjs tools/sim.ts
+
+Deepest Hole pacing sim: greedy player (no ads)
+
+| Milestone | Time | Target | Result |
+|---|---|---|---|
+| First sell | 0:50 | 0:45 – 1:30 | PASS |
+| First upgrade | 0:50 | 0:00 – 2:00 | PASS |
+| First egg | 7:10 | 4:00 – 8:00 | PASS |
+| 75 m (Stone) | 10:43 | 8:00 – 15:00 | PASS |
+| 175 m (Basalt) | 33:37 | 25:00 – 45:00 | PASS |
+| 375 m (Crystal) | 1:25:04 | 1:00:00 – 1:40:00 | PASS |
+| 1000 m (Gerald) | 4:26:53 | 3:00:00 – 5:00:00 | PASS |
+| Max gap between purchases (1st hour) | 2:29 | 0:00 – 4:00 | PASS |
+| minersCamp: chest opened | 6:11 | when passed | PASS |
+| dinoNest: Fossil Egg dug out | 22:56 | when passed | PASS |
+| dinoNest: fossil piece dug out | 22:56 | when passed | PASS |
+| rowboat: chest opened | 54:20 | when passed | PASS |
+| stone egg (3K) earned after unlock | 4:10 | 0:00 – 10:00 | PASS |
+| crystal egg (100K) earned after unlock | 6:08 | 0:00 – 10:00 | PASS |
+| void egg (2.5M) earned after unlock | 3:19 | 0:00 – 10:00 | PASS |
+
+Sells by 3:00: 3 · by 10:00: 9.
+Void earnings 4.2M/min: laser 30M = 7 min, voidLaser 250M = 58 min, void egg 2.5M = 1 min.
+Longest purchase gap in the first hour starts at 33:09.
+
+| Layer | Entered | Time in layer | Trips | Tool at entry | Earned in layer |
+|---|---|---|---|---|---|
+| Topsoil | 0:00 | 2:09 | 2 | shovel+0 | 44 |
+| Clay | 2:09 | 9:26 | 8 | pickaxe+0 | 2.6K |
+| Stone | 11:35 | 22:07 | 14 | pickaxe+3 | 31.1K |
+| Basalt | 33:43 | 52:42 | 23 | ironDrill+2 | 191K |
+| Crystal | 1:26:26 | 1:34:54 | 45 | ironDrill+5 | 10M |
+| Magma | 3:01:20 | 1:25:32 | 48 | diamondDrill+4 | 48.8M |
+| Void | 4:26:53 | 10:54 | 5 | plasmaDrill+3 | 46.6M |
+End: 4:37:48 played, depth 1051 m, 145 trips, 32 rumbles, 195 purchases, tool plasmaDrill+5, backpack 24, lift 11 m/s, lamp 10.0, luck 37%, pets 82 (equipped 5), coins 139095, earned 105775862
+Time budget: digging 1:40:52 · walking/falling 22:37 · lift rides 1:47:45 · surface 46:32 · 4094 blocks dug by the player
+Breaks by cause: {"dig":4098,"chain":28,"blast":224,"pet":703} · ore by source: {"dig":2155,"chain":14,"blast":41,"pet":506,"magnet":99,"void":11} · rows skipped by falling: 71
+
+Deepest Hole pacing sim: hold-Space player (digs down; sideways only to adjacent visible gems) (no ads)
+
+| Milestone | Time | Target | Result |
+|---|---|---|---|
+| First sell | 0:49 | 0:45 – 1:30 | PASS |
+| First upgrade | 0:49 | 0:00 – 2:00 | PASS |
+| First egg, by | 2:27 | 0:00 – 8:00 | PASS |
+| 75 m (Stone), by | 4:18 | 0:00 – 15:00 | PASS |
+| 175 m (Basalt), by | 14:16 | 0:00 – 45:00 | PASS |
+| 375 m (Crystal), by | 34:12 | 0:00 – 1:40:00 | PASS |
+| 1000 m (Gerald), by | 2:08:38 | 0:00 – 5:00:00 | PASS |
+| Max gap between purchases (1st hour) | 3:04 | 0:00 – 4:00 | PASS |
+| minersCamp: chest opened | 2:02 | when passed | PASS |
+| dinoNest: Fossil Egg dug out | 9:20 | when passed | PASS |
+| dinoNest: fossil piece dug out | 9:20 | when passed | PASS |
+| rowboat: chest opened | 22:26 | when passed | PASS |
+| stone egg (3K) earned after unlock | 4:03 | 0:00 – 10:00 | PASS |
+| crystal egg (100K) earned after unlock | 5:28 | 0:00 – 10:00 | PASS |
+| void egg (2.5M) earned after unlock | 2:45 | 0:00 – 10:00 | PASS |
+
+Sells by 3:00: 3 · by 10:00: 7.
+Void earnings 2.9M/min: laser 30M = 10 min, voidLaser 250M = 84 min, void egg 2.5M = 1 min.
+Longest purchase gap in the first hour starts at 33:38.
+
+| Layer | Entered | Time in layer | Trips | Tool at entry | Earned in layer |
+|---|---|---|---|---|---|
+| Topsoil | 0:00 | 1:04 | 1 | shovel+0 | 22 |
+| Clay | 1:04 | 3:17 | 3 | pickaxe+0 | 983 |
+| Stone | 4:21 | 9:57 | 6 | pickaxe+1 | 9.3K |
+| Basalt | 14:19 | 19:57 | 10 | ironDrill+0 | 85.4K |
+| Crystal | 34:16 | 41:26 | 20 | ironDrill+5 | 1.2M |
+| Magma | 1:15:42 | 52:55 | 25 | steelDrill+4 | 11.1M |
+| Void | 2:08:38 | 12:44 | 6 | diamondDrill+4 | 38M |
+End: 2:21:22 played, depth 1134 m, 71 trips, 12 rumbles, 172 purchases, tool plasmaDrill+4, backpack 24, lift 10 m/s, lamp 10.0, luck 30%, pets 68 (equipped 5), coins 191838, earned 50533522
+Time budget: digging 57:03 · walking/falling 5:08 · lift rides 54:02 · surface 25:08 · 1562 blocks dug by the player
+Breaks by cause: {"dig":1566,"chain":26,"pet":505,"blast":49} · ore by source: {"dig":904,"chain":10,"pet":359,"blast":12,"magnet":55,"void":46} · rows skipped by falling: 46
+
+Deepest Hole pacing sim: sidestep +1 player (hold-Space; after the first sell steps 1 column over and stays there) (no ads)
+Stepped over to x = 26 at 1:01, 20 m.
+
+| Milestone | Time | Target | Result |
+|---|---|---|---|
+| First sell | 0:49 | 0:45 – 1:30 | PASS |
+| First upgrade | 0:49 | 0:00 – 2:00 | PASS |
+| First egg, by | 2:51 | 0:00 – 8:00 | PASS |
+| 75 m (Stone), by | 4:45 | 0:00 – 15:00 | PASS |
+| 175 m (Basalt), by | 14:04 | 0:00 – 45:00 | PASS |
+| 375 m (Crystal), by | 33:42 | 0:00 – 1:40:00 | PASS |
+| 1000 m (Gerald), by | 2:06:01 | 0:00 – 5:00:00 | PASS |
+| Max gap between purchases (1st hour) | 3:11 | 0:00 – 4:00 | PASS |
+| minersCamp: chest opened | 2:13 | when passed | PASS |
+| dinoNest: Fossil Egg dug out | 9:33 | when passed | PASS |
+| dinoNest: fossil piece dug out | 9:33 | when passed | PASS |
+| rowboat: chest opened | 22:38 | when passed | PASS |
+| stone egg (3K) earned after unlock | 2:33 | 0:00 – 10:00 | PASS |
+| crystal egg (100K) earned after unlock | 7:02 | 0:00 – 10:00 | PASS |
+| void egg (2.5M) earned after unlock | 5:19 | 0:00 – 10:00 | PASS |
+
+Sells by 3:00: 3 · by 10:00: 7.
+Void earnings 1.4M/min: laser 30M = 20 min, voidLaser 250M = 168 min, void egg 2.5M = 2 min.
+Longest purchase gap in the first hour starts at 35:25.
+
+| Layer | Entered | Time in layer | Trips | Tool at entry | Earned in layer |
+|---|---|---|---|---|---|
+| Topsoil | 0:00 | 1:07 | 1 | shovel+0 | 22 |
+| Clay | 1:07 | 3:42 | 3 | pickaxe+0 | 980 |
+| Stone | 4:49 | 9:17 | 6 | pickaxe+1 | 13.4K |
+| Basalt | 14:06 | 19:39 | 9 | ironDrill+1 | 73.5K |
+| Crystal | 33:46 | 43:03 | 21 | ironDrill+5 | 1M |
+| Magma | 1:16:50 | 49:11 | 23 | steelDrill+3 | 14.8M |
+| Void | 2:06:01 | 11:37 | 6 | diamondDrill+5 | 17.2M |
+End: 2:17:39 played, depth 1119 m, 69 trips, 15 rumbles, 164 purchases, tool plasmaDrill+3, backpack 23, lift 10 m/s, lamp 10.0, luck 31%, pets 61 (equipped 5), coins 342655, earned 33270831
+Time budget: digging 55:29 · walking/falling 5:33 · lift rides 52:33 · surface 24:03 · 1650 blocks dug by the player
+Breaks by cause: {"dig":1654,"chain":28,"pet":295,"blast":23} · ore by source: {"dig":972,"chain":10,"pet":242,"blast":1,"magnet":64,"void":47} · rows skipped by falling: 45
+
+Deepest Hole pacing sim: sidestep +2 player (hold-Space; after the first sell steps 2 columns over and stays there) (no ads)
+Stepped over to x = 27 at 1:01, 20 m.
+
+| Milestone | Time | Target | Result |
+|---|---|---|---|
+| First sell | 0:49 | 0:45 – 1:30 | PASS |
+| First upgrade | 0:49 | 0:00 – 2:00 | PASS |
+| First egg, by | 2:51 | 0:00 – 8:00 | PASS |
+| 75 m (Stone), by | 3:50 | 0:00 – 15:00 | PASS |
+| 175 m (Basalt), by | 13:58 | 0:00 – 45:00 | PASS |
+| 375 m (Crystal), by | 33:52 | 0:00 – 1:40:00 | PASS |
+| 1000 m (Gerald), by | 1:56:14 | 0:00 – 5:00:00 | PASS |
+| Max gap between purchases (1st hour) | 3:16 | 0:00 – 4:00 | PASS |
+| minersCamp: chest opened | 2:09 | when passed | PASS |
+| dinoNest: Fossil Egg dug out | 8:58 | when passed | PASS |
+| dinoNest: fossil piece dug out | 8:58 | when passed | PASS |
+| rowboat: chest opened | 22:25 | when passed | PASS |
+| stone egg (3K) earned after unlock | 2:38 | 0:00 – 10:00 | PASS |
+| crystal egg (100K) earned after unlock | 9:57 | 0:00 – 10:00 | PASS |
+| void egg (2.5M) earned after unlock | 5:53 | 0:00 – 10:00 | PASS |
+
+Sells by 3:00: 3 · by 10:00: 7.
+Void earnings 1M/min: laser 30M = 30 min, voidLaser 250M = 248 min, void egg 2.5M = 2 min.
+Longest purchase gap in the first hour starts at 35:16.
+
+| Layer | Entered | Time in layer | Trips | Tool at entry | Earned in layer |
+|---|---|---|---|---|---|
+| Topsoil | 0:00 | 1:06 | 1 | shovel+0 | 22 |
+| Clay | 1:06 | 2:50 | 2 | pickaxe+0 | 929 |
+| Stone | 3:56 | 10:04 | 6 | pickaxe+0 | 10.2K |
+| Basalt | 14:00 | 19:57 | 9 | ironDrill+0 | 53.6K |
+| Crystal | 33:58 | 40:42 | 18 | ironDrill+4 | 1.6M |
+| Magma | 1:14:40 | 41:33 | 18 | steelDrill+5 | 11.4M |
+| Void | 1:56:14 | 12:40 | 6 | diamondDrill+5 | 12.7M |
+End: 2:08:54 played, depth 1136 m, 60 trips, 15 rumbles, 159 purchases, tool plasmaDrill+2, backpack 23, lift 10 m/s, lamp 10.0, luck 32%, pets 59 (equipped 5), coins 160242, earned 25880570
+Time budget: digging 57:31 · walking/falling 4:27 · lift rides 45:33 · surface 21:21 · 1513 blocks dug by the player
+Breaks by cause: {"dig":1517,"chain":26,"pet":192,"blast":33} · ore by source: {"dig":811,"chain":11,"pet":171,"blast":6,"magnet":90,"void":47} · rows skipped by falling: 47
+
+Deepest Hole pacing sim: sidestep -1 player (hold-Space; after the first sell steps 1 column the other way and stays there) (no ads)
+Stepped over to x = 24 at 1:01, 20 m.
+
+| Milestone | Time | Target | Result |
+|---|---|---|---|
+| First sell | 0:49 | 0:45 – 1:30 | PASS |
+| First upgrade | 0:49 | 0:00 – 2:00 | PASS |
+| First egg, by | 2:42 | 0:00 – 8:00 | PASS |
+| 75 m (Stone), by | 5:25 | 0:00 – 15:00 | PASS |
+| 175 m (Basalt), by | 16:21 | 0:00 – 45:00 | PASS |
+| 375 m (Crystal), by | 36:36 | 0:00 – 1:40:00 | PASS |
+| 1000 m (Gerald), by | 1:50:55 | 0:00 – 5:00:00 | PASS |
+| Max gap between purchases (1st hour) | 2:52 | 0:00 – 4:00 | PASS |
+| minersCamp: chest opened | 2:19 | when passed | PASS |
+| dinoNest: Fossil Egg dug out | 10:24 | when passed | PASS |
+| dinoNest: fossil piece dug out | 10:24 | when passed | PASS |
+| rowboat: chest opened | 24:41 | when passed | PASS |
+| stone egg (3K) earned after unlock | 3:49 | 0:00 – 10:00 | PASS |
+| crystal egg (100K) earned after unlock | 6:28 | 0:00 – 10:00 | PASS |
+| void egg (2.5M) earned after unlock | 2:50 | 0:00 – 10:00 | PASS |
+
+Sells by 3:00: 3 · by 10:00: 8.
+Void earnings 1.5M/min: laser 30M = 19 min, voidLaser 250M = 159 min, void egg 2.5M = 2 min.
+Longest purchase gap in the first hour starts at 37:51.
+
+| Layer | Entered | Time in layer | Trips | Tool at entry | Earned in layer |
+|---|---|---|---|---|---|
+| Topsoil | 0:00 | 1:10 | 1 | shovel+0 | 22 |
+| Clay | 1:10 | 4:18 | 4 | pickaxe+0 | 935 |
+| Stone | 5:29 | 10:55 | 7 | pickaxe+1 | 11.9K |
+| Basalt | 16:24 | 20:15 | 10 | ironDrill+0 | 154K |
+| Crystal | 36:39 | 37:37 | 19 | ironDrill+5 | 4.7M |
+| Magma | 1:14:17 | 36:38 | 20 | diamondDrill+2 | 22M |
+| Void | 1:50:55 | 11:05 | 6 | plasmaDrill+1 | 17.4M |
+End: 2:02:01 played, depth 1135 m, 67 trips, 14 rumbles, 175 purchases, tool plasmaDrill+3, backpack 24, lift 11 m/s, lamp 10.0, luck 33%, pets 68 (equipped 5), coins 905259, earned 44442324
+Time budget: digging 42:01 · walking/falling 5:49 · lift rides 49:46 · surface 24:23 · 1710 blocks dug by the player
+Breaks by cause: {"dig":1714,"chain":28,"pet":267,"blast":44} · ore by source: {"dig":1031,"chain":11,"pet":209,"blast":11,"magnet":57,"void":49} · rows skipped by falling: 47
+
+Deepest Hole pacing sim: earlyStep +1 player (hold-Space; steps 1 column over at 2 m, before the first sell, and stays there) (no ads)
+Stepped over to x = 26 at 0:03, 2 m.
+
+| Milestone | Time | Target | Result |
+|---|---|---|---|
+| First sell | 0:57 | 0:45 – 1:30 | PASS |
+| First upgrade | 0:57 | 0:00 – 2:00 | PASS |
+| First egg, by | 2:59 | 0:00 – 8:00 | PASS |
+| 75 m (Stone), by | 4:52 | 0:00 – 15:00 | PASS |
+| 175 m (Basalt), by | 14:10 | 0:00 – 45:00 | PASS |
+| 375 m (Crystal), by | 33:48 | 0:00 – 1:40:00 | PASS |
+| 1000 m (Gerald), by | 2:02:24 | 0:00 – 5:00:00 | PASS |
+| Max gap between purchases (1st hour) | 3:11 | 0:00 – 4:00 | PASS |
+| minersCamp: chest opened | 2:19 | when passed | PASS |
+| dinoNest: Fossil Egg dug out | 9:39 | when passed | PASS |
+| dinoNest: fossil piece dug out | 9:39 | when passed | PASS |
+| rowboat: chest opened | 22:44 | when passed | PASS |
+| stone egg (3K) earned after unlock | 2:33 | 0:00 – 10:00 | PASS |
+| crystal egg (100K) earned after unlock | 7:02 | 0:00 – 10:00 | PASS |
+| void egg (2.5M) earned after unlock | 5:30 | 0:00 – 10:00 | PASS |
+
+Sells by 3:00: 3 · by 10:00: 7.
+Void earnings 1.6M/min: laser 30M = 18 min, voidLaser 250M = 153 min, void egg 2.5M = 2 min.
+Longest purchase gap in the first hour starts at 35:31.
+
+| Layer | Entered | Time in layer | Trips | Tool at entry | Earned in layer |
+|---|---|---|---|---|---|
+| Topsoil | 0:00 | 1:13 | 1 | shovel+0 | 18 |
+| Clay | 1:13 | 3:42 | 3 | pickaxe+0 | 988 |
+| Stone | 4:55 | 9:17 | 6 | pickaxe+1 | 13.4K |
+| Basalt | 14:13 | 19:38 | 9 | ironDrill+1 | 73.8K |
+| Crystal | 33:51 | 41:19 | 20 | ironDrill+5 | 1.5M |
+| Magma | 1:15:11 | 47:12 | 23 | steelDrill+5 | 17.2M |
+| Void | 2:02:24 | 12:21 | 6 | diamondDrill+5 | 20.1M |
+End: 2:14:45 played, depth 1136 m, 68 trips, 11 rumbles, 168 purchases, tool plasmaDrill+3, backpack 27, lift 10 m/s, lamp 10.0, luck 37%, pets 65 (equipped 5), coins 1032894, earned 38983892
+Time budget: digging 53:19 · walking/falling 5:43 · lift rides 51:44 · surface 23:57 · 1692 blocks dug by the player
+Breaks by cause: {"dig":1696,"chain":28,"pet":271,"blast":26} · ore by source: {"dig":1005,"chain":10,"pet":214,"blast":2,"magnet":61,"void":54} · rows skipped by falling: 44
+
+Deepest Hole pacing sim: earlyStep -1 player (hold-Space; steps 1 column the other way at 2 m, before the first sell, and stays there) (no ads)
+Stepped over to x = 24 at 0:03, 2 m.
+
+| Milestone | Time | Target | Result |
+|---|---|---|---|
+| First sell | 0:48 | 0:45 – 1:30 | PASS |
+| First upgrade | 0:48 | 0:00 – 2:00 | PASS |
+| First egg, by | 2:40 | 0:00 – 8:00 | PASS |
+| 75 m (Stone), by | 5:24 | 0:00 – 15:00 | PASS |
+| 175 m (Basalt), by | 16:29 | 0:00 – 45:00 | PASS |
+| 375 m (Crystal), by | 36:40 | 0:00 – 1:40:00 | PASS |
+| 1000 m (Gerald), by | 1:55:45 | 0:00 – 5:00:00 | PASS |
+| Max gap between purchases (1st hour) | 2:54 | 0:00 – 4:00 | PASS |
+| minersCamp: chest opened | 2:19 | when passed | PASS |
+| dinoNest: Fossil Egg dug out | 10:30 | when passed | PASS |
+| dinoNest: fossil piece dug out | 10:30 | when passed | PASS |
+| rowboat: chest opened | 24:48 | when passed | PASS |
+| stone egg (3K) earned after unlock | 3:55 | 0:00 – 10:00 | PASS |
+| crystal egg (100K) earned after unlock | 6:42 | 0:00 – 10:00 | PASS |
+| void egg (2.5M) earned after unlock | 3:26 | 0:00 – 10:00 | PASS |
+
+Sells by 3:00: 3 · by 10:00: 8.
+Void earnings 1.7M/min: laser 30M = 17 min, voidLaser 250M = 143 min, void egg 2.5M = 1 min.
+Longest purchase gap in the first hour starts at 38:07.
+
+| Layer | Entered | Time in layer | Trips | Tool at entry | Earned in layer |
+|---|---|---|---|---|---|
+| Topsoil | 0:00 | 1:10 | 1 | shovel+0 | 22 |
+| Clay | 1:10 | 4:18 | 4 | pickaxe+0 | 931 |
+| Stone | 5:28 | 11:03 | 7 | pickaxe+1 | 11.9K |
+| Basalt | 16:31 | 20:12 | 10 | ironDrill+0 | 151K |
+| Crystal | 36:44 | 37:04 | 19 | ironDrill+5 | 4.4M |
+| Magma | 1:13:49 | 41:56 | 22 | diamondDrill+2 | 21.6M |
+| Void | 1:55:45 | 11:41 | 6 | diamondDrill+5 | 20.5M |
+End: 2:07:27 played, depth 1133 m, 69 trips, 14 rumbles, 179 purchases, tool plasmaDrill+3, backpack 24, lift 11 m/s, lamp 10.0, luck 34%, pets 69 (equipped 5), coins 563432, earned 46792336
+Time budget: digging 45:21 · walking/falling 5:34 · lift rides 51:33 · surface 24:58 · 1642 blocks dug by the player
+Breaks by cause: {"dig":1646,"chain":28,"pet":427,"blast":41} · ore by source: {"dig":967,"chain":11,"pet":309,"blast":10,"magnet":22,"void":51} · rows skipped by falling: 46
+
+Deepest Hole pacing sim: pure hold-Space player (never sideways, full shop; information only) (no ads)
+
+| Milestone | Time | Target | Result |
+|---|---|---|---|
+| First sell | 0:35 | 0:45 – 1:30 | FAIL |
+| First upgrade | 0:35 | 0:00 – 2:00 | PASS |
+| First egg, by | 1:25 | 0:00 – 8:00 | PASS |
+| 75 m (Stone), by | 2:34 | 0:00 – 15:00 | PASS |
+| 175 m (Basalt), by | 8:11 | 0:00 – 45:00 | PASS |
+| 375 m (Crystal), by | 20:58 | 0:00 – 1:40:00 | PASS |
+| 1000 m (Gerald), by | 1:18:27 | 0:00 – 5:00:00 | PASS |
+| Max gap between purchases (1st hour) | 3:40 | 0:00 – 4:00 | PASS |
+| minersCamp: chest opened | 1:05 | when passed | PASS |
+| dinoNest: Fossil Egg dug out | 5:01 | when passed | PASS |
+| dinoNest: fossil piece dug out | 5:01 | when passed | PASS |
+| rowboat: chest opened | 13:25 | when passed | PASS |
+| stone egg (3K) earned after unlock | 3:09 | 0:00 – 10:00 | PASS |
+| crystal egg (100K) earned after unlock | 8:50 | 0:00 – 10:00 | PASS |
+| void egg (2.5M) earned after unlock | 2:26 | 0:00 – 10:00 | PASS |
+
+Sells by 3:00: 3 · by 10:00: 6.
+Void earnings 2.8M/min: laser 30M = 11 min, voidLaser 250M = 88 min, void egg 2.5M = 1 min.
+Longest purchase gap in the first hour starts at 7:32.
+
+| Layer | Entered | Time in layer | Trips | Tool at entry | Earned in layer |
+|---|---|---|---|---|---|
+| Topsoil | 0:00 | 0:44 | 1 | shovel+0 | 14 |
+| Clay | 0:44 | 1:53 | 2 | pickaxe+0 | 828 |
+| Stone | 2:37 | 5:38 | 3 | pickaxe+1 | 4.3K |
+| Basalt | 8:15 | 12:46 | 5 | pickaxe+4 | 49.3K |
+| Crystal | 21:02 | 22:10 | 9 | ironDrill+4 | 663K |
+| Magma | 43:13 | 35:13 | 13 | steelDrill+3 | 6.2M |
+| Void | 1:18:27 | 11:25 | 6 | diamondDrill+3 | 32.3M |
+End: 1:29:53 played, depth 1127 m, 39 trips, 8 rumbles, 166 purchases, tool plasmaDrill+4, backpack 23, lift 8 m/s, lamp 10.0, luck 28%, pets 63 (equipped 5), coins 33470, earned 39322260
+Time budget: digging 50:33 · walking/falling 1:41 · lift rides 29:45 · surface 7:52 · 1085 blocks dug by the player
+Breaks by cause: {"dig":1089,"chain":28,"blast":49,"pet":72} · ore by source: {"dig":449,"chain":12,"magnet":108,"blast":16,"pet":61,"void":51} · rows skipped by falling: 42
+
+Deepest Hole pacing sim: pure hold-Space player who steps 1 column over after the first sell (information only) (no ads)
+Stepped over to x = 26 at 0:43, 25 m.
+
+| Milestone | Time | Target | Result |
+|---|---|---|---|
+| First sell | 0:35 | 0:45 – 1:30 | FAIL |
+| First upgrade | 0:35 | 0:00 – 2:00 | PASS |
+| First egg, by | 1:49 | 0:00 – 8:00 | PASS |
+| 75 m (Stone), by | 2:15 | 0:00 – 15:00 | PASS |
+| 175 m (Basalt), by | 8:00 | 0:00 – 45:00 | PASS |
+| 375 m (Crystal), by | 19:30 | 0:00 – 1:40:00 | PASS |
+| 1000 m (Gerald), by | 1:07:54 | 0:00 – 5:00:00 | PASS |
+| Max gap between purchases (1st hour) | 4:22 | 0:00 – 4:00 | FAIL |
+| minersCamp: chest opened | 1:03 | when passed | PASS |
+| dinoNest: Fossil Egg dug out | 5:00 | when passed | PASS |
+| dinoNest: fossil piece dug out | 5:00 | when passed | PASS |
+| rowboat: chest opened | 12:45 | when passed | PASS |
+| stone egg (3K) earned after unlock | 3:28 | 0:00 – 10:00 | PASS |
+| crystal egg (100K) earned after unlock | 4:42 | 0:00 – 10:00 | PASS |
+| void egg (2.5M) earned after unlock | 5:16 | 0:00 – 10:00 | PASS |
+
+Sells by 3:00: 2 · by 10:00: 5.
+Void earnings 1.5M/min: laser 30M = 20 min, voidLaser 250M = 164 min, void egg 2.5M = 2 min.
+Longest purchase gap in the first hour starts at 40:50.
+
+| Layer | Entered | Time in layer | Trips | Tool at entry | Earned in layer |
+|---|---|---|---|---|---|
+| Topsoil | 0:00 | 0:44 | 1 | shovel+0 | 14 |
+| Clay | 0:44 | 1:33 | 1 | pickaxe+0 | 684 |
+| Stone | 2:17 | 5:43 | 3 | pickaxe+0 | 6.5K |
+| Basalt | 8:00 | 11:33 | 4 | pickaxe+5 | 38.6K |
+| Crystal | 19:34 | 20:26 | 8 | ironDrill+4 | 430K |
+| Magma | 40:00 | 27:53 | 11 | steelDrill+2 | 12M |
+| Void | 1:07:54 | 11:25 | 6 | diamondDrill+4 | 17.4M |
+End: 1:19:20 played, depth 1131 m, 34 trips, 9 rumbles, 158 purchases, tool plasmaDrill+3, backpack 23, lift 8 m/s, lamp 10.0, luck 35%, pets 58 (equipped 5), coins 14707, earned 29892293
+Time budget: digging 44:10 · walking/falling 1:41 · lift rides 26:13 · surface 7:15 · 1097 blocks dug by the player
+Breaks by cause: {"dig":1101,"chain":28,"blast":28,"pet":60} · ore by source: {"dig":425,"chain":10,"magnet":88,"blast":6,"pet":51,"void":53} · rows skipped by falling: 35
+
+Deepest Hole pacing sim: pure hold-Space player who steps 1 column over at 2 m, before the first sell (QA EARLY-D; information only) (no ads)
+Stepped over to x = 26 at 0:03, 2 m.
+
+| Milestone | Time | Target | Result |
+|---|---|---|---|
+| First sell | 2:45 | 0:45 – 1:30 | FAIL |
+| First upgrade | 2:48 | 0:00 – 2:00 | FAIL |
+| First egg, by | 2:45 | 0:00 – 8:00 | PASS |
+| 75 m (Stone), by | 3:17 | 0:00 – 15:00 | PASS |
+| 175 m (Basalt), by | 8:55 | 0:00 – 45:00 | PASS |
+| 375 m (Crystal), by | 19:52 | 0:00 – 1:40:00 | PASS |
+| 1000 m (Gerald), by | 1:03:37 | 0:00 – 5:00:00 | PASS |
+| Max gap between purchases (1st hour) | 4:08 | 0:00 – 4:00 | FAIL |
+| minersCamp: chest opened | 1:22 | when passed | PASS |
+| dinoNest: Fossil Egg dug out | 5:57 | when passed | PASS |
+| dinoNest: fossil piece dug out | 5:57 | when passed | PASS |
+| rowboat: chest opened | 13:22 | when passed | PASS |
+| stone egg (3K) earned after unlock | 3:23 | 0:00 – 10:00 | PASS |
+| crystal egg (100K) earned after unlock | 3:26 | 0:00 – 10:00 | PASS |
+| void egg (2.5M) earned after unlock | 5:20 | 0:00 – 10:00 | PASS |
+
+Sells by 3:00: 1 · by 10:00: 4.
+Void earnings 1M/min: laser 30M = 30 min, voidLaser 250M = 248 min, void egg 2.5M = 2 min.
+Longest purchase gap in the first hour starts at 19:11.
+
+| Layer | Entered | Time in layer | Trips | Tool at entry | Earned in layer |
+|---|---|---|---|---|---|
+| Topsoil | 0:00 | 0:33 | 0 | shovel+0 | 0 |
+| Clay | 0:33 | 2:46 | 1 | shovel+0 | 686 |
+| Stone | 3:19 | 5:39 | 3 | pickaxe+0 | 6.5K |
+| Basalt | 8:59 | 10:57 | 4 | pickaxe+5 | 61.2K |
+| Crystal | 19:56 | 17:43 | 5 | ironDrill+4 | 256K |
+| Magma | 37:39 | 25:57 | 11 | steelDrill+1 | 7.5M |
+| Void | 1:03:37 | 10:35 | 5 | diamondDrill+4 | 10.6M |
+End: 1:14:12 played, depth 1105 m, 29 trips, 9 rumbles, 146 purchases, tool plasmaDrill+1, backpack 23, lift 9 m/s, lamp 10.0, luck 35%, pets 53 (equipped 5), coins 278270, earned 18605364
+Time budget: digging 43:26 · walking/falling 1:35 · lift rides 22:37 · surface 6:33 · 1069 blocks dug by the player
+Breaks by cause: {"dig":1073,"chain":28,"blast":28,"pet":60} · ore by source: {"dig":421,"chain":10,"magnet":45,"blast":6,"pet":50,"void":37} · rows skipped by falling: 37
+
+sim OK (665 ms)
+=== sim: PASS (1.5s) ===
+
+=== npm run build ===
+
+> deepest-hole@1.0.0 build
+> vite build
+
+[36mvite v8.4.0 [32mbuilding client environment for production...[36m[39m
+transforming...
+✓ 147 modules transformed.
+rendering chunks...
+dist/index.html                    1.23 kB
+dist/assets/index-BGRFEQRB.js  1,096.47 kB
+
+[32m✓ built in 256ms[39m
+=== build: PASS (0.9s) ===
+
+=== npm run size ===
+
+> deepest-hole@1.0.0 size
+> node tools/size.mjs
+
+   1070.8 KB  assets\index-BGRFEQRB.js
+      1.2 KB  index.html
+total 1072.0 KB in 2 files (budget 3072 KB, 30 files)
+=== size: PASS (0.4s) ===
+
+=== npm run e2e ===
+
+> deepest-hole@1.0.0 e2e
+> playwright test
+
+
+Running 17 tests using 1 worker
+
+  ok  1 [chromium] › e2e\ads.spec.ts:64:3 › CrazyGames ad paths › Basic Launch (?mockAds=basic): one tap, an honest toast, no rewarded button for the session, coins still work (12.6s)
+  ok  2 [chromium] › e2e\ads.spec.ts:123:3 › CrazyGames ad paths › ride Skip (?mockAds=ok): SDK told gameplay stopped while the ride keeps running; declining starts it again (4.0s)
+  ok  3 [chromium] › e2e\ads.spec.ts:156:3 › CrazyGames ad paths › ride with an ad blocker (?mockAds=ok&mockAdblock=1): no Skip, a notice that names the ad blocker (1.9s)
+  ok  4 [chromium] › e2e\ads.spec.ts:168:3 › CrazyGames ad paths › 800x450 touch: the return card blocks play, keeps its twins equal and clear of the touch buttons; Collect resumes (4.1s)
+  ok  5 [chromium] › e2e\ads.spec.ts:243:3 › CrazyGames ad paths › keyboard: Space on a focused return-card or hub button presses it (lead review of QA R2-11) (32.1s)
+canvas luminance variance: 2649.6
+  ok  6 [chromium] › e2e\game.spec.ts:43:3 › Deepest Hole e2e › boots with zero uncaught errors and a non-blank canvas (3.2s)
+lawn step: x 25 -> 28
+after 20 s: depth 21 m, backpack 6, finds[0] true, first hole {"first":{"x":25,"y":0},"xs":[25],"open25":true,"lawnOff":[]}, lines insp.firstDig.0,card:insp.find.rubberDuck,insp.depth10.0
+coins after first sell: 31
+  ok  7 [chromium] › e2e\game.spec.ts:56:3 › Deepest Hole e2e › FTUE: dig 20 s, ride up, grade, sell, buy Pickaxe, reload restores (37.5s)
+hold-Space 3 min: sells 2, depth 0 m, tool tier 1, max purchase gap 83 s
+hold-Space 3 min: sideways hint shown at 48.3 s (first sell at 35.2 s), D pressed: x 25 -> 26 at 31 m
+  ok  8 [chromium] › e2e\game.spec.ts:164:3 › Deepest Hole e2e › hold-Space player who follows the sideways hint once: the loop keeps paying (3 min, first sell by 1:30, >= 2 sells, no purchase gap over 4 min) (3.0m)
+offline card: "Your pets mined 324 coins while you were away.Video rewards aren’t available this session. Coin options below.CollectWatch ad: ×2" expected 324 (324) for a 2 h cap
+  ok  9 [chromium] › e2e\game.spec.ts:287:3 › Deepest Hole e2e › offline 3 h: return card shows capped offline earnings (3.6s)
+  ok 10 [chromium] › e2e\game.spec.ts:341:3 › Deepest Hole e2e › every ad call errors: game continues, no reward, no dead buttons (17.2s)
+touch: blocks broken 4, depth 3
+  ok 11 [chromium] › e2e\game.spec.ts:383:3 › Deepest Hole e2e › touch emulation at 800x450: hold-to-dig works (6.1s)
+Wendy row 34: masks 111011111 / 111111111
+  ok 12 [chromium] › e2e\game.spec.ts:425:3 › Deepest Hole e2e › Worm Migration: Wendy crosses and tunnels through your lane (12.2s)
+layer-1-topsoil: {"drawCalls":14,"triangles":34320,"dpr":1,"chunks":3}
+layer-2-clay: {"drawCalls":15,"triangles":44874,"dpr":1,"chunks":5}
+layer-3-stone: {"drawCalls":15,"triangles":53862,"dpr":1,"chunks":6}
+layer-4-basalt: {"drawCalls":15,"triangles":43433,"dpr":1,"chunks":4}
+layer-5-crystal: {"drawCalls":13,"triangles":46472,"dpr":1,"chunks":4}
+layer-6-magma: {"drawCalls":13,"triangles":45910,"dpr":1,"chunks":4}
+gerald: {"drawCalls":17,"triangles":50124,"dpr":1,"chunks":5}
+layer-7-void: {"drawCalls":13,"triangles":51856,"dpr":1,"chunks":6}
+  ok 13 [chromium] › e2e\game.spec.ts:445:3 › Deepest Hole e2e › every layer and Gerald: screenshots (25.9s)
+  ok 14 [chromium] › e2e\game.spec.ts:476:3 › Deepest Hole e2e › screenshots at every SPEC §15 size (2.4m)
+800x450 tiny text: none
+  ok 15 [chromium] › e2e\game.spec.ts:513:3 › Deepest Hole e2e › 800x450 touch: return card, hub and Void certificate stay legible (no text under 11.5 px) (43.7s)
+  ok 16 [chromium] › e2e\game.spec.ts:633:3 › Deepest Hole e2e › capture mode hero shot (?capture=1) (5.1s)
+PERF (4x throttle): frames 165; sim update avg 0.43 ms p95 1.30 ms max 3.40 ms; game JS (sim + render hook) avg 0.99 ms p95 2.70 ms max 4.00 ms; three.js draw avg 0.72 ms p95 2.00 ms; render hook avg 1.29 ms p95 3.30 ms; total avg 1.72 ms p95 4.40 ms; frames over 16 ms 0; hook parts p95 ui 0.50 chars 0.20 rivals 0.20 renderJs 0.70 audio 0.20
+PERF parts p95/max: ui hud 0.20/0.50 board 0.20/0.40 toasts 0.10/0.20 bubble 0.00/0.10 cards 0.20/1.00 panels 0.10/0.20 hints 0.10/0.20 pops 0.10/0.30 focus 0.00/0.10; renderJs chunks 0.10/0.20 contents 0.00/1.10 particles 0.10/1.80; idle per frame p95 2.90 max 29.80; idle total 101.10 ms: chunks 2x 2.00 (max 1.40), jobs 0x 0.00 (max 0.00), museum 1x 0.00 (max 0.00), audio 23x 99.10 (max 29.80)
+PERF worst frames: [{"t":0.28,"gameJs":4,"update":3.4,"hookJs":0.6,"draw":0.6,"chars":0,"rivals":0,"renderJs":0.2,"ui":0.3,"audio":0.1,"chunks":0,"contents":0,"particles":0,"idle":0,"uiFocus":0,"uiHud":0.1,"uiToasts":0,"uiBubble":0,"uiCards":0.2,"uiPanels":0,"uiPops":0,"uiBoard":0,"uiHints":0,"events":["block:hit","player:digStart"]},{"t":2.71,"gameJs":3.7,"update":2.1,"hookJs":1.6,"draw":0.6,"chars":0.1,"rivals":0,"renderJs":1.2,"ui":0.3,"audio":0,"chunks":0.1,"contents":1.1,"particles":0,"idle":1.5,"uiFocus":0,"uiHud":0,"uiToasts":0,"uiBubble":0,"uiCards":0.2,"uiPanels":0,"uiPops":0.1,"uiBoard":0,"uiHints":0,"events":["block:broken","ore:collected","fault:ripple"]},{"t":8.58,"gameJs":3.7,"update":1.8,"hookJs":1.9,"draw":2,"chars":0.2,"rivals":0,"renderJs":0.6,"ui":0.8,"audio":0.3,"chunks":0,"contents":0,"particles":0,"idle":0,"uiFocus":0,"uiHud":0,"uiToasts":0,"uiBubble":0,"uiCards":0.1,"uiPanels":0.1,"uiPops":0.2,"uiBoard":0.4,"uiHints":0,"events":["block:hit"]},{"t":2.62,"gameJs":3.4,"update":2.2,"hookJs":1.2,"draw":0.7,"chars":0,"rivals":0,"renderJs":0.6,"ui":0.6,"audio":0,"chunks":0.2,"contents":0.1,"particles":0,"idle":0,"uiFocus":0,"uiHud":0.2,"uiToasts":0,"uiBubble":0,"uiCards":0.1,"uiPanels":0,"uiPops":0.3,"uiBoard":0,"uiHints":0,"events":["block:broken","mechanic:first","hint:show","fault:chain","hint:hide","ore:collected","fault:ripple","block:hit"]},{"t":7.8,"gameJs":3.3,"update":0.4,"hookJs":2.9,"draw":2,"chars":0.2,"rivals":0.2,"renderJs":1.8,"ui":0.7,"audio":0,"chunks":0,"contents":0,"particles":0,"idle":0,"uiFocus":0,"uiHud":0.2,"uiToasts":0.2,"uiBubble":0,"uiCards":0,"uiPanels":0.1,"uiPops":0,"uiBoard":0.2,"uiHints":0,"events":["block:hit"]}]
+  ok 17 [chromium] › e2e\game.spec.ts:650:3 › Deepest Hole e2e › perf probe: 4x CPU throttle, 10 s digging in Stone with fault chains (16.9s)
+
+  Slow test file: [chromium] › e2e\game.spec.ts (8.3m)
+  Consider running tests from slow files in parallel. See: https://playwright.dev/docs/test-parallel
+  17 passed (9.3m)
+=== e2e: PASS (558.1s) ===
+
+=== npm run compliance ===
+
+> deepest-hole@1.0.0 compliance
+> node tools/compliance.mjs
+
+compliance self-check: 63 cases ok
+COMPLIANCE.md: 68 items, 66 ✅, 2 ⚠️, 0 ❌ (0 P0 not met, 1 P0 recorded limitations)
+  P0 WARNING, recorded limitation ("Basic Launch first tap"): - ⚠️ P0 · Basic Launch (ads disabled): plays perfectly when every ad call errors; the coin twins always work. Without the SDK (MockPlatform) no rewarded button shows from boot (QA R1-06). On CrazyGames, SDK v3 gives no up-front signal (docs re-read for QA R2-04: Basic Launch and Kids mode only show up as an `adError` with code `adsDisabled`), so the first rewarded tap of a Basic Launch session still fails once: the spinner, then the toast "Video rewards aren’t available this session.", then every rewarded button is hidden for the rest of the session with the notice "Video rewards aren’t available this session. Coin options below.". If the session's first ad is a midgame, its `adsDisabled` (outside the app's offline mode) hides them before any tap. Recorded limitation: DECISIONS.md "Basic Launch first tap". `src/platform/ads.ts` (`noteErrorCode`, `toastKeyFor`), `src/platform/crazy.ts` (`adsUnavailable`, `isOfflineMode`), `src/platform/mock.ts` (`?mockAds=basic` plays this path); `tests/e-ads.test.ts` (still hidden 0–600 min later, `?mockAds=basic`, midgame `adsDisabled`), `tests/integration.test.ts` ("Basic Launch"), `e2e/ads.spec.ts` (tap, toast, hide, coin twin, notice).
+  Guideline partial: - ⚠️ Guideline · deviation: Esc closes the hub and skips the hatch and the cinematic, as SPEC §2 requires, and collects the blocking return 
+=== compliance: PASS (4.2s) ===
+
+=== npm run package ===
+
+> deepest-hole@1.0.0 package
+> node tools/package.mjs
+
+deepest-hole-crazygames.zip: 2 files, 320.5 KB
+=== package: PASS (2.5s) ===
+
+VERIFY: ALL STEPS PASSED
+(node:6548) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as the arguments are not escaped, only concatenated.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+EXIT 0

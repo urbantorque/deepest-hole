@@ -68,6 +68,11 @@ export interface FtueInput {
   soldOnce: boolean;
   /** The rebirth cinematic is running (no hints at all). */
   cinematic?: boolean;
+  /**
+   * The miner has left the spawn column above the side band before the first sale (QA R3-01,
+   * EARLY-D): its starter ore is now the ore beside him, so the sideways tip may show early.
+   */
+  offSpawnEarly?: boolean;
   /** A mechanic first-appearance hint (bottom centre) is on screen. */
   mechHint: boolean;
 }
@@ -139,7 +144,7 @@ export class Ftue {
     if (!inp.inVoid) this.stop('float');
 
     if (!inp.panelOpen && !inp.riding && !inp.atSurface && !inp.cinematic) {
-      if (inp.oreBeside && inp.soldOnce && !inp.backpackFull && b.seen('dig') && !this.isActive('dig')) this.start('sideways', true);
+      if (inp.oreBeside && (inp.soldOnce || inp.offSpawnEarly === true) && !inp.backpackFull && b.seen('dig') && !this.isActive('dig')) this.start('sideways', true);
       if (inp.backpackFull) this.start('backpackFull', true);
       if (inp.inVoid && !inp.mechHint) this.start('float', true);
     }

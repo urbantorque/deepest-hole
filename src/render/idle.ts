@@ -11,6 +11,52 @@ export interface IdleDeadlineLike {
 
 export type IdleScheduler = (fn: (deadline: IdleDeadlineLike) => void) => void;
 
+/**
+ * QA R3-02: idle-callback work runs between frames, where the perf probe's frame timings cannot
+ * see it, so every idle runner times itself into this meter (debug probe: main.ts PerfProbe).
+ * Sources: chunk prefetch jobs, IdleJobs (cavern shell, Gerald, Wendy), museum and room-prop
+ * builds, sound bakes. Always on: two clock reads per idle callback that did work.
+ */
+export const IDLE_CHUNKS = 0;
+export const IDLE_JOBS = 1;
+export const IDLE_MUSEUM = 2;
+export const IDLE_AUDIO = 3;
+/** Probe field names per source (perf stats: idle<Name>N / Ms / Max). */
+export const IDLE_SOURCE_NAMES = ['Chunks', 'Jobs', 'Museum', 'Audio'] as const;
+
+export const idleNow: () => number =
+  typeof performance !== 'undefined' && typeof performance.now === 'function' ? () => performance.now() : () => Date.now();
+
+export const idleMeter = {
+  /** Idle callbacks that did work, per source. */
+  n: new Float64Array(IDLE_SOURCE_NAMES.length),
+  /** Milliseconds of that work, per source. */
+  ms: new Float64Array(IDLE_SOURCE_NAMES.length),
+  /** Longest single callback (ms), per source. */
+  max: new Float64Array(IDLE_SOURCE_NAMES.length),
+  /** Idle work (ms) since the perf probe last took it (it books it on the next frame). */
+  pendingMs: 0,
+  record(source: number, ms: number): void {
+    if (!(ms >= 0)) return;
+    this.n[source]++;
+    this.ms[source] += ms;
+    if (ms > this.max[source]) this.max[source] = ms;
+    this.pendingMs += ms;
+  },
+  /** Idle ms since the last call (perf probe, once per frame). */
+  take(): number {
+    const v = this.pendingMs;
+    this.pendingMs = 0;
+    return v;
+  },
+  reset(): void {
+    this.n.fill(0);
+    this.ms.fill(0);
+    this.max.fill(0);
+    this.pendingMs = 0;
+  },
+};
+
 /** requestIdleCallback with a timeout (ms), or null when the browser has none. */
 export function browserIdle(timeoutMs: number): IdleScheduler | null {
   if (typeof window === 'undefined') return null;
@@ -30,7 +76,11 @@ export class IdleJobs {
   private readonly run = (d: IdleDeadlineLike): void => {
     this.queued = false;
     // A job may take a few ms: only start one when the idle period has room (or timed out).
-    if (d.didTimeout || d.timeRemaining() > 6) this.runOne();
+    if (d.didTimeout || d.timeRemaining() > 6) {
+      const t0 = idleNow();
+      this.runOne();
+      idleMeter.record(IDLE_JOBS, idleNow() - t0);
+    }
     this.kick();
   };
 

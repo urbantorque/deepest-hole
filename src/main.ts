@@ -13,11 +13,13 @@ import { BALANCE } from './config/balance';
 import type { Ctx } from './core/context';
 import { SPAWN_X, depthOfRow, rowOfDepth } from './core/field';
 import { RARITY, SPECIAL, type EventKind } from './core/ids';
-import { FixedLoop } from './core/loop';
+import { FixedLoop, UI_PART_NAMES, uiParts } from './core/loop';
 import { GameClock } from './core/time';
 import { createGame } from './game';
+import { applyPageStyle } from './platform/pageStyle';
 import { createPlatform } from './platform/platform';
 import { createSessionShell } from './platform/session';
+import { IDLE_SOURCE_NAMES, idleMeter } from './render/idle';
 import { setLocale, t } from './ui/i18n';
 
 const PROBE_FRAMES = 4096;
@@ -41,12 +43,20 @@ interface ProbeFrame {
   renderJs: number;
   ui: number;
   audio: number;
+  /** QA R3-02, parts of renderJs: chunk window + this frame's chunk job, instanced contents refresh, particles. */
+  chunks: number;
+  contents: number;
+  particles: number;
+  /** QA R3-02: idle-callback work (ms) done since the previous frame (outside every frame field above). */
+  idle: number;
 }
 
 /**
  * Per-frame JS timings for the e2e perf probe (ring buffers, no allocation per frame). QA R2-16:
  * the render hook is split into game JS (hookJs and its parts) and the three.js call (draw), and
- * the bus events of each frame are kept so the worst frames can be named.
+ * the bus events of each frame are kept so the worst frames can be named. QA R3-02: ui.update is
+ * split into its parts (core/loop.ts UI_PART_NAMES), renderJs into chunks / contents / particles,
+ * and idle-callback work (chunk prefetch, IdleJobs, museum, sound bakes) is counted per source.
  */
 class PerfProbe {
   readonly update = new Float32Array(PROBE_FRAMES);
@@ -58,11 +68,19 @@ class PerfProbe {
   readonly renderJs = new Float32Array(PROBE_FRAMES);
   readonly ui = new Float32Array(PROBE_FRAMES);
   readonly audio = new Float32Array(PROBE_FRAMES);
+  readonly chunks = new Float32Array(PROBE_FRAMES);
+  readonly contents = new Float32Array(PROBE_FRAMES);
+  readonly particles = new Float32Array(PROBE_FRAMES);
+  readonly idle = new Float32Array(PROBE_FRAMES);
+  /** ui.update parts, one ring per UI_PART_NAMES entry. */
+  readonly uiPart: Float32Array[] = UI_PART_NAMES.map(() => new Float32Array(PROBE_FRAMES));
   /** Seconds since perfStart() at the end of each frame. */
   readonly at = new Float32Array(PROBE_FRAMES);
   readonly ev: string[] = new Array<string>(PROBE_FRAMES * PROBE_EVENTS).fill('');
   readonly evN = new Uint8Array(PROBE_FRAMES);
-  readonly frame: ProbeFrame = { update: 0, render: 0, draw: 0, hookJs: 0, chars: 0, rivals: 0, renderJs: 0, ui: 0, audio: 0 };
+  readonly frame: ProbeFrame = {
+    update: 0, render: 0, draw: 0, hookJs: 0, chars: 0, rivals: 0, renderJs: 0, ui: 0, audio: 0, chunks: 0, contents: 0, particles: 0, idle: 0,
+  };
   n = 0;
   on = false;
   t0 = 0;
@@ -71,6 +89,14 @@ class PerfProbe {
     this.evN.fill(0);
     this.t0 = performance.now();
     this.on = true;
+    uiParts.clear();
+    uiParts.on = true;
+    idleMeter.reset();
+  }
+  stop(): void {
+    this.on = false;
+    uiParts.on = false;
+    uiParts.clear();
   }
   /** A bus event in the current frame (debug tap; distinct names, first PROBE_EVENTS kept). */
   event(name: string): void {
@@ -95,6 +121,13 @@ class PerfProbe {
     this.renderJs[i] = f.renderJs;
     this.ui[i] = f.ui;
     this.audio[i] = f.audio;
+    this.chunks[i] = f.chunks;
+    this.contents[i] = f.contents;
+    this.particles[i] = f.particles;
+    this.idle[i] = f.idle;
+    const ms = uiParts.ms;
+    for (let k = 0; k < this.uiPart.length; k++) this.uiPart[k][i] = ms[k];
+    uiParts.clear();
     this.at[i] = (performance.now() - this.t0) / 1000;
     this.evN[this.n & (PROBE_FRAMES - 1)] = 0;
   }
@@ -102,7 +135,10 @@ class PerfProbe {
    * Existing fields keep their meaning (avgUpdate/p95Update = simulation steps, avgRender/p95Render
    * = the whole render hook, total = both). QA R2-16 adds max*, the three.js call (Draw), game JS in
    * the render hook (HookJs), all game JS of a frame (GameJs = update + hookJs), the hook's parts,
-   * and counts of frames over 16.7 ms total and over 4 ms of game JS.
+   * and counts of frames over 16.7 ms total and over 4 ms of game JS. QA R3-02 adds avg/p95/max of
+   * the renderJs parts (RenderChunks, RenderContents, RenderParticles), of ui.update's parts
+   * (Ui<Part>, UI_PART_NAMES) and of the idle work booked per frame interval (Idle, outside GameJs),
+   * and per idle source idle<Source>N / Ms / Max (Chunks, Jobs, Museum, Audio; Max = one callback).
    */
   report(): Record<string, number> {
     const n = Math.min(this.n, PROBE_FRAMES);
@@ -142,40 +178,69 @@ class PerfProbe {
       ['RenderJs', this.renderJs],
       ['Ui', this.ui],
       ['Audio', this.audio],
+      ['RenderChunks', this.chunks],
+      ['RenderContents', this.contents],
+      ['RenderParticles', this.particles],
+      ['Idle', this.idle],
     ];
+    for (let k = 0; k < UI_PART_NAMES.length; k++) parts.push(['Ui' + UI_PART_NAMES[k], this.uiPart[k]]);
     for (const [name, a] of parts) {
       const v = arr(a);
       out['avg' + name] = avg(v);
       out['p95' + name] = p95(v);
       out['max' + name] = max(v);
     }
+    let idleMs = 0;
+    for (let s = 0; s < IDLE_SOURCE_NAMES.length; s++) {
+      const name = IDLE_SOURCE_NAMES[s];
+      out['idle' + name + 'N'] = idleMeter.n[s];
+      out['idle' + name + 'Ms'] = idleMeter.ms[s];
+      out['idle' + name + 'Max'] = idleMeter.max[s];
+      idleMs += idleMeter.ms[s];
+    }
+    out.idleMs = idleMs;
     return out;
   }
-  /** The `k` frames with the most game JS (update + hookJs), with their parts and bus events. */
-  worst(k = 10): { t: number; gameJs: number; update: number; hookJs: number; draw: number; chars: number; rivals: number; renderJs: number; ui: number; audio: number; events: string[] }[] {
+  /**
+   * The `k` frames with the most game JS (update + hookJs), with their parts and bus events. QA
+   * R3-02 adds the renderJs parts (chunks, contents, particles), the ui parts (uiFocus, uiHud,
+   * uiToasts, uiBubble, uiCards, uiPanels, uiPops, uiBoard, uiHints) and the idle work booked just
+   * before the frame (idle; not part of gameJs).
+   */
+  worst(k = 10): Record<string, number | string[]>[] {
     const n = Math.min(this.n, PROBE_FRAMES);
     const idx: number[] = [];
     for (let i = 0; i < n; i++) idx.push(i);
     const gj = (i: number) => this.update[i] + this.hookJs[i];
     idx.sort((a, b) => gj(b) - gj(a));
     const r2 = (v: number) => Math.round(v * 100) / 100;
-    return idx.slice(0, k).map((i) => ({
-      t: r2(this.at[i]),
-      gameJs: r2(gj(i)),
-      update: r2(this.update[i]),
-      hookJs: r2(this.hookJs[i]),
-      draw: r2(this.draw[i]),
-      chars: r2(this.chars[i]),
-      rivals: r2(this.rivals[i]),
-      renderJs: r2(this.renderJs[i]),
-      ui: r2(this.ui[i]),
-      audio: r2(this.audio[i]),
-      events: this.ev.slice(i * PROBE_EVENTS, i * PROBE_EVENTS + this.evN[i]),
-    }));
+    return idx.slice(0, k).map((i) => {
+      const e: Record<string, number | string[]> = {
+        t: r2(this.at[i]),
+        gameJs: r2(gj(i)),
+        update: r2(this.update[i]),
+        hookJs: r2(this.hookJs[i]),
+        draw: r2(this.draw[i]),
+        chars: r2(this.chars[i]),
+        rivals: r2(this.rivals[i]),
+        renderJs: r2(this.renderJs[i]),
+        ui: r2(this.ui[i]),
+        audio: r2(this.audio[i]),
+        chunks: r2(this.chunks[i]),
+        contents: r2(this.contents[i]),
+        particles: r2(this.particles[i]),
+        idle: r2(this.idle[i]),
+      };
+      for (let p = 0; p < UI_PART_NAMES.length; p++) e['ui' + UI_PART_NAMES[p]] = r2(this.uiPart[p][i]);
+      e.events = this.ev.slice(i * PROBE_EVENTS, i * PROBE_EVENTS + this.evN[i]);
+      return e;
+    });
   }
 }
 
 async function boot(): Promise<void> {
+  // user-select: none with all four spellings (QA R3-04: the CSS minifier drops two from index.html).
+  applyPageStyle(document);
   const platform = await createPlatform();
   platform.loadingStart();
   setLocale(platform.locale());
@@ -274,6 +339,10 @@ async function boot(): Promise<void> {
         f.renderJs = rt ? rt.jsMs : h3 - h2;
         f.ui = h5 - h4;
         f.audio = h6 - h5;
+        f.chunks = rt && rt.chunksMs !== undefined ? rt.chunksMs : 0;
+        f.contents = rt && rt.contentsMs !== undefined ? rt.contentsMs : 0;
+        f.particles = rt && rt.particlesMs !== undefined ? rt.particlesMs : 0;
+        f.idle = idleMeter.take();
         probe.push(f);
       }
     },
@@ -291,17 +360,17 @@ async function boot(): Promise<void> {
   // stepping/rendering while hidden (DECISIONS.md). A running rebirth cinematic is finished first
   // (never save the half-staged cinematic) under a 'hidden' block, so finishing it cannot send
   // gameplayStart to a hidden page; the block lifts when the page is visible again (QA R1-38).
+  // No save while the blocking return card is still open: it would stamp lastSeen and lose the
+  // uncollected payout; the next boot shows the same card instead (session.ts leave(), QA R3-27).
   addEventListener('pagehide', () => {
-    shell.pageHidden();
-    ctx.save.save('pagehide', true);
+    shell.leave('pagehide');
   });
   addEventListener('pageshow', () => {
     if (!document.hidden) shell.pageVisible();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
-      shell.pageHidden();
-      ctx.save.save('hidden', true);
+      shell.leave('hidden');
     } else {
       shell.pageVisible();
     }
@@ -436,7 +505,7 @@ function installDebugHooks(ctx: Ctx, loop: FixedLoop, probe: PerfProbe, requestS
       probe.start();
     },
     perfStop() {
-      probe.on = false;
+      probe.stop();
       return probe.report();
     },
     /** The probed frames with the most game JS, their split and bus events (QA R2-16; after perfStop). */
@@ -449,6 +518,10 @@ function installDebugHooks(ctx: Ctx, loop: FixedLoop, probe: PerfProbe, requestS
     },
     renderStats() {
       return ctx.render.stats();
+    },
+    /** Clear queued and shown cards, banners, toasts and the caption (e2e screenshots, QA R3-26). */
+    clearNews() {
+      (ctx.ui as { internals?: { clearNews?: () => void } }).internals?.clearNews?.();
     },
   };
   (window as unknown as { __dh: typeof dh }).__dh = dh;

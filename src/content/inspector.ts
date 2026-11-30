@@ -6,6 +6,7 @@
  * `milestone` triggers may jump the 20 s rate limit queue.
  * Find one-offs, the duplicates' `find` pool and `room.*` lines are shown inside their discovery
  * card (the Inspector's reaction, at the same moment), never in the speech bubble (QA R2-07).
+ * `hub` lines (first sell, first purchase) show in the hub's Inspector strip the same way (QA R3-06).
  *
  * Variant 0 is the canonical line: say it the first time a trigger fires (the SPEC §11.3 seed
  * lines are all variant 0), then pick unused variants (no repeats within a session).
@@ -34,21 +35,27 @@ export interface InspectorTrigger {
   /** Variant to prefer over variant 0 while the player has no pet equipped. */
   noPetVariant?: number;
   /**
-   * A reaction to one instant (a sale, a payoff, an escape, Gerald): if the speech bubble's 20 s
-   * gap holds it back, it is dropped once it would play more than ~8 s late (QA R2-07).
+   * A reaction to one instant (a payoff, an escape, Gerald): if the speech bubble's 20 s gap
+   * holds it back, it is dropped once it would play more than ~8 s late (QA R2-07).
    */
   moment?: boolean;
-  /** About the surface (first sell, first purchase): dropped once the miner has left the lawn. */
-  surfaceOnly?: boolean;
+  /**
+   * Said in the hub's Inspector strip at that moment (first sell, first purchase: both happen in
+   * the hub, where game time and so the bubble's gap stand still), never in the speech bubble
+   * (QA R3-06). Still once ever (saved flag) and never repeated in a session.
+   */
+  hub?: boolean;
+  /** About the dig in progress (backpack full): a queued line is dropped once a lift ride starts (QA R3-15). */
+  dropOnRide?: boolean;
 }
 
 export const INSPECTOR_TRIGGERS: readonly InspectorTrigger[] = [
   // --- first minutes -------------------------------------------------------------------------
   { id: 'firstDig', variants: 4, milestone: true, when: "first 'block:broken' with cause dig (variant 3 suits a fresh field after rebirth)" },
-  { id: 'depth10', variants: 3, milestone: true, moment: true, when: "first time 'depth:changed' reaches 10 m" },
-  { id: 'firstSell', variants: 3, milestone: true, moment: true, surfaceOnly: true, when: "first 'sell' with amount > 0" },
-  { id: 'firstPurchase', variants: 3, milestone: false, moment: true, surfaceOnly: true, when: "first 'purchase' of any kind" },
-  { id: 'backpackFull', variants: 4, milestone: false, moment: true, when: "'backpack:full'" },
+  { id: 'depth10', variants: 3, milestone: true, when: "first time 'depth:changed' reaches 10 m (queued, it waits until 30 m or the first ride up: QA R3-06)" },
+  { id: 'firstSell', variants: 3, milestone: true, hub: true, when: "first 'sell' with amount > 0 (hub strip)" },
+  { id: 'firstPurchase', variants: 3, milestone: false, hub: true, when: "first 'purchase' of any kind (hub strip)" },
+  { id: 'backpackFull', variants: 4, milestone: false, moment: true, dropOnRide: true, when: "'backpack:full' (never once the lift is on its way)" },
   { id: 'lift.ride', variants: 6, milestone: false, moment: true, when: "'lift:rideStart' dir up, ride longer than ~6 s (walkie-talkie chatter, SPEC §5; lines never touch on skipping the ride)" },
   { id: 'welcomeBack', variants: 3, milestone: true, moment: true, petVariants: [0], when: "'offline:earnings' with coins > 0 (only pets earn offline; variant 0 mentions them)" },
   // --- layers (SPEC §3: "each new layer") ----------------------------------------------------
@@ -79,7 +86,7 @@ export const INSPECTOR_TRIGGERS: readonly InspectorTrigger[] = [
   { id: 'find', variants: 6, milestone: false, when: "duplicates only: 'find:found' with duplicate true (every find has its own one-off); the card says +coins" },
   { id: 'fossil', variants: 6, milestone: false, moment: true, when: "'fossil:found' new piece that does not complete the set" },
   { id: 'fossilSet', variants: 3, milestone: true, moment: true, when: "'fossil:setComplete'" },
-  { id: 'eggFound', variants: 3, milestone: false, moment: true, when: "'egg:found' (a Fossil Egg dug out of the rock)" },
+  { id: 'eggFound', variants: 3, milestone: false, moment: true, when: "'egg:found' outside a Buried Room (a Fossil Egg dug out of the rock; the Dino Nest card speaks for its own egg: QA R3-10)" },
   { id: 'hatch', variants: 5, milestone: false, moment: true, when: "'pet:hatched'" },
   { id: 'room.minersCamp', variants: 3, milestone: true, when: "'room:discovered' minersCamp (never explain the note's joke: it is on screen)" },
   { id: 'room.dinoNest', variants: 3, milestone: true, when: "'room:discovered' dinoNest (lines point at the egg; they read right before or after it is picked up)" },

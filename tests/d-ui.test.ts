@@ -3,6 +3,7 @@ import type { AdsApi, AdsHiddenReason } from '../src/core/contracts';
 import { UPGRADE_KINDS, type RewardedPlacement } from '../src/core/ids';
 import { createTestCtx, defaultFakeGen } from '../src/core/testing';
 import { createInspector } from '../src/characters/inspector';
+import { BALANCE } from '../src/config/balance';
 import { FINDS } from '../src/content/finds';
 import { FakeEvent, byTestId, fakeRoot, isShown, type FakeElement } from '../src/ui/dev/fakeDom';
 import { en } from '../src/ui/i18n/en';
@@ -212,12 +213,70 @@ describe('Lane D: grade stamp -> grade:done -> hub', () => {
     expect(isShown(tid('grade-stamp'))).toBe(true);
     expect(tid('grade-stamp')!.textContent).toContain('B');
     expect(done).toBe(0);
-    frames(2);
+    // QA R3-11 (was 1.6 s): the stamp holds BALANCE.inspector.gradeStampS before the hub.
+    frames(ctx.balance.inspector.gradeStampS - 0.5 + 0.1);
     expect(done).toBe(1);
     expect(isShown(tid('grade-stamp'))).toBe(false);
     expect(isShown(tid('hub'))).toBe(true);
     frames(5);
     expect(done).toBe(1);
+  });
+
+  it('the verdict stays readable ~2.5-3 s, fades out fully before the hub, and a fresh press skips ahead (QA R3-11)', () => {
+    const B = BALANCE.inspector;
+    expect(B.gradeStampS - B.gradeStampFadeS).toBeGreaterThanOrEqual(2.5); // fully visible (after the 0.3 s thump)
+    expect(B.gradeStampS - B.gradeStampFadeS).toBeLessThanOrEqual(3.2);
+    const run = (skip?: (s: ReturnType<typeof setup>) => void) => {
+      const s = setup();
+      const log: string[] = [];
+      s.ctx.bus.on('grade:done', () => {
+        log.push('done');
+        s.ctx.bus.emit('surface:ready', {});
+      });
+      s.ctx.bus.emit('surface:arrived', { depthGained: 12, oreValue: 40, finds: 1, maxDepth: 12 });
+      s.ctx.bus.emit('grade:stamped', { grade: 'B', verdictKey: 'grade.B.0' });
+      let hiddenAt = -1;
+      let hubAt = -1;
+      for (let i = 0; i < 6 * 60; i++) {
+        if (skip && i === 60) skip(s); // 1 s into the stamp
+        s.ui.update(1 / 60);
+        const t = (i + 1) / 60;
+        if (hiddenAt < 0 && !isShown(s.tid('grade-stamp'))) hiddenAt = t;
+        if (hubAt < 0 && isShown(s.tid('hub'))) hubAt = t;
+      }
+      return { log, hiddenAt, hubAt };
+    };
+    const full = run();
+    expect(full.log.length).toBe(1);
+    expect(full.hiddenAt).toBeGreaterThanOrEqual(B.gradeStampS - B.gradeStampFadeS - 0.02);
+    // The stamp's fade (CSS .3 s) has finished before the hub opens.
+    expect(full.hubAt - full.hiddenAt).toBeGreaterThanOrEqual(0.3);
+    expect(full.hubAt).toBeCloseTo(B.gradeStampS, 1);
+    // A click / tap at 1 s: fade at once, hub after the fade, still exactly one grade:done.
+    const tap = run((s) => s.doc.defaultView.dispatchEvent(new FakeEvent('pointerdown')));
+    expect(tap.log.length).toBe(1);
+    expect(tap.hiddenAt).toBeLessThan(1.1);
+    expect(tap.hubAt).toBeLessThan(full.hubAt - 1);
+    expect(tap.hubAt - tap.hiddenAt).toBeGreaterThanOrEqual(0.3);
+    // Space and E skip too; a held key's auto-repeat never does (a hold-Space player rode up).
+    const space = run((s) => s.doc.defaultView.dispatchEvent(new FakeEvent('keydown', { code: 'Space', key: ' ' })));
+    expect(space.hubAt).toBeLessThan(full.hubAt - 1);
+    const e = run((s) => s.doc.defaultView.dispatchEvent(new FakeEvent('keydown', { code: 'KeyE', key: 'e' })));
+    expect(e.hubAt).toBeLessThan(full.hubAt - 1);
+    const held = run((s) => {
+      const ev = new FakeEvent('keydown', { code: 'Space', key: ' ' }) as FakeEvent & { repeat: boolean };
+      ev.repeat = true;
+      s.doc.defaultView.dispatchEvent(ev);
+    });
+    expect(held.hubAt).toBeCloseTo(full.hubAt, 1);
+    // A press in the first half second (the letter is still landing) is ignored.
+    const early = setup();
+    early.ctx.bus.emit('surface:arrived', { depthGained: 12, oreValue: 40, finds: 1, maxDepth: 12 });
+    early.ctx.bus.emit('grade:stamped', { grade: 'B', verdictKey: 'grade.B.0' });
+    early.frames(0.2);
+    early.doc.defaultView.dispatchEvent(new FakeEvent('pointerdown'));
+    early.frames(1);
+    expect(isShown(early.tid('grade-stamp'))).toBe(true);
   });
 
   it('opens the hub anyway if surface:ready never arrives', () => {
@@ -332,7 +391,10 @@ describe('Lane D: cave-in panel (SPEC §6)', () => {
     g.frames(0.2);
     expect(isShown(g.tid('cavein-panel'))).toBe(false);
     expect(g.gate).toEqual([]);
-    expect(g.tid('toast')!.textContent).toContain('took the hit');
+    // The wording lives in en.ts (Lane A rewrote it for QA R3-32): check the toast is that key.
+    const [head] = en['toast.guard'].split('{pet}');
+    expect(g.tid('toast')!.textContent!.startsWith(head)).toBe(true);
+    expect(g.tid('toast')!.textContent).toContain(en['toast.guard'].split('{pet}')[1] ?? '');
   });
 });
 
@@ -855,7 +917,6 @@ describe('Lane D: discovery cards carry the Inspector’s line (QA R2-07, R2-08)
     const said: string[] = [];
     s.ctx.bus.on('inspector:say', (p) => said.push(p.key));
     s.ctx.bus.emit('find:found', { id: 4, duplicate: false, coins: 0, x: 25, y: 39 });
-    s.ctx.bus.emit('room:discovered', { roomId: 0, x: 25, y: 40 });
     s.ui.update(1 / 60);
     const card = [...s.root.walk()].find((e) => e.classList.contains('dh-card'))!;
     const say = [...card.walk()].find((e) => e.classList.contains('dh-card__say'))!;
@@ -864,7 +925,9 @@ describe('Lane D: discovery cards carry the Inspector’s line (QA R2-07, R2-08)
     expect(isShown(say)).toBe(true);
     expect(say.textContent).toContain(en['insp.name']);
     expect(say.textContent).toContain(en['insp.find.oldPhone']);
-    s.frames(7); // the phone card (with its line) has gone; the camp card is up
+    s.frames(0.9);
+    s.ctx.bus.emit('room:discovered', { roomId: 0, x: 25, y: 40 }); // a row below, ~0.9 s later
+    s.frames(3); // the phone card gave way after 2.5 s; the camp card is up (QA R3-12)
     expect(card.textContent).toContain(en['room.minersCamp.name']);
     expect(isShown(say)).toBe(true);
     expect(say.textContent).toContain(en['insp.room.minersCamp.0']);
@@ -1045,21 +1108,40 @@ describe('Lane D: frame-loop layout reads, the Gerald reveal, level-step toasts 
     expect(reads).toBe(1);
   });
 
-  it('no banner covers Gerald during the reveal hold; banners and the wake-Gerald toast follow it', () => {
+  // QA R3-28 changed the order: the GERALD title is a low caption during the hold (it used to be a
+  // held top banner landing after the camera left him, with the certificate and the toast).
+  it('during the reveal hold only the low GERALD caption shows; then the top banners and the certificate; the wake-Gerald toast 2 s later', () => {
     const s = setup();
     const banner = [...s.root.walk()].find((e) => e.classList.contains('dh-banner'))!;
+    const caption = [...s.root.walk()].find((e) => e.classList.contains('dh-caption'))!;
+    const card = [...s.root.walk()].find((e) => e.classList.contains('dh-card'))!;
+    const hold = s.ctx.balance.gerald.revealHoldS;
     s.ctx.bus.emit('layer:entered', { layer: 6, first: true }); // THE VOID · 1000m
+    s.ctx.bus.emit('certificate', { depth: 1000 });
     s.ctx.bus.emit('gerald:seen', {});
     s.frames(0.5);
+    // The face shot: his title low on screen, nothing at the top (his eyes), no card, no toast.
+    expect(isShown(caption)).toBe(true);
+    expect(caption.textContent).toContain(en['banner.gerald']);
     expect(isShown(banner)).toBe(false);
+    expect(isShown(card)).toBe(false);
     expect(isShown(s.tid('toast'))).toBe(false);
-    s.frames(s.ctx.balance.gerald.revealHoldS);
+    s.frames(hold - 0.5 + 0.1); // the hold is over
+    expect(isShown(caption)).toBe(false); // the caption fits inside the hold
     expect(isShown(banner)).toBe(true);
     expect(banner.textContent).toContain(en['layer.void'].toUpperCase());
-    expect(isShown(s.tid('toast'))).toBe(true);
+    expect(banner.textContent).not.toContain(en['banner.gerald']);
+    expect(isShown(card)).toBe(true); // the certificate card, at least 2 s after the caption
+    expect(card.textContent).toContain('1,000');
+    expect(isShown(s.tid('toast'))).toBe(false);
+    s.frames(1.8);
+    expect(isShown(s.tid('toast'))).toBe(false); // not in the same breath as the card
+    s.frames(0.3);
+    expect(isShown(s.tid('toast'))).toBe(true); // 2 s after the card
     expect(s.tid('toast')!.textContent).toBe(en['toast.gerald']);
-    s.frames(2.6);
-    expect(banner.textContent).toContain(en['banner.gerald']);
+    // The GERALD title never comes back as a top banner after the hold.
+    s.frames(6);
+    expect(banner.textContent).not.toContain(en['banner.gerald']);
   });
 
   it('a tool level step toasts "Pickaxe +1!", not the tool you already own', () => {
@@ -1076,5 +1158,290 @@ describe('Lane D: frame-loop layout reads, the Gerald reveal, level-step toasts 
     s.tid('shop-tab-tools')!.click();
     s.tid('shop-buy-tool')!.click();
     expect(s.tid('toast')!.textContent).toBe(en['toast.boughtLevel'].replace('{item}', en['tool.pickaxe']).replace('{level}', '1'));
+  });
+});
+
+const find = (root: FakeElement, cls: string): FakeElement => [...root.walk()].find((e) => e.classList.contains(cls))!;
+const shownToasts = (root: FakeElement): string[] =>
+  [...root.walk()].filter((e) => e.classList.contains('dh-toast') && isShown(e)).map((e) => e.textContent ?? '');
+
+describe('Lane U: QA round 3 (R3-06, R3-12, R3-16, R3-22, R3-23, R3-30, R3-31)', () => {
+  it('R3-06: the first sale and the first purchase show his line in the hub strip at that moment, not in the bubble', () => {
+    const s = setup({
+      size: [800, 450],
+      configure: (ctx) => {
+        ctx.inspector = createInspector(ctx, { seed: 2 });
+        ctx.state.backpack.count = 5;
+        ctx.state.backpack.value = 14;
+        ctx.economy.sellAll = () => {
+          ctx.bus.emit('sell', { amount: 14, count: 5 });
+          ctx.state.backpack.count = 0;
+          return 14;
+        };
+      },
+    });
+    const said: string[] = [];
+    s.ctx.bus.on('inspector:say', (p) => said.push(p.key));
+    s.ctx.bus.emit('surface:ready', {});
+    s.frames(0.2);
+    const strip = s.tid('hub-inspector')!;
+    expect(isShown(strip)).toBe(false); // hidden (and out of the layout) until he has something to say
+    s.tid('sell-all')!.click();
+    s.frames(0.15);
+    expect(isShown(strip)).toBe(true);
+    expect(strip.textContent).toContain(en['insp.firstSell.0']);
+    // Inside the hub sheet, above the tab pane: the side column (Sell, 2x Ore, Ride down) is untouched.
+    const hub = s.tid('hub')!;
+    const inside = (outer: FakeElement, el: FakeElement) => [...outer.walk()].includes(el);
+    expect(inside(hub, strip)).toBe(true);
+    expect(inside(find(hub, 'dh-hub__side'), strip)).toBe(false);
+    const main = find(hub, 'dh-hub__main');
+    const kids = main.children;
+    expect(kids.indexOf(strip)).toBe(kids.indexOf(find(main, 'dh-pane')) - 1);
+    // The Pickaxe a second later: his purchase line waits until the sale line has been up 3 s.
+    s.frames(1);
+    s.ctx.bus.emit('purchase', { item: 'tool', level: 1, cost: 30 });
+    s.frames(0.5);
+    expect(strip.textContent).toContain(en['insp.firstSell.0']);
+    s.frames(1.6);
+    expect(strip.textContent).toContain(en['insp.firstPurchase.0']);
+    s.frames(6.2);
+    expect(isShown(strip)).toBe(false); // gone after its 6 s
+    expect(said).toEqual([]); // neither went through the speech bubble
+    // Once ever: the next visit's sale says nothing; closing the hub clears the strip.
+    s.tid('hub-close')!.click();
+    s.ctx.state.backpack.count = 5;
+    s.ctx.bus.emit('surface:ready', {});
+    s.frames(0.2);
+    s.tid('sell-all')!.click();
+    s.frames(0.2);
+    expect(isShown(strip)).toBe(false);
+  });
+
+  it('R3-06 CSS: the strip reuses the cards’ Inspector look and never pushes a hub button off screen', async () => {
+    const { CSS } = await import('../src/ui/styles');
+    const s = setup();
+    const strip = s.tid('hub-inspector')!;
+    expect(strip.classList.contains('dh-card__say')).toBe(true);
+    const i = CSS.indexOf('.dh-hubsay{');
+    expect(i).toBeGreaterThanOrEqual(0);
+    expect(CSS.slice(i, CSS.indexOf('}', i))).toMatch(/flex:none/);
+    // The tab pane it sits above is the part that scrolls (it shrinks; nothing else moves).
+    const p = CSS.indexOf('.dh-pane{');
+    expect(CSS.slice(p, CSS.indexOf('}', p))).toMatch(/min-height:0;overflow-y:auto/);
+  });
+
+  it('R3-12: a Buried Room card lands within ~3 s of entering the room; a find card on screen gives way after 2.5 s', async () => {
+    const { ROOM_CUT_S } = await import('../src/ui/panels/cards');
+    const s = setup();
+    const card = find(s.root, 'dh-card');
+    s.ctx.bus.emit('find:found', { id: 4, duplicate: false, coins: 0, x: 25, y: 39 }); // Old Phone, 39 m
+    s.ui.update(1 / 60);
+    expect(card.textContent).toContain(en['find.oldPhone.name']);
+    s.frames(0.9);
+    s.ctx.bus.emit('room:discovered', { roomId: 0, x: 25, y: 40 }); // the camp, one row below
+    let roomAt = -1;
+    let phoneUntil = 0.9;
+    for (let i = 0; i < 6 * 60; i++) {
+      s.ui.update(1 / 60);
+      const t = (i + 1) / 60;
+      if (isShown(card) && card.textContent!.includes(en['find.oldPhone.name'])) phoneUntil = 0.9 + t;
+      if (roomAt < 0 && isShown(card) && card.textContent!.includes(en['room.minersCamp.name'])) roomAt = t;
+    }
+    expect(roomAt).toBeGreaterThan(0);
+    expect(roomAt).toBeLessThanOrEqual(3); // was 5.5 s, after the miner had left the room
+    expect(phoneUntil).toBeGreaterThanOrEqual(ROOM_CUT_S - 0.05); // the phone card had its 2.5 s
+    // The room card is never cut short by a find that follows it.
+    const r = setup();
+    const rc = find(r.root, 'dh-card');
+    r.ctx.bus.emit('room:discovered', { roomId: 0, x: 25, y: 40 });
+    r.ui.update(1 / 60);
+    r.ctx.bus.emit('find:found', { id: 5, duplicate: false, coins: 0, x: 25, y: 41 });
+    r.frames(4.5);
+    expect(rc.textContent).toContain(en['room.minersCamp.name']);
+    // Found together with cards already waiting: the room card goes first.
+    const q = setup();
+    const qc = find(q.root, 'dh-card');
+    q.ctx.bus.emit('certificate', { depth: 100 });
+    q.ctx.bus.emit('find:found', { id: 4, duplicate: false, coins: 0, x: 25, y: 39 });
+    q.ctx.bus.emit('room:discovered', { roomId: 0, x: 25, y: 40 });
+    q.ui.update(1 / 60);
+    expect(qc.textContent).toContain(en['room.minersCamp.name']);
+  });
+
+  it('R3-16: a layer entry and a record together show the layer banner first, the record as its subline, and the record never delays it', () => {
+    const parts = (s: ReturnType<typeof setup>) => {
+      const b = find(s.root, 'dh-banner');
+      return { b, main: find(b, 'dh-banner__main'), sub: find(b, 'dh-banner__sub') };
+    };
+    // The QA order: NEW DEPTH RECORD at 26 m first, then CLAY in the same moment.
+    const s = setup();
+    s.ctx.state.recordDepth = 20;
+    s.ctx.bus.emit('surface:left', {});
+    s.ctx.bus.emit('depth:record', { depth: 26, previous: 25 });
+    s.frames(0.3);
+    s.ctx.bus.emit('layer:entered', { layer: 1, first: true });
+    const a = parts(s);
+    expect(isShown(a.b)).toBe(true);
+    expect(a.main.textContent).toBe('CLAY · 25m');
+    expect(isShown(a.sub)).toBe(true);
+    expect(a.sub.textContent).toBe(en['banner.layerRecordSub']);
+    let recordAgain = false;
+    for (let i = 0; i < 8 * 60; i++) {
+      s.ui.update(1 / 60);
+      if (isShown(a.b) && a.main.textContent === en['banner.record']) recordAgain = true;
+    }
+    expect(recordAgain).toBe(false); // merged, not replayed after the layer banner
+    // The other order: CLAY first, the record a second later joins it as the subline.
+    const r = setup();
+    r.ctx.state.recordDepth = 24;
+    r.ctx.bus.emit('surface:left', {});
+    r.ctx.bus.emit('layer:entered', { layer: 1, first: true });
+    const c = parts(r);
+    expect(isShown(c.sub)).toBe(false);
+    r.frames(1);
+    r.ctx.bus.emit('depth:record', { depth: 25, previous: 24 });
+    expect(c.main.textContent).toBe('CLAY · 25m');
+    expect(isShown(c.sub)).toBe(true);
+    r.frames(1.5);
+    expect(isShown(c.b)).toBe(false);
+    r.frames(3);
+    expect(isShown(c.b)).toBe(false); // no NEW DEPTH RECORD banner after it
+    // Both waiting behind an event banner: the layer banner takes the record's place.
+    const q = setup();
+    q.ctx.state.recordDepth = 20;
+    q.ctx.bus.emit('surface:left', {});
+    q.ctx.bus.emit('event:start', { kind: 'goldRush', endsAt: 90_000 });
+    q.ctx.bus.emit('depth:record', { depth: 26, previous: 25 });
+    q.ctx.bus.emit('layer:entered', { layer: 1, first: true });
+    const e = parts(q);
+    expect(e.main.textContent).toBe(en['banner.event.goldRush']);
+    q.frames(2.5);
+    expect(e.main.textContent).toBe('CLAY · 25m');
+    expect(e.sub.textContent).toBe(en['banner.layerRecordSub']);
+    q.frames(2.5);
+    expect(isShown(e.b)).toBe(false);
+    // A record on its own is still NEW DEPTH RECORD.
+    const o = setup();
+    o.ctx.state.recordDepth = 30;
+    o.ctx.bus.emit('surface:left', {});
+    o.ctx.bus.emit('depth:record', { depth: 31, previous: 30 });
+    expect(parts(o).main.textContent).toBe(en['banner.record']);
+  });
+
+  it('R3-22: every big banner fits between the left column and its mirror at 800x450, 821x462, 1080x607, 1280x720 and 1920x1080', async () => {
+    const { CSS } = await import('../src/ui/styles');
+    const rule = (sel: string) => {
+      const i = CSS.indexOf(sel + '{');
+      expect(i, sel).toBeGreaterThanOrEqual(0);
+      return CSS.slice(i, CSS.indexOf('}', i));
+    };
+    // The CSS the model below follows: the band, the length-based fit and a wrap fallback.
+    const banner = rule('.dh-banner');
+    expect(banner).toMatch(/max-width:calc\(100% - 2 \* \(var\(--pad\) \+ max\(var\(--sal\),var\(--sar\)\) \+ 17\.1em\)\)/);
+    expect(banner).not.toMatch(/nowrap/);
+    expect(rule('.dh-banner__main')).toMatch(/font-size:clamp\(1\.4em,calc\(\(100vw - 2 \* \(var\(--pad\) \+ max\(var\(--sal\),var\(--sar\)\) \+ 17\.1em\)\) \/ \(var\(--bn,8\) \* \.8\)\),2\.7em\)/);
+    expect(rule('.dh-left')).toMatch(/width:16\.5em/);
+    // Every banner title the game can show.
+    const titles = [en['banner.record'], en['banner.gerald'], en['banner.field'].replace('{n}', '12')];
+    for (const k of ['goldRush', 'crystalRain', 'wormMigration']) titles.push(en['banner.event.' + k]);
+    BALANCE.layers.forEach((l, i) => {
+      if (i > 0) titles.push(en['banner.layer'].replace('{layer}', en['layer.' + l.id].toUpperCase()).replace('{depth}', String(l.startDepth)));
+    });
+    // The UI really writes each title's length to --bn.
+    const s = setup();
+    s.ctx.bus.emit('event:start', { kind: 'wormMigration', endsAt: 90_000 });
+    s.ctx.bus.emit('wendy:start', { y: 30, durationS: 8 });
+    const el = find(s.root, 'dh-banner');
+    expect(Number(el.style.getPropertyValue('--bn'))).toBe(en['banner.event.wormMigration'].length);
+    for (const [w, hgt] of [[800, 450], [821, 462], [1080, 607], [1216, 684], [1280, 720], [1920, 1080]]) {
+      const fs = Math.min(18, Math.max(13, Math.min(0.016 * hgt, 0.009 * w) + 6));
+      const pad = 0.5 * fs + 4;
+      const leftColRight = pad + 16.5 * fs; // the depth panel and the board end here
+      const band = w - 2 * (pad + 17.1 * fs);
+      for (const title of titles) {
+        const bn = Math.max(8, title.length);
+        const font = Math.min(2.7 * fs, Math.max(1.4 * fs, band / (bn * 0.8)));
+        const width = Math.min(band, 0.75 * title.length * font); // ~.75em per character (QA's measure)
+        expect(w / 2 - width / 2, `${title} at ${w}x${hgt}`).toBeGreaterThan(leftColRight);
+        expect(font, `${title} at ${w}x${hgt}`).toBeGreaterThanOrEqual(1.4 * fs - 1e-9);
+        // Its right edge stays left of the lift button (5.6em, or 84 px on touch).
+        expect(w / 2 + width / 2).toBeLessThan(w - pad - Math.max(5.6 * fs, 84));
+      }
+    }
+  });
+
+  it('R3-23: the underground bubble ends left of the backpack bar at every landscape size; the 800x450 surface anchor (R2-09) is unchanged', async () => {
+    const { CSS } = await import('../src/ui/styles');
+    expect(CSS).toContain('@media (min-aspect-ratio:1/1){.dh-bubble{max-width:min(23em,31vw,calc(50vw - min(12em,19vw) - var(--pad) - var(--sal) - .6em))}}');
+    expect(CSS).toMatch(/\.dh-bc\{[^}]*width:min\(24em,38vw\)/);
+    for (const [w, hgt] of [[800, 450], [821, 462], [1080, 607], [1216, 684], [1280, 720], [1920, 1080]]) {
+      const fs = Math.min(18, Math.max(13, Math.min(0.016 * hgt, 0.009 * w) + 6));
+      const pad = 0.5 * fs + 4;
+      const bcLeft = w / 2 - Math.min(12 * fs, 0.19 * w);
+      const before = pad + Math.min(23 * fs, 0.31 * w);
+      const after = pad + Math.min(23 * fs, 0.31 * w, w / 2 - Math.min(12 * fs, 0.19 * w) - pad - 0.6 * fs);
+      expect(after, `${w}x${hgt}`).toBeLessThan(bcLeft);
+      if (w >= 1216) expect(after).toBeCloseTo(before, 6); // big screens keep their bubble width
+    }
+    // R2-09's anchored surface bubble keeps its own width rule (beside the Inspector, off the miner).
+    const i = CSS.indexOf('.dh-ui.is-short:not(.has-panel) .dh-bubble.is-surface.is-anchored{');
+    expect(CSS.slice(i, CSS.indexOf('}', i))).toMatch(/max-width:min\(19em,calc\(var\(--bx\)/);
+  });
+
+  it('R3-30: a new field drops the overtake toast, toasts, banners and cards held from the old one', () => {
+    const s = setup();
+    s.ctx.bus.emit('surface:ready', {}); // in the hub: overtake toasts and cards wait
+    s.frames(0.2);
+    s.ctx.bus.emit('rival:overtake', { crewId: 1, byPlayer: true, bonus: 66_500 });
+    s.ctx.bus.emit('find:found', { id: 4, duplicate: false, coins: 0, x: 25, y: 39 });
+    s.ctx.bus.emit('event:start', { kind: 'goldRush', endsAt: 90_000 });
+    s.ctx.bus.emit('event:start', { kind: 'crystalRain', endsAt: 90_000 }); // a queued banner
+    s.frames(0.5);
+    s.ctx.bus.emit('rebirth:request', {});
+    s.ctx.bus.emit('rebirth:cinematicStart', {});
+    s.frames(2);
+    s.ctx.bus.emit('world:reset', { fieldNumber: 2 });
+    s.ctx.bus.emit('rebirth:done', { rebirths: 1, fieldNumber: 2 });
+    const banner = find(s.root, 'dh-banner');
+    const card = find(s.root, 'dh-card');
+    const seen = new Set<string>();
+    let cardSeen = false;
+    for (let i = 0; i < 25 * 60; i++) {
+      s.ui.update(1 / 60);
+      for (const t of shownToasts(s.root)) seen.add(t);
+      if (isShown(banner)) seen.add('banner:' + banner.textContent);
+      if (isShown(card)) cardSeen = true;
+    }
+    expect([...seen].some((t) => t.includes('66.5K') || t.includes('Mole Patrol'))).toBe(false);
+    expect([...seen].some((t) => t.includes(en['banner.event.crystalRain']))).toBe(false);
+    expect(cardSeen).toBe(false);
+    expect([...seen].some((t) => t.startsWith('banner:FIELD #2'))).toBe(true); // the new field's own news still shows
+    expect([...seen].some((t) => t.startsWith('Field #2'))).toBe(true);
+  });
+
+  it('R3-31: the ore toast bar rises with depth (Epic+ to Crystal, Legendary+ in Magma, Mythic+ in the Void)', () => {
+    expect(BALANCE.rarity.toastMinByLayer).toEqual([3, 3, 3, 3, 3, 4, 5]);
+    const s = setup();
+    const toastOn = (rarity: number, layer: number): boolean => {
+      s.frames(3.5); // earlier toasts have gone, and the 2.5 s gap is over
+      s.ctx.bus.emit('ore:collected', { x: 25, y: 30, rarity: rarity as 0, mutation: 0, goldRush: false, value: 100, layer: layer as 0 });
+      return isShown(s.tid('toast'));
+    };
+    expect(toastOn(3, 4)).toBe(true); // Epic in Crystal
+    expect(toastOn(3, 5)).toBe(false); // Epic in Magma
+    expect(toastOn(4, 5)).toBe(true); // Legendary in Magma
+    expect(toastOn(3, 6)).toBe(false); // Epic in the Void (~19% of its ore)
+    expect(toastOn(4, 6)).toBe(false); // Legendary in the Void
+    expect(toastOn(5, 6)).toBe(true); // Mythic in the Void
+    // The bar's own tier keeps the 2.5 s gap; rarer always toasts.
+    s.frames(3.5);
+    s.ctx.bus.emit('ore:collected', { x: 25, y: 30, rarity: 5, mutation: 0, goldRush: false, value: 100, layer: 6 });
+    s.frames(1);
+    const n = shownToasts(s.root).length;
+    s.ctx.bus.emit('ore:collected', { x: 25, y: 30, rarity: 5, mutation: 0, goldRush: false, value: 100, layer: 6 });
+    expect(shownToasts(s.root).length).toBe(n);
+    s.ctx.bus.emit('ore:collected', { x: 25, y: 30, rarity: 6, mutation: 0, goldRush: false, value: 100, layer: 6 });
+    expect(shownToasts(s.root).length).toBe(n + 1);
   });
 });

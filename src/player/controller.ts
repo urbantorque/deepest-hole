@@ -31,6 +31,15 @@
  * lawn with no open shaft (a fresh field, after a rebirth) digs a new hole. The lift key on the
  * lawn is rideDown() too.
  *
+ * First hole (QA R3-01): on such a fresh lawn the first hole is always dug at SPAWN_X, the FTUE
+ * column (duck, first ore, worm). Any dig-down input there (Space/S/↓, the dig button, a touch
+ * hold, a click below the grass wherever it points, a new click on the miner) walks the miner to
+ * SPAWN_X first, the way Ride down walks to the lift, then digs. Walking the lawn stays free; a
+ * pointer held on the grass beside the miner walks him there but that press never digs there
+ * (review of QA R3-01: nor does he walk toward a click below the grass first and then turn back).
+ * The input that started the first dig stays a dig until he is in the hole: held A/D or a
+ * still-held pointer never pull him off the column (no oscillation).
+ *
  * Buried Rooms (QA R2-02): arriving in any open cell of a room takes all of that room's loot
  * (world/roomLoot.ts), whichever column the miner came in by.
  *
@@ -53,6 +62,8 @@ import { PLAYER_TUNING } from './tuning';
 const AUTO_NONE = 0;
 const AUTO_SELL = 1;
 const AUTO_RIDE = 2;
+/** QA R3-01: walk to SPAWN_X to dig the first hole of a fresh lawn (reported as a plain 'walk'). */
+const AUTO_FIRST_DIG = 3;
 
 export interface PlayerInternals {
   mover: Mover;
@@ -98,6 +109,14 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
   let holdHubSeen = false;
   /** Failsafe seconds left while no hub has opened. */
   let holdLeftS = 0;
+  /**
+   * QA R3-01: the first hole of a fresh lawn is under way (walking to SPAWN_X or digging there).
+   * While the input that started it is held it stays a dig at SPAWN_X; cleared once that input is
+   * released or the miner is underground.
+   */
+  let firstDig = false;
+  /** The pointer press being held walked the miner along the lawn (QA R3-01: then it is no dig there). */
+  let pointerWalked = false;
 
   // Continuous positions (cell units) at the previous and current step, for interpolation.
   let prevX = SPAWN_X;
@@ -140,6 +159,8 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
     moveMode = 'idle';
     leftSurface = y >= 0;
     arrivalHold = false;
+    firstDig = false;
+    pointerWalked = false;
     digger.reset();
     depth.reset();
     started = false;
@@ -272,22 +293,52 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
     let down = false;
     let pointed = false;
     const pc = inp.pointerHeld ? inp.pointerCell : null;
+    if (!pc) pointerWalked = false;
     if (pc) {
       const dx = pc.x - x;
       const dy = pc.y - y;
       const adx = dx < 0 ? -dx : dx;
-      if (dy > 0 ? dy >= adx : dx === 0 && dy === 0) {
-        down = true;
-        pointed = true;
+      // QA R3-01: on a fresh lawn a pointer anywhere below the grass is a dig (the first hole is at
+      // SPAWN_X wherever it points), so the miner never walks toward it first and then turns back.
+      if (dy > 0 ? dy >= adx || (surface && freshLawn()) : dx === 0 && dy === 0) {
+        // QA R3-01: on a fresh lawn, the grass cell this pointer press walked the miner to (his own
+        // cell, off the spawn column) only walked him there: it is not a dig there. A new press on
+        // him is a dig, and keys still count.
+        if (!(surface && dy === 0 && pointerWalked && x !== SPAWN_X && !firstDig && freshLawn())) {
+          down = true;
+          pointed = true;
+        }
       } else if (dx !== 0) {
         dir = dx > 0 ? 1 : -1;
         pointed = true;
+        if (surface) pointerWalked = true;
       }
     }
     if (!pointed) {
       dir = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
       down = inp.digDown;
     }
+
+    // QA R3-01: the first hole of a fresh lawn is dug at SPAWN_X (see header). The dig input that
+    // started it keeps it a dig there until the miner is in the hole: held A/D do not walk him off
+    // and a still-held pointer is not re-read as a walk.
+    if (surface) {
+      if (firstDig && (inp.digDown || inp.pointerHeld)) {
+        dir = 0;
+        down = true;
+      } else {
+        firstDig = false;
+        if (down && freshLawn()) {
+          firstDig = true;
+          dir = 0;
+        }
+      }
+      if (firstDig && x !== SPAWN_X && freshLawn()) {
+        digger.release();
+        beginAutoWalk(SPAWN_X, AUTO_FIRST_DIG);
+        return -1;
+      }
+    } else firstDig = false;
 
     if (dir !== 0) {
       facing = dir > 0 ? 1 : -1;
@@ -482,6 +533,21 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
     return true;
   }
 
+  /**
+   * QA R3-01: no open shaft and no open return point (a fresh field, or after a rebirth), so the next
+   * hole is the first one. Exactly !resolveReturn() (a column's open run starts at row 0), without its
+   * shaft scans or side effects.
+   */
+  function freshLawn(): boolean {
+    const world = ctx.world;
+    for (let x = DIG_MIN_X; x <= DIG_MAX_X; x++) if (!world.isSolid(x, 0)) return false;
+    const st = ctx.state;
+    const ty = st.player.returnY;
+    if (!Number.isFinite(ty) || ty < 0) return true;
+    const rx = st.player.returnX;
+    return world.isSolid(Number.isFinite(rx) ? clampCol(rx) : SPAWN_X, Math.floor(ty));
+  }
+
   function canStepInto(x: number, y: number): boolean {
     return x >= DIG_MIN_X && x <= DIG_MAX_X && !ctx.world.isSolid(x, y);
   }
@@ -522,6 +588,9 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
     get mode(): PlayerMode {
       if (ride.riding) return 'lift';
       if (frozen) return 'frozen';
+      // The first-hole walk (QA R3-01) is the player's own walk to the dig spot: touch controls and
+      // the shop button stay up for it (the UI hides them for the lift's auto-walks).
+      if (autoWalk === AUTO_FIRST_DIG) return 'walk';
       if (autoWalk !== AUTO_NONE) return 'autoWalk';
       return moveMode;
     },
@@ -601,6 +670,7 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
       finishMoveNow();
       if (!resolveReturn()) return false;
       arrivalHold = false; // an explicit Ride down ends the arrival hold
+      firstDig = false;
       digger.release();
       leaveSurface(depthOfRow(rideTargetY), true);
       beginAutoWalk(rideTargetX, AUTO_RIDE);
@@ -642,6 +712,7 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
       ride.end();
       autoWalk = AUTO_NONE;
       arrivalHold = false;
+      firstDig = false;
       digger.reset();
       if (ty >= 0) {
         // Prefer a column with a floor so the miner stays at the requested depth.

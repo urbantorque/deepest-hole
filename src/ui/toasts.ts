@@ -1,9 +1,9 @@
 /**
- * Lane D. Toasts (pooled, stacked), banners (layer entry, NEW DEPTH RECORD, events), the reward
- * burst and the one-line mechanic hint (SPEC §3, §14, §16).
+ * Lane D. Toasts (pooled, stacked), banners (layer entry, NEW DEPTH RECORD, events), the low
+ * caption (Gerald's reveal), the reward burst and the one-line mechanic hint (SPEC §3, §14, §16).
  * All nodes are built once; showing one is a text write + class flip, timers run in update().
  */
-import { Replay, TextSlot, Vis, add, h, icon } from './dom';
+import { Replay, TextSlot, VarSlot, Vis, add, h, icon } from './dom';
 import { ICON_COIN, ICON_STAR } from './icons';
 import type { Tone } from './kit';
 
@@ -118,9 +118,27 @@ interface BannerItem {
   main: string;
   sub: string;
   record: boolean;
+  /** A once-per-layer banner; recordSub is its subline when a record banner merges into it. */
+  layer: boolean;
+  recordSub: string;
 }
 
-/** Big centre-top banners, one at a time (queue of 3). */
+/** Seconds a big banner stays up (its CSS animation is 2.4 s too). */
+const BANNER_S = 2.4;
+/** Titles shorter than this many characters keep the full banner size (see the --bn fit in styles.ts). */
+const BANNER_FIT_MIN_CHARS = 8;
+
+/**
+ * Big centre-top banners, one at a time (queue of 3).
+ * Layer and record (QA R3-16): a layer banner is a once-per-layer moment, NEW DEPTH RECORD comes
+ * every trip. When they land together, the layer banner shows first and the record becomes its
+ * subline ("New depth record!"): a record banner on screen or queued is replaced by the layer
+ * banner, and a record arriving while a layer banner shows or waits merges into it. A record
+ * banner never delays a layer banner.
+ * Size (QA R3-22): the title's length is written to --bn, so the CSS shrinks a long title to fit
+ * between the left column and its mirror on the right, clear of the depth panel, the board and
+ * the lift at every size (styles.ts .dh-banner__main). No layout is read.
+ */
 export class Banners {
   private readonly el: HTMLElement;
   private readonly main: TextSlot;
@@ -128,6 +146,7 @@ export class Banners {
   private readonly subVis: Vis;
   private readonly vis: Vis;
   private readonly anim: Replay;
+  private readonly fit: VarSlot;
   private readonly queue: BannerItem[] = [];
   private left = 0;
   private cur: BannerItem | null = null;
@@ -151,12 +170,73 @@ export class Banners {
     this.vis = new Vis(this.el);
     this.vis.set(false);
     this.anim = new Replay(this.el, 'dh-banner');
+    this.fit = new VarSlot(this.el, '--bn');
   }
 
   show(main: string, sub: string, record = false): void {
+    // A record landing with a layer banner (showing or waiting) becomes its subline (QA R3-16).
+    if (record && this.mergeRecord()) return;
+    this.enqueue({ main, sub, record, layer: false, recordSub: '' });
+  }
+
+  /**
+   * A once-per-layer banner (QA R3-16). recordSub: its subline if a NEW DEPTH RECORD banner lands
+   * with it. A record banner on screen gives way at once; a waiting one is replaced in its place.
+   */
+  showLayer(main: string, recordSub: string): void {
+    const it: BannerItem = { main, sub: '', record: false, layer: true, recordSub };
+    if (this.left > 0 && this.cur && this.cur.record) {
+      it.sub = recordSub;
+      this.dropQueuedRecords();
+      this.cur = null;
+      this.left = 0;
+      this.queue.unshift(it);
+      if (!this.held) this.next();
+      return;
+    }
+    for (let i = 0; i < this.queue.length; i++) {
+      if (!this.queue[i].record) continue;
+      it.sub = recordSub;
+      this.queue[i] = it;
+      this.dropQueuedRecords();
+      return;
+    }
+    this.enqueue(it);
+  }
+
+  /** Drop everything: shown and waiting (a new field: QA R3-30). */
+  clear(): void {
+    this.queue.length = 0;
+    this.cur = null;
+    this.left = 0;
+    this.vis.set(false);
+    this.anim.stop();
+  }
+
+  private enqueue(it: BannerItem): void {
     if (this.queue.length >= 3) this.queue.shift();
-    this.queue.push({ main, sub, record });
+    this.queue.push(it);
     if (this.left <= 0 && !this.held) this.next();
+  }
+
+  private dropQueuedRecords(): void {
+    for (let i = this.queue.length - 1; i >= 0; i--) if (this.queue[i].record) this.queue.splice(i, 1);
+  }
+
+  /** Merge a record into a layer banner on screen or waiting; false if there is none. */
+  private mergeRecord(): boolean {
+    if (this.left > 0 && this.cur && this.cur.layer) {
+      this.cur.sub = this.cur.recordSub;
+      this.sub.set(this.cur.sub);
+      this.subVis.set(this.cur.sub.length > 0);
+      return true;
+    }
+    for (const it of this.queue)
+      if (it.layer) {
+        it.sub = it.recordSub;
+        return true;
+      }
+    return false;
   }
 
   private next(): void {
@@ -170,10 +250,11 @@ export class Banners {
     this.main.set(it.main);
     this.sub.set(it.sub);
     this.subVis.set(it.sub.length > 0);
+    this.fit.set(Math.max(BANNER_FIT_MIN_CHARS, it.main.length));
     this.el.classList.toggle('is-record', it.record);
     this.vis.set(true);
     this.anim.play();
-    this.left = 2.4;
+    this.left = BANNER_S;
   }
 
   /**
@@ -200,6 +281,67 @@ export class Banners {
     }
     this.left -= dt;
     if (this.left <= 0) this.next();
+  }
+}
+
+/** Seconds the low caption stays up (inside the 3.5 s Gerald reveal hold; CSS animation 3 s too). */
+export const CAPTION_S = 3;
+
+/**
+ * A low caption (QA R3-28): Gerald's title during his face shot. It sits in the bottom-centre
+ * slot the HUD vacates for the reveal (.is-reveal hides the backpack column), so it never crosses
+ * his eyes, and plays at once while the big banners wait out the hold.
+ */
+export class Caption {
+  readonly el: HTMLElement;
+  private readonly main: TextSlot;
+  private readonly sub: TextSlot;
+  private readonly subVis: Vis;
+  private readonly vis: Vis;
+  private readonly anim: Replay;
+  private readonly fit: VarSlot;
+  private left = 0;
+
+  constructor(doc: Document, parent: HTMLElement) {
+    this.el = h(doc, 'div', 'dh-caption dh-off');
+    this.el.setAttribute('aria-live', 'polite');
+    const m = h(doc, 'span', 'dh-caption__main');
+    const s = h(doc, 'span', 'dh-caption__sub');
+    add(this.el, m, s);
+    parent.appendChild(this.el);
+    this.main = new TextSlot(m);
+    this.sub = new TextSlot(s);
+    this.subVis = new Vis(s);
+    this.vis = new Vis(this.el);
+    this.vis.set(false);
+    this.anim = new Replay(this.el, 'dh-caption');
+    this.fit = new VarSlot(this.el, '--bn');
+  }
+
+  get showing(): boolean {
+    return this.left > 0;
+  }
+
+  show(main: string, sub: string): void {
+    this.main.set(main);
+    this.sub.set(sub);
+    this.subVis.set(sub.length > 0);
+    this.fit.set(Math.max(BANNER_FIT_MIN_CHARS, main.length));
+    this.vis.set(true);
+    this.anim.play();
+    this.left = CAPTION_S;
+  }
+
+  update(dt: number): void {
+    if (this.left <= 0) return;
+    this.left -= dt > 0 ? dt : 0;
+    if (this.left <= 0) this.clear();
+  }
+
+  clear(): void {
+    this.left = 0;
+    this.vis.set(false);
+    this.anim.stop();
   }
 }
 

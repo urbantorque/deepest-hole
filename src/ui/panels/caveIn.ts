@@ -9,8 +9,11 @@
  *                                QA R1-08); when unaffordable, pressing it explains with a toast
  *   [Let it go]                  resolveCaveIn('none')
  * The panel closes on 'cavein:resolved'. Esc does not dismiss it (a choice is required).
+ * When video rewards are off (an error, an ad blocker, Basic Launch), the ad option leaves the
+ * layout (dh-gone, QA R3-19) instead of keeping an empty button-sized gap; the coin twin and
+ * Let it go keep the same size either way (one grid row each).
  */
-import { TextSlot, Vis, add, button, h, icon, testid } from '../dom';
+import { Flag, TextSlot, Vis, add, button, h, icon, testid } from '../dom';
 import { ICON_BACKPACK, ICON_COIN, ICON_VIDEO } from '../icons';
 import { t } from '../i18n';
 import { newPair, pairState } from '../logic/core';
@@ -25,6 +28,8 @@ export class CaveInPanel {
   private readonly value: TextSlot;
   private readonly payTxt: TextSlot;
   private readonly adVis: Vis;
+  /** dh-gone on the ad option while rewarded ads are not on offer (QA R3-19). */
+  private readonly adGone: Flag;
   private readonly notice: Vis;
   private readonly noticeTxt: TextSlot;
   private readonly pair = newPair();
@@ -71,6 +76,7 @@ export class CaveInPanel {
     this.value = new TextSlot(num);
     this.payTxt = new TextSlot(payTxt);
     this.adVis = new Vis(ad);
+    this.adGone = new Flag(ad, 'dh-gone');
     this.notice = new Vis(notice);
     this.noticeTxt = new TextSlot(notice);
   }
@@ -106,6 +112,8 @@ export class CaveInPanel {
       this.payTxt.set(t('cavein.pay', { cost: fmtCoins(cost) }));
     }
     pairState(ctx.ads, 'keepBackpack', true, this.pair);
+    // Not on offer: out of the layout. While an ad is pending it is only hidden, under the spinner.
+    this.adGone.set(!this.pair.ad && !ctx.ads.busy);
     this.adVis.set(this.pair.ad && !ctx.ads.busy);
     if (this.pair.notice) this.noticeTxt.set(t(this.pair.noticeKey));
     this.notice.set(this.pair.notice);

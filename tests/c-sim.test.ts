@@ -1,13 +1,14 @@
 /**
  * Lane C: pacing sim (SPEC §4 "Pacing targets", §20.3) on the REAL field-1 world (createWorld over
  * generateCell(fieldSeed(1), …)). Every checked player profile (greedy; hold-Space with sideways
- * digs only to adjacent gems; and the sidestep players who move 1 or 2 columns right, or 1 left,
- * after the first sell, QA R2-01) hits every check with the committed BALANCE, deterministically. The pure
+ * digs only to adjacent gems; the sidestep players who move 1 or 2 columns right, or 1 left,
+ * after the first sell, QA R2-01; and the early-step players who move 1 column either way at 2 m,
+ * before the first sell, QA R3-01) hits every check with the committed BALANCE, deterministically. The pure
  * hold-Space profile mirrors the e2e hold-Space test, now with the full shop (QA R2-17).
  */
 import { describe, expect, it } from 'vitest';
 import { SPAWN_X } from '../src/core/field';
-import { ALL_PROFILES, CHECKED_PROFILES, SIDESTEP_COLS, runSim } from '../tools/sim';
+import { ALL_PROFILES, CHECKED_PROFILES, EARLY_STEP_COLS, EARLY_STEP_ROW, SIDESTEP_COLS, runSim } from '../tools/sim';
 
 describe('pacing sim', () => {
   for (const profile of CHECKED_PROFILES) {
@@ -22,11 +23,11 @@ describe('pacing sim', () => {
     });
   }
 
-  it('checks the sidestep players (QA R2-01) on the same rows as hold-Space', () => {
-    expect(CHECKED_PROFILES).toEqual(expect.arrayContaining(['greedy', 'holdSpace', 'sidestep1', 'sidestep2', 'sidestepLeft1']));
+  it('checks the sidestep (QA R2-01) and early-step (QA R3-01) players on the same rows as hold-Space', () => {
+    expect(CHECKED_PROFILES).toEqual(expect.arrayContaining(['greedy', 'holdSpace', 'sidestep1', 'sidestep2', 'sidestepLeft1', 'earlyStep1', 'earlyStepLeft1']));
     const greedy = runSim({ profile: 'greedy', maxHours: 0.2, voidMinutes: 0 });
     const keys = (r: typeof greedy) => r.rows.map((x) => x.key);
-    for (const profile of ['holdSpace', 'sidestep1', 'sidestep2', 'sidestepLeft1'] as const) {
+    for (const profile of ['holdSpace', 'sidestep1', 'sidestep2', 'sidestepLeft1', 'earlyStep1', 'earlyStepLeft1'] as const) {
       const res = runSim({ profile, maxHours: 0.2, voidMinutes: 0 });
       expect(keys(res), profile).toEqual(keys(greedy));
       for (const k of ['firstSell', 'firstUpgrade', 'firstEgg', 'maxGap', 'room.minersCamp.chest', 'room.dinoNest.egg', 'room.dinoNest.fossil', 'room.rowboat.chest', 'egg.stone', 'egg.crystal', 'egg.void'])
@@ -63,6 +64,31 @@ describe('pacing sim', () => {
       }
     }
     expect(runSim({ profile: 'holdSpace', maxHours: 0.1, voidMinutes: 0 }).shaftX).toBe(SPAWN_X);
+  });
+
+  it('the early-step players (QA R3-01) step over at 2 m, before the first sell, both ways, and keep a paying loop', () => {
+    expect(EARLY_STEP_ROW).toBe(1); // 2 m
+    expect(CHECKED_PROFILES.map((p) => EARLY_STEP_COLS[p]).filter((d) => d !== undefined)).toEqual(expect.arrayContaining([1, -1]));
+    for (const profile of ['earlyStep1', 'earlyStepLeft1', 'columnEarlyStep'] as const) {
+      const res = runSim({ profile, maxHours: 0.3, voidMinutes: 0 });
+      expect(res.shaftX, profile).toBe(SPAWN_X + EARLY_STEP_COLS[profile]!);
+      expect(res.sidestepAt, profile).not.toBeNull();
+      expect(res.firstSellAt, profile).not.toBeNull();
+      expect(res.sidestepAt!, profile).toBeLessThan(res.firstSellAt!);
+      expect(res.report, profile).toContain(`Stepped over to x = ${SPAWN_X + EARLY_STEP_COLS[profile]!} at`);
+      let prev = 0;
+      for (const t of res.sellTimes) {
+        expect(t - prev, `${profile}: sell at ${t}`).toBeLessThanOrEqual(240);
+        prev = t;
+      }
+    }
+    // The checked early steppers keep SPEC §4's first minutes: sell 0:45-1:30, first upgrade by 2:00.
+    for (const profile of ['earlyStep1', 'earlyStepLeft1'] as const) {
+      const res = runSim({ profile, maxHours: 0.1, voidMinutes: 0 });
+      const row = (k: string) => res.rows.find((r) => r.key === k)!;
+      expect(row('firstSell').pass, res.report).toBe(true);
+      expect(row('firstUpgrade').pass, res.report).toBe(true);
+    }
   });
 
   it('pure hold Space (the e2e hold-Space test): 3+ sells in the first 3 minutes and no long dry spell (QA R1-01)', () => {
