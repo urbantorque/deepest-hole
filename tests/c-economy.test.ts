@@ -143,6 +143,63 @@ describe('backpack', () => {
     expect(full[1].capacity).toBe(cap);
   });
 
+  it('Roadmap Phase 2 overflow: after the first trip, ore past a full backpack is kept at half value until the overflow fills', () => {
+    const ctx = econCtx();
+    const cap = ctx.economy.backpackCapacity();
+    expect(ctx.economy.overflowCapacity()).toBe(0); // first trip: no overflow (FTUE ends at a full backpack)
+    ctx.state.stats.trips = B.economy.overflow.afterTrips;
+    const room = ctx.economy.overflowCapacity();
+    expect(room).toBe(Math.floor(cap * B.economy.overflow.capacityFrac));
+    expect(room).toBeGreaterThan(0);
+    const got = record(ctx, 'ore:collected');
+    const full = record(ctx, 'backpack:full');
+    const ofull = record(ctx, 'overflow:full');
+    const lost = record(ctx, 'ore:lost');
+    for (let i = 0; i < cap; i++) ctx.economy.collectOre(SPAWN_X, 5, RARITY.Common, LAYER.Topsoil);
+    expect(full.length).toBe(1);
+    expect(got.every((g) => !g.overflow)).toBe(true);
+    const before = ctx.state.backpack.value;
+    for (let i = 0; i < room; i++) expect(ctx.economy.collectOre(SPAWN_X, 50, RARITY.Rare, LAYER.Clay)).toBe(true);
+    expect(ctx.state.backpack.count).toBe(cap); // never past the capacity
+    expect(ctx.state.backpack.extra).toBe(room);
+    const over = got.slice(cap);
+    expect(over.every((g) => g.overflow === true)).toBe(true);
+    // Half value (the full value of a plain Rare in Clay, halved).
+    const fullRare = oreValue(B, RARITY.Rare, LAYER.Clay, MUTATION.None, false, 1, 1, false);
+    const plain = over.find((g) => g.mutation === MUTATION.None && g.rarity === RARITY.Rare)!;
+    expect(plain.value).toBe(fullRare * B.economy.overflow.valueMult);
+    expect(ctx.state.backpack.value).toBeCloseTo(before + over.reduce((a, g) => a + g.value, 0), 6);
+    expect(ofull.length).toBe(1);
+    expect(full.length).toBe(1); // backpack:full is not re-sent for overflow ore
+    // Past the overflow: lost, as before.
+    expect(ctx.economy.collectOre(SPAWN_X, 60, RARITY.Epic, LAYER.Clay)).toBe(false);
+    expect(lost.length).toBe(1);
+    expect(ctx.state.backpack.extra).toBe(room);
+    // Selling pays it all and clears the overflow too; the sale counts every ore.
+    const sells = record(ctx, 'sell');
+    const v = Math.floor(ctx.state.backpack.value);
+    expect(ctx.economy.sellAll()).toBe(v);
+    expect(sells[0].count).toBe(cap + room);
+    expect(ctx.state.backpack.extra).toBe(0);
+  });
+
+  it('Roadmap Phase 2: rides up cap at maxRideS, rides down are faster and cap at maxRideDownS; the tool gate', () => {
+    const ctx = econCtx();
+    expect(ctx.economy.rideSeconds(30)).toBeCloseTo(30 / B.lift.baseSpeed, 9);
+    expect(ctx.economy.rideSeconds(30, 'down')).toBeCloseTo(30 / (B.lift.baseSpeed * B.lift.downSpeedMult), 9);
+    expect(ctx.economy.rideSeconds(5000)).toBe(B.lift.maxRideS);
+    expect(ctx.economy.rideSeconds(5000, 'down')).toBe(B.lift.maxRideDownS);
+    expect(B.lift.maxRideDownS).toBeLessThanOrEqual(B.lift.skipRideMinS); // rides down never offer Skip
+    // The gate: a layer whose minTool is above your tier takes underToolHpMult x longer.
+    const gated = B.layers.findIndex((l) => (l.minTool ?? 0) > 0);
+    expect(gated).toBeGreaterThan(0);
+    ctx.state.tool.tier = B.layers[gated].minTool - 1;
+    expect(ctx.economy.gateMult(gated as never)).toBe(B.dig.underToolHpMult);
+    ctx.state.tool.tier = B.layers[gated].minTool;
+    expect(ctx.economy.gateMult(gated as never)).toBe(1);
+    expect(ctx.economy.gateMult(LAYER.Topsoil)).toBe(1);
+  });
+
   it('sellAll pays the backpack value once, counts totalEarned, clears it and emits sell', () => {
     const ctx = econCtx();
     const sells = record(ctx, 'sell');
@@ -409,7 +466,7 @@ describe('rebirth (SPEC §12 effect)', () => {
     s.coins = 999_999;
     s.tool = { tier: 5, level: 3 };
     for (const k of UPGRADE_KINDS) s.upgrades[k] = 2;
-    s.backpack = { count: 7, value: 7000, byRarity: [7, 0, 0, 0, 0, 0, 0] };
+    s.backpack = { count: 7, value: 7000, byRarity: [7, 0, 0, 0, 0, 0, 0], extra: 0 };
     s.player = { x: 24, y: 1010, returnX: 24, returnY: 1010 };
     s.recordDepth = 1011;
     s.fieldMaxDepth = 1011;

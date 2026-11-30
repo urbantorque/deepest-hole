@@ -657,6 +657,10 @@ export const en: Record<string, string> = {
   'hud.backpack': 'Backpack',
   'hud.backpack.count': '{count}/{cap}',
   'hud.backpack.full': 'FULL',
+  // Roadmap Phase 2 overflow: the main backpack is full and ore past it is kept at half value.
+  'hud.backpack.overflowOpen': 'FULL {count}/{cap} · more at half value',
+  'hud.backpack.overflow': 'FULL {count}/{cap} · +{n} at half value',
+  'hud.backpack.overflowFull': 'FULL {count}/{cap} · +{n} · no room left',
   'hud.heat': 'Heat',
   'hud.heat.slowed': 'Too hot! Digging slowed',
   'hud.combo': 'Combo',
@@ -688,6 +692,7 @@ export const en: Record<string, string> = {
   'hub.worth': 'Worth',
   'hub.sellAll': 'SELL ALL +{value}',
   'hub.sellEmpty': 'Backpack empty',
+  'hub.overflow': 'Overflow · {n} at half value',
   'hub.rideDown': 'Ride down',
   'hub.digDown': 'Back to digging',
   'hub.tab.tools': 'Tools',
@@ -712,6 +717,9 @@ export const en: Record<string, string> = {
   'tools.maxed': 'You own the best tool there is.',
   'tools.startHere': 'Start here!',
   'tools.ladder': 'Tool tiers',
+  // Roadmap Phase 2 tool gate: the rung a reached gated layer needs, and a line under the hero card.
+  'tools.forLayer': 'for {layer}',
+  'tools.gateLine': '{layer} needs the {tool}. Until you have it, digging there is {mult}× slower.',
   'shop.buy': 'Buy',
   'shop.max': 'MAX',
   'shop.level': 'Lv {level}',
@@ -888,6 +896,7 @@ export const en: Record<string, string> = {
   'pop.worm': 'WORM BOOST!',
   'pop.combo': '×{mult} COMBO',
   'pop.phased': 'NOT YET!',
+  'pop.half': 'HALF',
 
   // --- FTUE hints (SPEC §13) and first-mechanic hints (SPEC §3) ---
   // Keys without .desktop/.touch are shown on every platform: never "Tap" or "Click" alone there.
@@ -896,6 +905,10 @@ export const en: Record<string, string> = {
   'hint.sideways.desktop': 'Gems in the walls: dig sideways (A/D)',
   'hint.sideways.touch': 'Gems in the walls: dig sideways (◀ ▶)',
   'hint.backpackFull': 'Backpack full: ride up!',
+  // Roadmap Phase 2: the calm note once per trip after the overflow opens, the urgent one, the tool gate.
+  'hint.overflowOpen': 'Backpack full. Extra ore is worth half. Ride up when you like.',
+  'hint.overflowFull': 'Overflow full: new ore is lost. Ride up!',
+  'hint.gate': '{layer} needs the {tool}. Digging here is {mult}× slower until you have it.',
   'hint.egg': 'You can afford an egg!',
   'hint.float.desktop': 'Hold ↑ or W to float up',
   'hint.float.touch': 'Hold ▲ to float up',

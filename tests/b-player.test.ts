@@ -9,6 +9,7 @@ import type { Ctx } from '../src/core/context';
 import type { GameEvents } from '../src/core/events';
 import { DIG_MAX_X, DIG_MIN_X, SPAWN_X, SURFACE_LAYOUT } from '../src/core/field';
 import { SPECIAL } from '../src/core/ids';
+import { BALANCE } from '../src/config/balance';
 import { hash01 } from '../src/core/rng';
 import { FakeWorld, createTestCtx, defaultFakeGen, noopEconomy, noopRender, type FakeGen } from '../src/core/testing';
 import type { TestClock } from '../src/core/time';
@@ -178,6 +179,33 @@ describe('digging: break time and partial damage (SPEC §2)', () => {
     expect(e.world.isDug(SPAWN_X, 6)).toBe(false);
     e.step(1);
     expect(e.world.isDug(SPAWN_X, 6)).toBe(true);
+  });
+
+  it('Roadmap Phase 2 tool gate: a gated block takes gateMult x longer and dig:gated fires once per block', () => {
+    const r = rig({ economy: { gateMult: () => 2 } });
+    const gated: unknown[] = [];
+    r.ctx.bus.on('dig:gated', (p) => gated.push({ ...p }));
+    r.player.teleport(SPAWN_X, 5);
+    r.input.setVirtual('dig', true);
+    r.step(119); // a 1 s block at x2: not broken after 119 steps
+    expect(r.world.isDug(SPAWN_X, 6)).toBe(false);
+    r.step(1);
+    expect(r.world.isDug(SPAWN_X, 6)).toBe(true);
+    expect(gated.length).toBeGreaterThanOrEqual(1);
+    expect(gated[0]).toMatchObject({ x: SPAWN_X, y: 6, mult: 2 });
+    // One per target block: digging the next block adds exactly one more.
+    const n = gated.length;
+    r.until(() => r.world.isDug(SPAWN_X, 7));
+    expect(gated.length).toBe(n + 1);
+
+    const free = rig(); // noop economy: no gate
+    const none: unknown[] = [];
+    free.ctx.bus.on('dig:gated', (p) => none.push(p));
+    free.player.teleport(SPAWN_X, 5);
+    free.input.setVirtual('dig', true);
+    free.step(60);
+    expect(free.world.isDug(SPAWN_X, 6)).toBe(true);
+    expect(none.length).toBe(0);
   });
 
   it('damaged() lists remembered partial damage until it expires or the block breaks (Roadmap Phase 1, CUT_CORNERS #5)', () => {
@@ -398,21 +426,22 @@ describe('lift (SPEC §5)', () => {
     expect(r.ctx.state.player).toMatchObject({ x: SURFACE_LAYOUT.sellStandCol, y: -1 });
   });
 
-  it('ride time is capped at 25 s whatever the economy says', () => {
+  it('ride time up is capped at lift.maxRideS whatever the economy says (Roadmap Phase 2; SPEC §5 said 25)', () => {
     const r = rig({ economy: { rideSeconds: () => 60 } });
     r.player.teleport(SPAWN_X, 499);
     expect(r.player.callLift()).toBe(true);
-    expect(named(r, 'lift:rideStart')[0].payload).toEqual({ dir: 'up', durationS: 25 });
-    r.step(1499);
+    const cap = BALANCE.lift.maxRideS;
+    expect(named(r, 'lift:rideStart')[0].payload).toEqual({ dir: 'up', durationS: cap });
+    r.step(cap * 60 - 1);
     expect(r.player.lift.state).toBe('up');
     r.step(1);
     expect(r.player.lift.state).toBe('none');
     expect(named(r, 'lift:arrived').length).toBe(1);
 
-    const d = rig(); // noop economy: 500 m / 5 m/s = 100 s -> 25 s
+    const d = rig(); // noop economy: 500 m / 5 m/s = 100 s -> the cap
     d.player.teleport(SPAWN_X, 499);
     d.player.callLift();
-    expect(d.player.lift.durationS).toBe(25);
+    expect(d.player.lift.durationS).toBe(cap);
   });
 
   it('ride down returns to where the lift was called', () => {
@@ -427,10 +456,11 @@ describe('lift (SPEC §5)', () => {
     expect(r.player.mode).toBe('autoWalk'); // walks back to the shaft first
     r.until(() => r.player.lift.state === 'down');
     expect(r.player.x).toBe(SPAWN_X);
-    expect(named(r, 'lift:rideStart')[0].payload).toEqual({ dir: 'down', durationS: 12 / 5 });
+    // Roadmap Phase 2: down is twice as fast (noop economy: 12 m / (5 m/s x 2) = 1.2 s).
+    expect(named(r, 'lift:rideStart')[0].payload).toEqual({ dir: 'down', durationS: 12 / 10 });
     expect(r.player.atSurface).toBe(false);
     const n = r.until(() => r.player.lift.state === 'none');
-    expect(n).toBe(144);
+    expect(n).toBe(72);
     expect(r.player).toMatchObject({ x: SPAWN_X, y: 11 });
     expect(named(r, 'lift:arrived')[0].payload).toEqual({ where: 'depth', depth: 12 });
   });
@@ -605,7 +635,7 @@ describe('lawn dig after the hub (QA R2-03)', () => {
     expect(named(r, 'surface:left').length).toBe(1);
     expect(r.ctx.state.trip.startDepth).toBe(12);
     r.until(() => named(r, 'lift:arrived').length === 1);
-    expect(named(r, 'lift:rideStart')[0].payload).toEqual({ dir: 'down', durationS: 12 / 5 });
+    expect(named(r, 'lift:rideStart')[0].payload).toEqual({ dir: 'down', durationS: 12 / 10 }); // Roadmap Phase 2: down is twice as fast
     expect(r.player).toMatchObject({ x: SPAWN_X, y: 11 });
     // Not a single lawn block was dug on the way: no parallel shaft at the sell stand.
     expect(r.world.breaks.slice(breaks).every((b) => b.y > 11)).toBe(true);
@@ -653,7 +683,7 @@ describe('lawn dig after the hub (QA R2-03)', () => {
 
   it('over a deep shaft, where falling would be slower than the lift, dig is the hub\x27s Ride down (review)', () => {
     const r = rig({ economy: { digPower: () => 100 } });
-    const bottom = 399; // 400 m: a 28.6 s fall at 14 cells/s, a 25 s ride (capped)
+    const bottom = 399; // 400 m: a 28.6 s fall at 14 cells/s, a capped ride down (lift.maxRideDownS, Roadmap Phase 2)
     for (let y = 0; y <= bottom; y++) r.world.breakCell(SPAWN_X, y, 'debug');
     r.player.teleport(SPAWN_X, bottom);
     r.player.callLift();
@@ -665,7 +695,7 @@ describe('lawn dig after the hub (QA R2-03)', () => {
     r.input.setVirtual('dig', true);
     r.step(1);
     expect(r.player.mode).toBe('lift');
-    expect(named(r, 'lift:rideStart').map((e) => e.payload)).toEqual([{ dir: 'down', durationS: 25 }]);
+    expect(named(r, 'lift:rideStart').map((e) => e.payload)).toEqual([{ dir: 'down', durationS: BALANCE.lift.maxRideDownS }]);
     r.until(() => named(r, 'lift:arrived').length === 1);
     expect(r.player).toMatchObject({ x: SPAWN_X, y: bottom });
     expect(r.ctx.state.trip.startDepth).toBe(bottom + 1);

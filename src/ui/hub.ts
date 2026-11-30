@@ -18,6 +18,10 @@
  *    here!" highlight is up there is no Best buy; before the first purchase only the tool can win.
  *  - Sell moment: on 'sell' the coin shower scales with the payout (logarithmic, capped), a big
  *    "+amount" bursts from the Sell button and the coin pill bumps.
+ *
+ * Roadmap Phase 2 "Rhythm" (Lane U2): the sell box shows "Overflow · 4 at half value" while the
+ * backpack carries overflow ore (Worth is backpack.value, which already counts it at half), and
+ * the Best buy model hears the tool tier and whether the overflow is open.
  */
 import type { ShopItemView } from '../core/contracts';
 import { layerOfRow } from '../core/field';
@@ -100,6 +104,10 @@ export class Hub {
   private readonly worthTxt: NumSlot;
   private lastPackCount = -1;
   private lastPackCap = -1;
+  /** Roadmap Phase 2: the overflow row (hidden while backpack.extra is 0). */
+  private readonly overTxt: TextSlot;
+  private readonly overGone: Flag;
+  private lastExtra = -1;
   private readonly offerStatus: TextSlot;
   private readonly offerStatusVis: Vis;
   private readonly offerNotice: Vis;
@@ -177,6 +185,10 @@ export class Hub {
     const r1 = h(doc, 'div', 'dh-sellbox__row');
     const packTxt = h(doc, 'b', 'dh-num');
     add(r1, h(doc, 'span', undefined, t('hub.backpack')), packTxt);
+    // Roadmap Phase 2: "Overflow · 4 at half value" while the backpack carries overflow ore.
+    const rOver = h(doc, 'div', 'dh-sellbox__row dh-sellbox__over');
+    const overTxt = h(doc, 'span', 'dh-num');
+    rOver.appendChild(overTxt);
     const r2 = h(doc, 'div', 'dh-sellbox__row');
     const worth = h(doc, 'b', 'dh-num');
     add(r2, h(doc, 'span', undefined, t('hub.worth')), worth);
@@ -189,7 +201,10 @@ export class Hub {
     soldSay.setAttribute('role', 'status');
     soldSay.setAttribute('aria-live', 'polite');
     this.soldSay = new TextSlot(soldSay);
-    add(sellbox, r1, r2, this.sellBtn, soldSay);
+    add(sellbox, r1, rOver, r2, this.sellBtn, soldSay);
+    this.overTxt = new TextSlot(overTxt);
+    this.overGone = new Flag(rOver, 'dh-gone');
+    this.overGone.set(true);
     this.packTxt = new TextSlot(packTxt);
     this.worthTxt = new NumSlot(worth, fmtCoins);
     this.sellTxt = new TextSlot(sellTxt);
@@ -369,6 +384,9 @@ export class Hub {
       let equipped = 0;
       for (let i = 0; i < st.equipped.length; i++) if (st.equipped[i] >= 0) equipped++;
       s.benchPets = Math.max(0, st.pets.length - equipped);
+      // Roadmap Phase 2: the rate model knows the tool gate and the half-value overflow.
+      s.toolTier = st.tool.tier;
+      s.overflowOn = e.overflowCapacity() > 0;
       this.toolOnly = neverBought(st);
       const items: readonly ShopItemView[] = e.shopItems();
       best = bestBuy(ctx.balance, s, items, this.allowBuy);
@@ -556,6 +574,13 @@ export class Hub {
       this.lastPackCount = count;
       this.lastPackCap = cap;
       this.packTxt.set(t('hud.backpack.count', { count, cap }));
+    }
+    // Worth stays backpack.value: it already holds the overflow ore at half value.
+    const extra = st.backpack.extra > 0 ? st.backpack.extra : 0;
+    if (extra !== this.lastExtra) {
+      this.lastExtra = extra;
+      if (extra > 0) this.overTxt.set(t('hub.overflow', { n: extra }));
+      this.overGone.set(extra <= 0);
     }
     this.worthTxt.set(value);
 

@@ -36,6 +36,7 @@ import { displayName, fillLeftovers, fmtClock, fmtCoins, tf, type Kit, type Para
 import { GradeFlow, OVERTAKE_PASS, OVERTAKE_PASSED_BY, OvertakeBatch, PanelStack, RecordBanner, Throttle, groupInt } from './logic/core';
 import { SOLD_FLAG, soldOnce } from './logic/disclosure';
 import { Ftue, HintBook, type FtueInput } from './logic/ftue';
+import { GateNotes, TripHints, fmtMult, oreLosing, type TripHintInput } from './logic/rhythm';
 import { CaveInPanel } from './panels/caveIn';
 import { Cards } from './panels/cards';
 import { GradeStamp } from './panels/grade';
@@ -102,6 +103,14 @@ export function createUi(ctx: Ctx): UiImpl {
     (shown, id) => ctx.bus.emit(shown ? 'hint:show' : 'hint:hide', { id }),
   );
   const ftue = new Ftue(book);
+  /**
+   * Roadmap Phase 2 "Rhythm" (logic/rhythm.ts): the calm overflow note (once per trip, in the
+   * mechanic-hint slot above the backpack bar), the urgent "Overflow full" hint under the lift
+   * button, and the tool-gate note (first time per layer per session, then at most once a minute).
+   */
+  const tripHints = new TripHints();
+  const gateNotes = new GateNotes();
+  const tripProbe: TripHintInput = { atSurface: true, panelOpen: false, losing: false };
   const grade = new GradeFlow(ctx.balance.inspector.gradeStampS, 2.5);
   /** The stamp starts fading this far into it, so it has gone before the hub slides in (QA R3-11). */
   const stampFadeAt = Math.max(0, grade.stampS - ctx.balance.inspector.gradeStampFadeS);
@@ -236,12 +245,14 @@ export function createUi(ctx: Ctx): UiImpl {
   /**
    * Phase 1: a collected ore flies as a gem from its block to the backpack bar, which counts it on
    * arrival. Skipped in capture mode, with reduced motion, off screen or with GEM_POOL in flight:
-   * the bar then shows the ore at once, as before.
+   * the bar then shows the ore at once, as before. Roadmap Phase 2: an overflow ore's gem lands in
+   * the bar's overflow part.
    */
-  function launchGem(x: number, y: number, rarity: number): void {
+  function launchGem(x: number, y: number, rarity: number, overflow: boolean): void {
     if (!v || capture || reducedMotion) return;
-    v.hud.gemTarget(ctx.state.backpack.count, ctx.economy.backpackCapacity(), screenW, screenH, gemPt);
-    if (v.pops.flyGem(x, y, rarity, gemPt.x, gemPt.y)) v.hud.gemLaunched(rarity);
+    const bp = ctx.state.backpack;
+    v.hud.gemTarget(bp.count, ctx.economy.backpackCapacity(), screenW, screenH, gemPt, bp.extra > 0 ? bp.extra : 0, ctx.economy.overflowCapacity(), overflow);
+    if (v.pops.flyGem(x, y, rarity, gemPt.x, gemPt.y, overflow)) v.hud.gemLaunched(rarity, overflow);
   }
 
   // ---- panels -----------------------------------------------------------------------------
@@ -431,6 +442,7 @@ export function createUi(ctx: Ctx): UiImpl {
     overtakes.clearPassedBy();
     geraldToastIn = -1;
     revealLeft = 0;
+    tripHints.newTrip();
     if (!v) return;
     v.root.classList.remove('is-reveal');
     v.toasts.clear();
@@ -466,6 +478,8 @@ export function createUi(ctx: Ctx): UiImpl {
     probe.atSurface = p.atSurface;
     probe.inVoid = !p.atSurface && p.y >= ctx.balance.layers[6].startDepth;
     probe.backpackFull = cap > 0 && st.backpack.count >= cap;
+    // Roadmap Phase 2: past the first trip a full backpack keeps ore (overflow at half value).
+    probe.overflowOpen = ctx.economy.overflowCapacity() > 0;
     // QA R1-02, R2-01: the sideways tip waits for a real sale, not just any coins (the first
     // overtake bonus pays +5 at about 0:08). 'insp.firstSell' is the older saves' sale flag.
     probe.soldOnce = soldOnce(st);
@@ -568,11 +582,15 @@ export function createUi(ctx: Ctx): UiImpl {
       leftSinceArrival = true;
       closeHub();
       record.startTrip(ctx.state.recordDepth);
+      tripHints.newTrip();
     });
     bus.on('lift:rideStart', () => {
       if (v) v.ride.onRideStart();
     });
-    bus.on('lift:called', () => ftue.onLiftCalled());
+    bus.on('lift:called', () => {
+      ftue.onLiftCalled();
+      tripHints.onLiftCalled();
+    });
 
     bus.on('layer:entered', (p) => {
       if (!v || !p.first || p.layer <= 0) return;
@@ -593,8 +611,9 @@ export function createUi(ctx: Ctx): UiImpl {
     // juice
     bus.on('ore:collected', (p) => {
       if (!v) return;
-      v.pops.queueOre(p.x, p.y, p.rarity, p.mutation, p.goldRush, p.value, p.lucky === true);
-      launchGem(p.x, p.y, p.rarity);
+      const overflow = p.overflow === true;
+      v.pops.queueOre(p.x, p.y, p.rarity, p.mutation, p.goldRush, p.value, p.lucky === true, overflow);
+      launchGem(p.x, p.y, p.rarity, overflow);
       if (p.rarity >= RARITY.Epic) haptics.pulse(HAPTIC_EPIC);
       else if (p.rarity === RARITY.Rare) haptics.pulse(HAPTIC_RARE);
       // The toast bar rises with depth (QA R3-31): its lowest tier at most once per gap, rarer always.
@@ -624,7 +643,25 @@ export function createUi(ctx: Ctx): UiImpl {
       v.hud.blinkBackpack();
     });
     bus.on('backpack:full', () => {
+      if (!v) return;
+      v.hud.blinkBackpack();
+      // Roadmap Phase 2: with the overflow open, a calm note once per trip (the first trip keeps
+      // the FTUE "Backpack full: ride up!" under the lift button, ftue.ts).
+      if (tripHints.onBackpackFull(ctx.economy.overflowCapacity() > 0)) v.mech.show(t('hint.overflowOpen'));
+    });
+    // The overflow filled: ore is lost from now on. The urgent hint points at the pulsing lift button.
+    bus.on('overflow:full', () => {
+      tripHints.onOverflowFull();
       if (v) v.hud.blinkBackpack();
+    });
+    // Tool gate (Roadmap Phase 2): "Magma needs the Diamond Drill. Digging here is 4x slower...",
+    // the first time per layer this session, then at most once a minute.
+    bus.on('dig:gated', (p) => {
+      if (!v || !gateNotes.onGated(p.layer, uiTime)) return;
+      const tiers = ctx.balance.tools.tiers;
+      const tier = tiers[Math.max(0, Math.min(tiers.length - 1, p.needTier | 0))];
+      const layer = t('layer.' + (LAYER_KEYS[p.layer] ?? LAYER_KEYS[0]));
+      v.mech.show(t('hint.gate', { layer, tool: t('tool.' + tier.id), mult: fmtMult(p.mult) }));
     });
     bus.on('pot:burst', (p) => {
       if (!v) return;
@@ -815,7 +852,13 @@ export function createUi(ctx: Ctx): UiImpl {
     // Position is chosen when a line starts; it never jumps mid-line (first dig drops you in).
     if (!v.bubble.showing) v.bubble.setSurface(ctx.player.atSurface);
     ftue.update(dt, fillProbe());
-    v.hints.update10(any || adBusy || cinematic);
+    // The urgent overflow hint ends at the surface or once ore is no longer being lost (Phase 2).
+    const bp = ctx.state.backpack;
+    tripProbe.atSurface = ctx.player.atSurface;
+    tripProbe.panelOpen = probe.panelOpen;
+    tripProbe.losing = oreLosing(bp.count, ctx.economy.backpackCapacity(), bp.extra > 0 ? bp.extra : 0, ctx.economy.overflowCapacity());
+    tripHints.update(dt, tripProbe);
+    v.hints.update10(any || adBusy || cinematic, tripHints.urgent);
     v.touch.update10(touchMode, any || adBusy);
     uiParts.mark(UI_HINTS);
   }
@@ -833,11 +876,12 @@ export function createUi(ctx: Ctx): UiImpl {
       parts.pops = new Popups(ctx, doc, root, ctx.balance.perf.maxPopups);
       parts.hud = new Hud(kit, root, { openShop: () => openHub(), hubOpen: () => panels.isOpen('hub') });
       // An ore gem reached the backpack bar: the bar counts it and bumps (Phase 1).
-      parts.pops.onGemLanded = (rarity) => parts.hud.gemLanded(rarity);
+      parts.pops.onGemLanded = (rarity, overflow) => parts.hud.gemLanded(rarity, overflow);
       parts.board = new Board(ctx, doc, parts.hud.left, isTouch() && (doc.defaultView?.innerHeight ?? 720) < 520, kit.unlock);
       parts.mech = new MechHint(doc);
       parts.ride = new RideOverlay(kit);
       parts.hud.insertAboveBars(parts.mech.el);
+      parts.hud.insertAboveBars(parts.mech.live.el);
       parts.hud.insertAboveBars(parts.ride.el);
       parts.bubble = new InspectorBubble(doc, root, ctx.balance.inspector.bubbleS);
       parts.banners = new Banners(doc, root);

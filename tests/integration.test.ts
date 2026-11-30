@@ -313,15 +313,18 @@ describe('integration: the real game composition', () => {
       'gameplayStart', // hub closed
     ]);
 
-    // The decline twin ends the offer at once: gameplayStart while the ride keeps going.
+    // The decline twin ends the offer at once: gameplayStart while the ride keeps going. Rides down
+    // never offer Skip since Roadmap Phase 2 (they last at most lift.maxRideDownS = skipRideMinS),
+    // so this is another long ride up.
     g.clock.advance(BALANCE.ads.skipRideCooldownS);
-    expect(ctx.player.rideDown()).toBe(true);
-    await run(g, 2);
-    expect(ctx.player.lift.state).not.toBe('none');
+    ctx.player.teleport(SPAWN_X, rowOfDepth(60));
+    await run(g, 0.5);
+    expect(ctx.player.callLift()).toBe(true);
+    await run(g, 1);
+    expect(ctx.player.lift.state).toBe('up');
     expect(ui.ride.sdkHeld).toBe(true);
     const n = seq().length;
-    expect(n).toBe(14);
-    expect(seq()[n - 1]).toBe('gameplayStop'); // Skip offered on the ride down
+    expect(seq()[n - 1]).toBe('gameplayStop'); // Skip offered on the ride up
     (ui.ride.el as unknown as FakeElement).querySelector('[data-ad-alt="skipRide"]')!.click();
     expect(ui.ride.sdkHeld).toBe(false);
     expect(seq().slice(n)).toEqual(['gameplayStart']);
@@ -628,7 +631,7 @@ describe('integration: the real game composition', () => {
     expect(ctx.ui.isFullPanelOpen()).toBe(true); // the hub (no midgame in the first 3 minutes)
   }
 
-  it('Ride down from the hub: no sub-second gameplayStart/Stop pair before a ride that offers Skip (R3-20, L52, L63)', async () => {
+  it('Ride down from the hub never offers Skip (Roadmap Phase 2: at most lift.maxRideDownS): gameplayStart when the hub closes', async () => {
     const r = await freshRealUi();
     const { g, platform } = r;
     const { ctx } = g;
@@ -638,20 +641,15 @@ describe('integration: the real game composition', () => {
     expect(seq()[n - 1]).toBe('gameplayStop'); // the hub
     r.tid('ride-down').click();
     expect(ctx.ui.isFullPanelOpen()).toBe(false);
-    expect(ctx.gameplay.active).toBe(true); // the sim runs: the miner walks to the shaft
-    expect(g.gameplay.holds('ride')).toBe(true); // the ride's SDK-only hold, taken before the hub closed
-    expect(seq().length).toBe(n); // no gameplayStart at the hub close
+    expect(g.gameplay.holds('ride')).toBe(false); // no Skip is coming: no SDK-only hold
+    expect(seq().slice(n)).toEqual(['gameplayStart']);
     for (let i = 0; i < 40 && ctx.player.lift.state === 'none'; i++) await run(g, 0.1);
     expect(ctx.player.lift.state).toBe('down');
+    expect(ctx.player.lift.durationS).toBeLessThanOrEqual(BALANCE.lift.maxRideDownS);
     await run(g, 0.3);
-    const skip = r.q('[data-ad="skipRide"]');
-    expect(isShown(skip)).toBe(true);
-    expect(seq().length).toBe(n); // still stopped while the Skip is on screen: no start/stop pair
-    r.q('[data-ad-alt="skipRide"]').click(); // decline: the offer ends, gameplay starts once
-    expect(seq().slice(n)).toEqual(['gameplayStart']);
-    await run(g, 15);
+    expect(isShown(r.q('[data-ad="skipRide"]'))).toBe(false);
+    await run(g, 10);
     expect(ctx.player.lift.state).toBe('none');
-    expect(g.gameplay.holds('ride')).toBe(false);
     expect(seq().slice(n)).toEqual(['gameplayStart']);
     expectAlternating(seq());
   });

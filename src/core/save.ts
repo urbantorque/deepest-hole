@@ -148,7 +148,8 @@ export function serializeState(state: GameState): string {
     totalEarned: s.totalEarned,
     tool: [s.tool.tier, s.tool.level],
     upgrades,
-    backpack: [s.backpack.count, s.backpack.value, ...s.backpack.byRarity],
+    // Roadmap Phase 2: the overflow count is appended after byRarity (older saves read it as 0).
+    backpack: [s.backpack.count, s.backpack.value, ...s.backpack.byRarity, s.backpack.extra ?? 0],
     player: [s.player.x, s.player.y, s.player.returnX, s.player.returnY],
     recordDepth: s.recordDepth,
     fieldMaxDepth: s.fieldMaxDepth,
@@ -309,6 +310,7 @@ function readCurrent(raw: Raw, nowMs: number): GameState | null {
     s.backpack.count = int(bp[0], 0, 0, 1e9);
     s.backpack.value = num(bp[1], 0, 0, 1e300);
     for (let i = 0; i < s.backpack.byRarity.length; i++) s.backpack.byRarity[i] = int(bp[2 + i], 0, 0, 1e9);
+    s.backpack.extra = int(bp[2 + s.backpack.byRarity.length], 0, 0, 1e9);
   }
 
   const pl = numArr(raw.player);

@@ -259,7 +259,10 @@ export function noopEconomy(): EconomyApi {
     digPower: () => 1,
     backpackCapacity: () => 10,
     liftSpeed: () => 5,
-    rideSeconds: (d) => Math.min(25, d / 5),
+    rideSeconds: (d, dir) =>
+      dir === 'down' ? Math.min(BALANCE.lift.maxRideDownS, d / (5 * BALANCE.lift.downSpeedMult)) : Math.min(BALANCE.lift.maxRideS, d / 5),
+    overflowCapacity: () => 0,
+    gateMult: () => 1,
     lampRadius: () => 3,
     luck: () => 0,
     rumbleReduction: () => 0,

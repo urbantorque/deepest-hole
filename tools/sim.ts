@@ -129,6 +129,14 @@ const DEPTH_KEYS = ['d75', 'd175', 'd375', 'd1000'];
 /** Depths whose first-reach time (and earnings so far) the sim records: milestones + egg unlocks. */
 const WATCH_DEPTHS: readonly number[] = [...new Set([75, 175, 375, 1000, ...BUYABLE_EGGS.map((k) => BALANCE.pets.eggs[k].unlockDepth)])].filter((m) => m > 0).sort((a, b) => a - b);
 
+/**
+ * Roadmap Phase 2: minimum share of play time with control (not riding, not at the surface), for
+ * every checked profile. The roadmap aimed at 70%; 60% is the floor that holds together with the
+ * SPEC §4 windows and purchase gaps across seeds (DECISIONS "Roadmap Phase 2": longer trips raise
+ * control time but stretch the first-hour purchase gaps). Before Phase 2 every profile sat near 44%.
+ */
+const CONTROL_MIN_PCT = 60;
+
 /** Rows that are deadlines only for the non-greedy profiles (see targetsFor). */
 const DIVER_DEADLINE_KEYS = [...DEPTH_KEYS, 'firstEgg'];
 
@@ -164,6 +172,8 @@ export interface MilestoneRow {
   pass: boolean;
   /** Target column text when it is not a time window. */
   targetText?: string;
+  /** Value column text when it is not a time (e.g. a share). */
+  valueText?: string;
 }
 
 export interface SimResult {
@@ -621,8 +631,16 @@ class Sim {
     for (let x = PLAYER_X0; x <= PLAYER_X1; x += Math.max(1, e.wendyCastingStep)) if (!this.world.isSolid(x, floor)) this.world.addPickup(x, floor, RARITY.Rare);
   }
 
+  /**
+   * No room left: a full backpack and (Roadmap Phase 2) a full overflow past it. The column profiles
+   * mirror the e2e hold-Space bot, which rides up as soon as the main backpack is full, so for them
+   * a full backpack is the end of the trip.
+   */
   full(): boolean {
-    return this.state.backpack.count >= this.eco.backpackCapacity();
+    const bp = this.state.backpack;
+    if (bp.count < this.eco.backpackCapacity()) return false;
+    if (COLUMN_PROFILES.includes(this.profile)) return true;
+    return (bp.extra ?? 0) >= this.eco.overflowCapacity();
   }
   mustLeave(): boolean {
     return this.full() || this.rumbleNow;
@@ -633,7 +651,8 @@ class Sim {
     if (!this.world.isSolid(x, y)) return false;
     const c = this.world.getCell(x, y, emptyCell());
     const hp = c.special === SPECIAL.Chest ? 1 : c.hp;
-    let dt = Math.max(this.b.dig.minBreakS, hp / (this.eco.digPower() * this.speedMult()));
+    // Roadmap Phase 2 tool gate: rock that needs a better tool takes gateMult x longer (like the digger).
+    let dt = Math.max(this.b.dig.minBreakS, (hp * this.eco.gateMult(c.layer)) / (this.eco.digPower() * this.speedMult()));
     if (c.special === SPECIAL.Phase) {
       const v = this.b.mechanics.void;
       dt += (v.phaseOnS / v.phaseCycleS) * (v.phaseOnS / 2);
@@ -821,6 +840,8 @@ class Sim {
     r.luck = this.eco.luck();
     r.valueMult = this.eco.permanentMult();
     r.overheadS = this.b.economy.surfaceOverheadS;
+    r.toolTier = s.tool.tier;
+    r.overflowOn = this.eco.overflowCapacity() > 0;
     return r;
   }
 
@@ -841,8 +862,11 @@ class Sim {
         const t = { tier: s.tool.tier, level: s.tool.level };
         const has = s.tool.level < (t.tier === 0 ? this.b.tools.starterLevels : this.b.tools.levelsPerTier) || t.tier + 1 < this.b.tools.tiers.length;
         if (!has) return 0;
-        const next = s.tool.level < (t.tier === 0 ? this.b.tools.starterLevels : this.b.tools.levelsPerTier) ? toolPower(this.b, t.tier, t.level + 1) : toolPower(this.b, t.tier + 1, 0);
+        const levelUp = s.tool.level < (t.tier === 0 ? this.b.tools.starterLevels : this.b.tools.levelsPerTier);
+        const next = levelUp ? toolPower(this.b, t.tier, t.level + 1) : toolPower(this.b, t.tier + 1, 0);
         inp.power = next;
+        // A new tier can also clear the tool gate of the work row's layer (Roadmap Phase 2).
+        if (!levelUp) inp.toolTier = t.tier + 1;
         // Tools also speed descent into richer layers: worth more than the coin rate says.
         g = (this.rate(inp) / r0 - 1) * 1.6;
         break;
@@ -1083,7 +1107,7 @@ class Sim {
       // Ride down to the deepest point (SPEC §5).
       const s = this.state;
       if (s.player.returnY >= 0) {
-        this.elapse(this.eco.rideSeconds(depthOfRow(s.player.returnY)), 'ride');
+        this.elapse(this.eco.rideSeconds(depthOfRow(s.player.returnY), 'down'), 'ride');
         p.y = s.player.returnY;
       } else p.y = SURFACE_Y;
       p.x = this.shaftX;
@@ -1100,8 +1124,10 @@ class Sim {
       }
       // Ride up.
       s.player.returnY = p.y;
-      const rideS = this.eco.rideSeconds(this.depth());
+      const rideS = this.eco.rideSeconds(this.depth(), 'up');
       this.elapse(rideS, 'ride');
+      // The game counts a trip on arriving at the surface (controller); the overflow unlocks after the first.
+      s.stats.trips += 1;
       this.heat = 0;
       this.slowed = false;
       p.y = SURFACE_Y;
@@ -1217,6 +1243,16 @@ export function runSim(opts: SimOptions = {}): SimResult {
     }
     rows.push({ key: `egg.${kind}`, label: `${kind} egg (${formatNumber(e.price)}) earned after unlock`, t, min: 0, max: EGG_AFFORD_MAX_S, pass: t !== null && t <= EGG_AFFORD_MAX_S });
   }
+  // Roadmap Phase 2: the share of play time with control (digging, walking, falling) against lift
+  // rides and the surface. Checked for every checked profile; whole run.
+  {
+    const tb = sim.timeBy;
+    const total = tb.dig + tb.move + tb.ride + tb.surface;
+    const share = total > 0 ? (tb.dig + tb.move) / total : 0;
+    const pct = Math.round(share * 1000) / 10;
+    const floor = CONTROL_MIN_PCT;
+    rows.push({ key: 'control', label: 'Control time (share of play)', t: pct, min: floor, max: 100, pass: pct >= floor, valueText: pct.toFixed(1) + '%', targetText: '≥ ' + floor + '%' });
+  }
   const ok = !sim.aborted && rows.every((r) => r.pass);
 
   const lines: string[] = [];
@@ -1225,7 +1261,7 @@ export function runSim(opts: SimOptions = {}): SimResult {
   lines.push('');
   lines.push('| Milestone | Time | Target | Result |');
   lines.push('|---|---|---|---|');
-  for (const r of rows) lines.push(`| ${r.label} | ${fmt(r.t)} | ${r.targetText ?? `${fmt(r.min)} – ${fmt(r.max)}`} | ${r.pass ? 'PASS' : 'FAIL'} |`);
+  for (const r of rows) lines.push(`| ${r.label} | ${r.valueText ?? fmt(r.t)} | ${r.targetText ?? `${fmt(r.min)} – ${fmt(r.max)}`} | ${r.pass ? 'PASS' : 'FAIL'} |`);
   lines.push('');
   const sells3 = sim.sellTimes.filter((t) => t <= 180).length;
   const sells10 = sim.sellTimes.filter((t) => t <= 600).length;
@@ -1342,9 +1378,13 @@ const KNOBS: readonly Knob[] = [
   { path: 'upgrades.luck.base', min: 80, max: 2000 },
   { path: 'upgrades.luck.growth', min: 1.2, max: 2.6 },
   { path: 'upgrades.lamp.growth', min: 1.3, max: 2.6 },
+  // Roadmap Phase 2: the overflow's size and the tool gate's strength.
+  { path: 'economy.overflow.capacityFrac', min: 0.35, max: 1 },
+  { path: 'dig.underToolHpMult', min: 1.4, max: 3 },
 ];
 
-const TUNE_SEEDS = [20261129, 777, 4242];
+// Roadmap Phase 2: six seeds, so the tuner looks for a balance that holds across seeds, not one.
+const TUNE_SEEDS = [20261129, 777, 4242, 1, 5, 12];
 /** Loss over every checked profile: the canonical seed in full, two more seeds at half weight. */
 function tuneLoss(): { L: number; res: SimResult[] } {
   const res: SimResult[] = [];

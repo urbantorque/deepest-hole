@@ -21,6 +21,9 @@
  *  - The coin shower takes up to FLY_POOL coins; its stagger tightens so a big one still leaves
  *    within about half a second.
  *  - spawnAt also draws the big "+amount" sell burst (class 'is-sell').
+ *
+ * Roadmap Phase 2 "Rhythm" (Lane U2): an overflow ore (half value) pops with a "HALF" tag and a
+ * dimmer value, and its gem flies, dimmer, to the overflow part of the backpack bar.
  */
 import type { Ctx } from '../core/context';
 import { MUTATION, type MutationId } from '../core/ids';
@@ -38,6 +41,8 @@ interface PopNode {
   cls: string;
   big: boolean;
   rainbow: boolean;
+  /** Roadmap Phase 2: an overflow ore's pop (half value: "HALF" tag, dimmer value). */
+  half: boolean;
 }
 
 interface Pending {
@@ -49,6 +54,7 @@ interface Pending {
   goldRush: boolean;
   value: number;
   lucky: boolean;
+  overflow: boolean;
 }
 
 interface FlyNode {
@@ -64,6 +70,9 @@ interface GemNode {
   /** Seconds until it lands; <= 0 = idle. */
   left: number;
   rarity: number;
+  /** Bound for the overflow part of the bar (Roadmap Phase 2); 'is-half' written last. */
+  over: boolean;
+  half: boolean;
 }
 
 const PENDING = 16;
@@ -85,8 +94,8 @@ export class Popups {
   private nextFly = 0;
   private readonly gems: GemNode[] = [];
   private gemsUp = 0;
-  /** Called when a gem reaches the bar, with its rarity. Set once by ui.ts. */
-  onGemLanded: ((rarity: number) => void) | null = null;
+  /** Called when a gem reaches the bar, with its rarity and whether it was bound for the overflow. Set once by ui.ts. */
+  onGemLanded: ((rarity: number, overflow: boolean) => void) | null = null;
   private readonly pt = { x: 0, y: 0 };
 
   constructor(
@@ -104,7 +113,7 @@ export class Popups {
       el.appendChild(val);
       el.appendChild(tag);
       this.root.appendChild(el);
-      this.pops.push({ el, val: new TextSlot(val), tag: new TextSlot(tag), anim: new Replay(el, 'dh-pop'), cls: '', big: false, rainbow: false });
+      this.pops.push({ el, val: new TextSlot(val), tag: new TextSlot(tag), anim: new Replay(el, 'dh-pop'), cls: '', big: false, rainbow: false, half: false });
     }
     for (let i = 0; i < FLY_POOL; i++) {
       const el = h(doc, 'div', 'dh-fly');
@@ -124,15 +133,20 @@ export class Popups {
       mid.appendChild(h(doc, 'b'));
       el.appendChild(mid);
       gemRoot.appendChild(el);
-      this.gems.push({ el, anim: new Replay(el, 'dh-gem'), cls: '', left: 0, rarity: 0 });
+      this.gems.push({ el, anim: new Replay(el, 'dh-gem'), cls: '', left: 0, rarity: 0, over: false, half: false });
     }
-    for (let i = 0; i < PENDING; i++) this.pending.push({ used: false, x: 0, y: 0, rarity: 0, mutation: 0, goldRush: false, value: 0, lucky: false });
+    for (let i = 0; i < PENDING; i++) {
+      this.pending.push({ used: false, x: 0, y: 0, rarity: 0, mutation: 0, goldRush: false, value: 0, lucky: false, overflow: false });
+    }
     parent.appendChild(this.root);
     parent.appendChild(gemRoot);
   }
 
-  /** Spawn a pop at screen px. cls: rarity class 'dh-r<n>' or 'is-coin' / 'is-good' / 'is-warn' / 'is-info'. */
-  spawnAt(px: number, py: number, text: string, tag: string, cls: string, big = false): void {
+  /**
+   * Spawn a pop at screen px. cls: rarity class 'dh-r<n>' or 'is-coin' / 'is-good' / 'is-warn' / 'is-info'.
+   * half: an overflow ore's pop (Roadmap Phase 2), drawn a little dimmer ('is-half').
+   */
+  spawnAt(px: number, py: number, text: string, tag: string, cls: string, big = false, half = false): void {
     const p = this.pops[this.next];
     this.next = (this.next + 1) % this.pops.length;
     if (p.cls !== cls) {
@@ -143,6 +157,10 @@ export class Popups {
     if (p.big !== big) {
       p.big = big;
       p.el.classList.toggle('is-big', big);
+    }
+    if (p.half !== half) {
+      p.half = half;
+      p.el.classList.toggle('is-half', half);
     }
     p.val.set(text);
     p.tag.set(tag);
@@ -157,9 +175,9 @@ export class Popups {
   }
 
   /** Spawn at a cell (cell centre). Off-screen cells are skipped. */
-  spawnCell(x: number, y: number, text: string, tag: string, cls: string, big = false): void {
+  spawnCell(x: number, y: number, text: string, tag: string, cls: string, big = false, half = false): void {
     if (!this.ctx.render.worldToScreen(x + 0.5, -(y + 0.5), this.pt)) return;
-    this.spawnAt(this.pt.x, this.pt.y, text, tag, cls, big);
+    this.spawnAt(this.pt.x, this.pt.y, text, tag, cls, big, half);
   }
 
   /** Spawn beside the miner (combo counter, chain, worm boost). */
@@ -171,7 +189,8 @@ export class Popups {
 
   // ---- ore pops with Luck detection ----------------------------------------------------------
 
-  queueOre(x: number, y: number, rarity: number, mutation: MutationId, goldRush: boolean, value: number, lucky = false): void {
+  /** overflow: the ore went into the overflow at half value (Roadmap Phase 2): its pop says "HALF". */
+  queueOre(x: number, y: number, rarity: number, mutation: MutationId, goldRush: boolean, value: number, lucky = false, overflow = false): void {
     let slot: Pending | null = null;
     for (const p of this.pending)
       if (!p.used) {
@@ -191,6 +210,7 @@ export class Popups {
     slot.value = value;
     // 'ore:collected'.lucky is authoritative; noteSource() still infers it for older emitters.
     slot.lucky = lucky;
+    slot.overflow = overflow;
   }
 
   /** The cell's generated ore rarity (from block:broken / ore:pulled). */
@@ -203,8 +223,10 @@ export class Popups {
     for (const p of this.pending) {
       if (!p.used) continue;
       p.used = false;
-      const tag = p.lucky ? t('pop.lucky') : mutationTag(p.mutation, p.goldRush);
-      this.spawnCell(p.x, p.y, t('pop.value', { v: fmtCoins(p.value) }), tag, 'dh-r' + Math.max(0, Math.min(6, p.rarity)), p.rarity >= 3);
+      const base = p.lucky ? t('pop.lucky') : mutationTag(p.mutation, p.goldRush);
+      // Overflow ore (half value): "HALF" joins whatever tag it already has ("GOLDEN · HALF").
+      const tag = p.overflow ? (base ? base + ' · ' + t('pop.half') : t('pop.half')) : base;
+      this.spawnCell(p.x, p.y, t('pop.value', { v: fmtCoins(p.value) }), tag, 'dh-r' + Math.max(0, Math.min(6, p.rarity)), p.rarity >= 3, p.overflow);
     }
   }
 
@@ -244,8 +266,9 @@ export class Popups {
   /**
    * Fly a gem from cell (x, y) to screen point (toX, toY). False (nothing launched: the caller
    * shows the ore in the bar at once) when the cell is off screen or GEM_POOL are in flight.
+   * over: an overflow ore (Roadmap Phase 2), bound for the overflow part: a dimmer gem ('is-half').
    */
-  flyGem(x: number, y: number, rarity: number, toX: number, toY: number): boolean {
+  flyGem(x: number, y: number, rarity: number, toX: number, toY: number, over = false): boolean {
     if (this.gemsUp >= this.gems.length) return false;
     if (!this.ctx.render.worldToScreen(x + 0.5, -(y + 0.5), this.pt)) return false;
     let g: GemNode | null = null;
@@ -262,6 +285,10 @@ export class Popups {
       g.el.classList.add(cls);
       g.cls = cls;
     }
+    if (g.half !== over) {
+      g.half = over;
+      g.el.classList.toggle('is-half', over);
+    }
     const s = g.el.style;
     s.setProperty('--x0', Math.round(this.pt.x) + 'px');
     s.setProperty('--y0', Math.round(this.pt.y) + 'px');
@@ -270,6 +297,7 @@ export class Popups {
     g.anim.play();
     g.left = GEM_FLY_S;
     g.rarity = r;
+    g.over = over;
     this.gemsUp++;
     return true;
   }
@@ -284,7 +312,7 @@ export class Popups {
       if (g.left > 0) continue;
       g.left = 0;
       this.gemsUp--;
-      if (this.onGemLanded) this.onGemLanded(g.rarity);
+      if (this.onGemLanded) this.onGemLanded(g.rarity, g.over);
     }
   }
 }

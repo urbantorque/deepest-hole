@@ -23,7 +23,7 @@ function heavyState(rows: number, pets: number): GameState {
   s.totalEarned = 9_876_543_210_987;
   s.tool = { tier: 6, level: 3 };
   s.upgrades = { backpack: 12, liftSpeed: 20, lamp: 7, luck: 15, supports: 15, cooling: 9, nightShift: 2, petSlots: 2 };
-  s.backpack = { count: 37, value: 4_567_890, byRarity: [10, 9, 8, 5, 3, 1, 1] };
+  s.backpack = { count: 37, value: 4_567_890, byRarity: [10, 9, 8, 5, 3, 1, 1], extra: 4 };
   s.player = { x: 26, y: rows - 2, returnX: 26, returnY: rows - 2 };
   s.recordDepth = rows;
   s.fieldMaxDepth = rows - 1;

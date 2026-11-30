@@ -3,7 +3,7 @@
  * caption (Gerald's reveal), the reward burst and the one-line mechanic hint (SPEC §3, §14, §16).
  * All nodes are built once; showing one is a text write + class flip, timers run in update().
  */
-import { Replay, TextSlot, VarSlot, Vis, add, h, icon } from './dom';
+import { Announcer, Replay, TextSlot, VarSlot, Vis, add, h, icon } from './dom';
 import { ICON_COIN, ICON_STAR } from './icons';
 import type { Tone } from './kit';
 
@@ -377,9 +377,11 @@ export class MechHint {
   private held = false;
   private cur = '';
   private readonly queue: string[] = [];
+  /** Always-rendered live region: the hint box itself toggles visibility (mount it next to el). */
+  readonly live: Announcer;
   constructor(doc: Document) {
     this.el = h(doc, 'div', 'dh-mechhint dh-off');
-    this.el.setAttribute('role', 'status');
+    this.live = new Announcer(doc);
     this.txt = new TextSlot(this.el);
     this.vis = new Vis(this.el);
     this.vis.set(false);
@@ -401,6 +403,7 @@ export class MechHint {
   private start(text: string): void {
     this.cur = text;
     this.txt.set(text);
+    this.live.say(text);
     this.vis.set(true);
     this.left = 5;
   }

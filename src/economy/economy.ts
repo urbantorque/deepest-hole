@@ -26,6 +26,7 @@ import { applyRebirthToState, permanentMultOf } from './rebirth';
 import { rollMutation } from './mutations';
 import { SHOP_KINDS, applyPurchase, fillShopItem, newShopItemView, nextCost, type ShopKind } from './shop';
 import { toolPower, upgradeValue } from './upgrades';
+import { gateMultFor, overflowCapacityFor, rideSecondsFor } from './rhythm';
 import { haulerCapacity } from '../pets/abilities';
 
 export function createEconomy(ctx: Ctx): EconomyApi {
@@ -35,6 +36,7 @@ export function createEconomy(ctx: Ctx): EconomyApi {
   const collected: GameEvents['ore:collected'] = { x: 0, y: 0, rarity: 0, mutation: 0, goldRush: false, value: 0, layer: 0, lucky: false };
   const lost: GameEvents['ore:lost'] = { x: 0, y: 0, rarity: 0 };
   const full: GameEvents['backpack:full'] = { capacity: 0 };
+  const overflowFull: GameEvents['overflow:full'] = { capacity: 0 };
   const coinsEv: GameEvents['coins:changed'] = { coins: 0, delta: 0, source: 'sell' };
   const views: ShopItemView[] = SHOP_KINDS.map((k) => newShopItemView(k));
   const rateIn: RateInputs = { power: 1, speedMult: 1, capacity: 10, liftSpeed: 5, row: 0, reach: 3, luck: 0, valueMult: 1, overheadS: 8 };
@@ -104,10 +106,11 @@ export function createEconomy(ctx: Ctx): EconomyApi {
     digPower: () => toolPower(b, ctx.state.tool.tier, ctx.state.tool.level),
     backpackCapacity: () => capacityFor(ctx.state.upgrades.backpack),
     liftSpeed: () => upgradeValue(b, 'liftSpeed', ctx.state.upgrades.liftSpeed),
-    rideSeconds(depthM: number): number {
-      const d = Math.max(0, depthM);
-      return Math.min(b.lift.maxRideS, d / Math.max(0.1, api.liftSpeed()));
+    rideSeconds(depthM: number, dir: 'up' | 'down' = 'up'): number {
+      return rideSecondsFor(b, depthM, api.liftSpeed(), dir);
     },
+    overflowCapacity: () => overflowCapacityFor(b, api.backpackCapacity(), ctx.state.stats.trips),
+    gateMult: (layer: LayerId) => gateMultFor(b, ctx.state.tool.tier, layer),
     lampRadius: () => lampFor(ctx.state.upgrades.lamp),
     luck(): number {
       const l = upgradeValue(b, 'luck', ctx.state.upgrades.luck) + b.pets.abilities.lucky.luckBonus * petStrength('lucky');
@@ -139,6 +142,8 @@ export function createEconomy(ctx: Ctx): EconomyApi {
       rateIn.luck = api.luck();
       rateIn.valueMult = permanentMultOf(s, b);
       rateIn.overheadS = b.economy.surfaceOverheadS;
+      rateIn.toolTier = s.tool.tier;
+      rateIn.overflowOn = api.overflowCapacity() > 0;
       return tripRate(b, rateIn, rateOut).coinsPerS;
     },
 
@@ -147,7 +152,9 @@ export function createEconomy(ctx: Ctx): EconomyApi {
       const s = ctx.state;
       const bp = s.backpack;
       const cap = api.backpackCapacity();
-      if (bp.count >= cap) {
+      // Roadmap Phase 2: past a full backpack, ore goes into the overflow at reduced value.
+      const intoOverflow = bp.count >= cap;
+      if (intoOverflow && (bp.extra ?? 0) >= api.overflowCapacity()) {
         lost.x = x;
         lost.y = y;
         lost.rarity = rarity;
@@ -159,8 +166,10 @@ export function createEconomy(ctx: Ctx): EconomyApi {
       const r = luckBump(b, ctx.rng, rarity, api.luck(), y);
       const mutation = rollMutation(b, ctx.rng, crystalRainLive());
       const goldRush = goldRushLive();
-      const value = oreValue(b, r, layer, mutation, goldRush, extraMult, permanentMultOf(s, b), checkBoost());
-      bp.count += 1;
+      const full1 = oreValue(b, r, layer, mutation, goldRush, extraMult, permanentMultOf(s, b), checkBoost());
+      const value = intoOverflow ? full1 * b.economy.overflow.valueMult : full1;
+      if (intoOverflow) bp.extra = (bp.extra ?? 0) + 1;
+      else bp.count += 1;
       bp.value += value;
       bp.byRarity[r] = (bp.byRarity[r] ?? 0) + 1;
       s.trip.oreValue += value;
@@ -173,11 +182,16 @@ export function createEconomy(ctx: Ctx): EconomyApi {
       collected.value = value;
       collected.layer = layer;
       collected.lucky = r !== rarity;
+      collected.overflow = intoOverflow;
       ctx.bus.emit('ore:collected', collected);
       if (r === RARITY.Mythic && !s.happy.mythic) ctx.bus.emit('happytime', { reason: 'mythic' });
-      if (bp.count >= cap) {
+      if (!intoOverflow && bp.count >= cap) {
         full.capacity = cap;
         ctx.bus.emit('backpack:full', full);
+      }
+      if (intoOverflow && bp.extra >= api.overflowCapacity()) {
+        overflowFull.capacity = api.overflowCapacity();
+        ctx.bus.emit('overflow:full', overflowFull);
       }
       return true;
     },
@@ -206,7 +220,7 @@ export function createEconomy(ctx: Ctx): EconomyApi {
       const bp = s.backpack;
       if (bp.count <= 0) return 0;
       const amount = Math.floor(bp.value);
-      const count = bp.count;
+      const count = bp.count + (bp.extra ?? 0);
       api.clearBackpack();
       s.coins += amount;
       s.totalEarned += amount;
@@ -218,6 +232,7 @@ export function createEconomy(ctx: Ctx): EconomyApi {
     clearBackpack(): void {
       const bp = ctx.state.backpack;
       bp.count = 0;
+      bp.extra = 0;
       bp.value = 0;
       for (let i = 0; i < bp.byRarity.length; i++) bp.byRarity[i] = 0;
     },

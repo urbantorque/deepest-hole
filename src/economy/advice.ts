@@ -47,6 +47,10 @@ export interface AdviceStats {
   inMagma: boolean;
   /** Hatched pets that are not equipped. */
   benchPets: number;
+  /** Roadmap Phase 2: tool tier (state.tool.tier), for the tool gate. Omitted = no gate. */
+  toolTier?: number;
+  /** Roadmap Phase 2: the half-value overflow is open (economy.overflowCapacity() > 0). */
+  overflowOn?: boolean;
 }
 
 /** Sim POLICY.comfortGain: the small value a player gives a purely comfort upgrade. */
@@ -78,7 +82,16 @@ function fill(b: Balance, s: AdviceStats): RateInputs {
   inp.luck = s.luck;
   inp.valueMult = s.valueMult > 0 ? s.valueMult : 1;
   inp.overheadS = b.economy.surfaceOverheadS;
+  inp.toolTier = s.toolTier;
+  inp.overflowOn = s.overflowOn === true;
   return inp;
+}
+
+/** The tool tier a dig power belongs to (levels add at most +75%, below the next tier's base power). */
+export function tierOfPower(b: Balance, power: number): number {
+  let t = 0;
+  for (let i = 0; i < b.tools.tiers.length; i++) if (b.tools.tiers[i].power <= power + 1e-9) t = i;
+  return t;
 }
 
 /** Relative earning-rate gain of buying `item` (0 when it adds nothing now). */
@@ -90,6 +103,8 @@ export function gainOf(b: Balance, s: AdviceStats, item: ShopItemView): number {
   switch (item.kind) {
     case 'tool':
       r.power = item.next;
+      // A new tier can also clear the tool gate of the work row's layer (Roadmap Phase 2).
+      if (r.toolTier !== undefined) r.toolTier = Math.max(r.toolTier, tierOfPower(b, item.next));
       g = (tripRate(b, r, out).coinsPerS / r0 - 1) * TOOL_GAIN_MULT;
       break;
     case 'backpack':

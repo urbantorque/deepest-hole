@@ -329,8 +329,15 @@ export interface EconomyApi {
   digPower(): number;
   backpackCapacity(): number;
   liftSpeed(): number;
-  /** Ride duration for a given depth: depth / speed, capped at 25 s (SPEC §5). */
-  rideSeconds(depthM: number): number;
+  /**
+   * Ride duration for a given depth. Up: depth / speed, capped at BALANCE.lift.maxRideS (12 s since
+   * Roadmap Phase 2; SPEC §5 said 25). Down: downSpeedMult x faster, capped at maxRideDownS.
+   */
+  rideSeconds(depthM: number, dir?: 'up' | 'down'): number;
+  /** Roadmap Phase 2: overflow room past the full backpack (0 before overflow unlocks). */
+  overflowCapacity(): number;
+  /** Roadmap Phase 2 tool gate: break-time multiplier for a block of `layer` with the current tool (1 = none). */
+  gateMult(layer: LayerId): number;
   lampRadius(): number;
   luck(): number;
   /** 0..1 reduction of rumble chance. */
@@ -346,7 +353,11 @@ export interface EconomyApi {
   /** Rough coins/second the player is earning now (rewarded coin alternatives). */
   earningRatePerS(): number;
   // actions
-  /** Put ore in the backpack (rolls mutation). Emits ore:collected or ore:lost (+ backpack:full). */
+  /**
+   * Put ore in the backpack (rolls mutation). Past a full backpack it goes into the overflow at
+   * BALANCE.economy.overflow.valueMult (ore:collected with overflow true); past a full overflow it is
+   * lost. Emits ore:collected or ore:lost (+ backpack:full, overflow:full).
+   */
   collectOre(x: number, y: number, rarity: RarityId, layer: LayerId, extraMult?: number): boolean;
   addCoins(amount: number, source: import('./events').CoinSource, x?: number, y?: number): void;
   /** Returns false if not enough coins. */

@@ -189,3 +189,30 @@ export class Replay {
 export function hex(c: number): string {
   return '#' + (c & 0xffffff).toString(16).padStart(6, '0');
 }
+
+/**
+ * A persistent, visually hidden live region (web-design-guidelines review, Roadmap Phase 2). A hint
+ * shown and hidden with visibility:hidden leaves the accessibility tree, so its own role=status is
+ * not reliably announced. say() writes the text (re-announcing a repeat by clearing first); clear()
+ * empties it. Mount `el` somewhere always rendered; it is styled .dh-sr (1 px, clipped).
+ */
+export class Announcer {
+  readonly el: HTMLElement;
+  private last = '';
+  constructor(doc: Document) {
+    this.el = h(doc, 'span', 'dh-sr');
+    this.el.setAttribute('role', 'status');
+    this.el.setAttribute('aria-live', 'polite');
+    this.el.setAttribute('aria-atomic', 'true');
+  }
+  say(text: string): void {
+    if (text === this.last) this.el.textContent = '';
+    this.last = text;
+    this.el.textContent = text;
+  }
+  clear(): void {
+    if (this.last === '') return;
+    this.last = '';
+    this.el.textContent = '';
+  }
+}

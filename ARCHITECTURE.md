@@ -89,7 +89,8 @@ Full payload types: `src/core/events.ts`. Emitters may reuse payload objects; li
 | `room:discovered` | A (inside `breakCell` when a RoomWall of a room with `!state.rooms[id]` breaks) | F (sets `state.rooms[id]`, inspector), A (light room, camera nudge), D (sting, note card) |
 | `world:reset` | A `world.reset` | A render (rebuild all), F, E |
 | `ore:pulled` | A `world.pullOre` | C (collects it like a break) |
-| `ore:collected` / `ore:lost` / `backpack:full` | C | D (+value pop, note, toast Epic+, full pulse), F (rareOre line, trip value), A (sparkle) |
+| `ore:collected` / `ore:lost` / `backpack:full` / `overflow:full` | C | D (+value pop, HALF tag for overflow ore, note, toast Epic+, the backpack bar's overflow part, lift pulse only while ore is lost), F (rareOre line, trip value), A (sparkle) |
+| `dig:gated` | B digging (Roadmap Phase 2 tool gate, once per target block) | D (the gate hint, the Tools tab line) |
 | `coins:changed`, `sell`, `purchase` | C | D (count-up, sfx), C save, F (firstSell) |
 | `depth:changed`, `depth:record`, `layer:entered`, `mechanic:first` | B | D (HUD, banner, hint), F (lines, certificates, Gerald), A (palette), E (rivals) |
 | `lift:*`, `surface:arrived`, `surface:left` | B | D (ride overlay, hub), F (grade), E (rivals' reactions) |
@@ -120,7 +121,7 @@ Fault lines do not re-trigger from `chain` breaks.
 
 **Dig**: B finds the target (pointer cell if adjacent, else facing/down), checks `mechanics.isPhased`,
 accumulates damage `digPower × mechanics.digSpeedMult() × dt / hp` (break time floored at 0.08 s),
-emits `block:hit`, keeps partial damage 2 s after release (listed by `player.damaged(out)`, so render keeps those crack stages), calls `world.breakCell(x,y,'dig')`.
+multiplies a block's HP by `economy.gateMult(layer)` (Roadmap Phase 2 tool gate: a layer whose `minTool` is above your tool tier, emitting `dig:gated`), emits `block:hit`, keeps partial damage 2 s after release (listed by `player.damaged(out)`, so render keeps those crack stages), calls `world.breakCell(x,y,'dig')`.
 
 **Ore value** (C): `base[rarity] × layerMult × mutation × (goldRush ? 2 : 1) × comboMult × permanentMult × (oreBoost ? 2 : 1)`.
 Mutation roll: Rainbow 0.1% → Golden 1% → (Crystal Rain active) Crystal 20%. Luck shifts rarity weights.

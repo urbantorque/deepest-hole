@@ -104,6 +104,8 @@ export interface AudioImpl extends AudioApi {
 
 /** Note scheduling: simultaneous ore notes become a quick arpeggio; backlog is capped. */
 export const NOTE_SPACING = { gapS: 0.065, maxAheadS: 0.6 } as const;
+/** Roadmap Phase 2: an overflow ore note (half value) plays at this fraction of its velocity. */
+export const OVERFLOW_NOTE_VELOCITY = 0.5;
 
 /** Rate-limit slots. */
 const G = {
@@ -428,6 +430,11 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
 
   bus.on('ore:collected', (p) => {
     singing.ore(p.rarity, p.layer, p.mutation, p.goldRush, wallS(), ctx.clock.gameS, noteOut);
+    // Roadmap Phase 2: overflow ore (half value) sings at half velocity, with no sparkle on top.
+    if (p.overflow) {
+      noteOut.velocity *= OVERFLOW_NOTE_VELOCITY;
+      noteOut.sparkle = 0;
+    }
     playOreNote(noteOut);
   });
 

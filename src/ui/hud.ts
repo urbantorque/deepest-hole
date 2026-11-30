@@ -3,10 +3,13 @@
  *  - top-left: depth (large) + layer name, record depth, coins (count-up), status pills
  *    (2x Ore timer, Worm Boost, Guard shield when pets.guardReady()).
  *  - top-right: event chip ("Wendy arrives in 2:14" / live name + timer), sound toggle, lift
- *    button (underground only; pulses when the backpack is full; "RIDE UP!" during a rumble),
+ *    button (underground only; pulses while new ore would be lost; "RIDE UP!" during a rumble),
  *    and a Shop button at the surface when the hub is closed.
  *  - bottom-centre: backpack bar (count/capacity, segments by rarity), heat bar in Magma, combo
  *    counter in Crystal. Screen fx: warm edge glow with heat, red rumble vignette + prompt.
+ *  - Roadmap Phase 2 (Lane U2): once the overflow opens, the bar gains a hatched, dimmer overflow
+ *    part sized to its capacity; the label says "FULL 10/10 · +4 at half value" in a calm colour,
+ *    and only a full overflow (ore being lost) turns it urgent and pulses the lift button.
  * DOM writes happen in update10() (<= BALANCE.perf.hudHz) and only for changed values.
  */
 import type { Ctx } from '../core/context';
@@ -19,10 +22,23 @@ import {
 } from './icons';
 import { t } from './i18n';
 import { CountUp, groupInt } from './logic/core';
+import { oreLosing, packState, type PackState } from './logic/rhythm';
 import { fmtClock, fmtCoins, type Kit } from './kit';
 
 /** UI tints for the 4 crystal cluster colours (combo counter). */
 const CRYSTAL_CSS = ['#c86bff', '#5fd3ff', '#7ce37c', '#ff6fb0'];
+
+/**
+ * The backpack count text (Roadmap Phase 2). 'room' "3/10"; 'full' (no overflow yet) "FULL 10/10";
+ * 'overflow' "FULL 10/10 · +4 at half value" ("· more at half value" while it is empty);
+ * 'overflowFull' "FULL 10/10 · +10 · no room left". The state reads in words, not only in colour.
+ */
+export function packLabel(state: PackState, count: number, cap: number, extra: number): string {
+  if (state === 'room') return t('hud.backpack.count', { count, cap });
+  if (state === 'full') return t('hud.backpack.full') + ' ' + t('hud.backpack.count', { count, cap });
+  if (state === 'overflowFull') return t('hud.backpack.overflowFull', { count, cap, n: extra });
+  return extra > 0 ? t('hud.backpack.overflow', { count, cap, n: extra }) : t('hud.backpack.overflowOpen', { count, cap });
+}
 
 export interface HudHooks {
   openShop(): void;
@@ -84,6 +100,17 @@ export class Hud {
   private readonly rest: HTMLElement;
   private lastRest = -1;
   private readonly packFull: Flag;
+  /** Roadmap Phase 2: the main backpack is full and the overflow is open (long label, calm colour). */
+  private readonly packOver: Flag;
+  /** The overflow part of the bar (hatched, half value): its share, fill and room. */
+  private readonly over: HTMLElement;
+  private readonly overGone: Flag;
+  private readonly overFill: HTMLElement;
+  private readonly overRest: HTMLElement;
+  private lastExtra = -1;
+  private lastOcap = -1;
+  private lastOverFill = -1;
+  private lastOverRest = -1;
   private readonly packBlink: Replay;
   /** The bar and its icon bump when a flying ore gem lands (Phase 1; packEl has its own animations). */
   private readonly packBar: HTMLElement;
@@ -93,6 +120,8 @@ export class Hud {
   /** Ore gems in flight per rarity: the bar shows them only once they land. */
   private readonly flying: number[] = [];
   private flyingTotal = 0;
+  /** Of flyingTotal, the gems bound for the overflow part (Roadmap Phase 2). */
+  private flyingOver = 0;
   /** Cached bar rect (measurePack: init, resize, fonts settled), never read in the frame path. */
   private readonly barRect = { left: 0, top: 0, width: 0, height: 0 };
 
@@ -257,10 +286,20 @@ export class Hud {
     }
     this.rest = h(doc, 'span', 'dh-pack__rest');
     bar.appendChild(this.rest);
+    // Roadmap Phase 2: past the main bar, the overflow (capacity x overflow share), hatched and
+    // dimmer: ore there is worth half. Hidden until the overflow opens (after the first trip).
+    this.over = h(doc, 'span', 'dh-pack__over');
+    this.overFill = h(doc, 'span', 'dh-pack__ofill');
+    this.overRest = h(doc, 'span', 'dh-pack__orest');
+    add(this.over, this.overFill, this.overRest);
+    bar.appendChild(this.over);
+    this.overGone = new Flag(this.over, 'dh-gone');
+    this.overGone.set(true);
     const packIcon = icon(doc, ICON_BACKPACK);
     add(this.packEl, packIcon, packLabel, packCount, bar);
     this.packCount = new TextSlot(packCount);
     this.packFull = new Flag(this.packEl, 'is-full');
+    this.packOver = new Flag(this.packEl, 'is-over');
     this.packBlink = new Replay(this.packEl, 'is-blink');
     this.packBar = bar;
     this.barTick = new Replay(bar, 'dh-tick');
@@ -278,19 +317,24 @@ export class Hud {
     this.packBlink.play();
   }
 
-  /** An ore gem left its block for the bar: hold that ore back from the bar until it lands. */
-  gemLaunched(rarity: number): void {
+  /**
+   * An ore gem left its block for the bar: hold that ore back from the bar until it lands.
+   * overflow: it is bound for the overflow part (Roadmap Phase 2).
+   */
+  gemLaunched(rarity: number, overflow = false): void {
     const r = Math.max(0, Math.min(RARITY_COUNT - 1, rarity | 0));
     this.flying[r]++;
     this.flyingTotal++;
+    if (overflow) this.flyingOver++;
   }
 
   /** A gem reached the bar: the next HUD pass adds its ore and bumps the bar. */
-  gemLanded(rarity: number): void {
+  gemLanded(rarity: number, overflow = false): void {
     const r = Math.max(0, Math.min(RARITY_COUNT - 1, rarity | 0));
     if (this.flying[r] > 0) {
       this.flying[r]--;
       this.flyingTotal--;
+      if (overflow && this.flyingOver > 0) this.flyingOver--;
     }
     this.tickPending = true;
   }
@@ -318,15 +362,22 @@ export class Hud {
   /**
    * Where a gem for the `count`-th ore lands: the spot in the cached bar where its segment ends
    * (no layout read). Falls back to the bottom centre of the viewport before the first measure.
+   * Roadmap Phase 2: with an overflow of `ocap` the bar holds cap + ocap slots (the overflow part
+   * after the main one), and an overflow gem (`overflow`) lands on the `extra`-th overflow slot.
    */
-  gemTarget(count: number, cap: number, viewW: number, viewH: number, out: { x: number; y: number }): void {
+  gemTarget(
+    count: number, cap: number, viewW: number, viewH: number, out: { x: number; y: number }, extra = 0, ocap = 0, overflow = false,
+  ): void {
     const b = this.barRect;
     if (b.width <= 0) {
       out.x = viewW * 0.5;
       out.y = viewH - 40;
       return;
     }
-    const f = cap > 0 ? Math.max(0, Math.min(1, (count - 0.5) / cap)) : 0.5;
+    const room = ocap > 0 ? ocap : 0;
+    const total = (cap > 0 ? cap : 0) + room;
+    const slot = overflow && room > 0 ? cap + Math.min(extra, room) : count;
+    const f = total > 0 ? Math.max(0, Math.min(1, (slot - 0.5) / total)) : 0.5;
     out.x = b.left + b.width * f;
     out.y = b.top + b.height * 0.5;
   }
@@ -396,9 +447,14 @@ export class Hud {
     const underground = !atSurface && !riding && p.y >= 0 && p.mode !== 'autoWalk';
     this.liftVis.set(underground);
     const cap = ctx.economy.backpackCapacity();
-    const full = cap > 0 && st.backpack.count >= cap;
+    const ocapRaw = ctx.economy.overflowCapacity();
+    const ocap = ocapRaw > 0 ? ocapRaw : 0;
+    const bp = st.backpack;
+    const extraNow = bp.extra > 0 ? bp.extra : 0;
     const rumble = ctx.hazard.state === 'warning';
-    this.liftFull.set(full && !rumble);
+    // The lift pulses only while new ore would be lost: a full backpack before the overflow opens
+    // (the first trip, as before), or a full overflow (Roadmap Phase 2).
+    this.liftFull.set(oreLosing(bp.count, cap, extraNow, ocap) && !rumble);
     this.liftRumble.set(rumble);
     this.liftLabel.set(rumble ? t('hud.lift.rideUp') : t('hud.lift'));
     if (rumble !== this.liftAriaRumble) {
@@ -413,16 +469,27 @@ export class Hud {
 
     // backpack: ore whose gem is still flying shows once it lands (Phase 1), so the bar ticks up
     // gem by gem instead of jumping when the ore is collected.
-    const count = Math.max(0, st.backpack.count - this.flyingTotal);
-    const shownFull = cap > 0 && count >= cap;
-    if (count !== this.lastCount || cap !== this.lastCap) {
+    const flyOver = this.flyingOver < this.flyingTotal ? this.flyingOver : this.flyingTotal;
+    const count = Math.max(0, bp.count - (this.flyingTotal - flyOver));
+    const extra = Math.max(0, extraNow - flyOver);
+    const pack = packState(count, cap, extra, ocap);
+    if (count !== this.lastCount || cap !== this.lastCap || extra !== this.lastExtra || ocap !== this.lastOcap) {
+      const ocapChanged = ocap !== this.lastOcap;
       this.lastCount = count;
       this.lastCap = cap;
-      this.packCount.set(shownFull ? t('hud.backpack.full') + ' ' + t('hud.backpack.count', { count, cap }) : t('hud.backpack.count', { count, cap }));
-      const by = st.backpack.byRarity;
+      this.lastExtra = extra;
+      this.lastOcap = ocap;
+      this.packCount.set(packLabel(pack, count, cap, extra));
+      const by = bp.byRarity;
+      // byRarity counts the overflow ore too (Roadmap Phase 2): the main part shows the mix of
+      // everything carried, scaled to its own count; the overflow part is one hatched fill.
+      let sum = 0;
+      for (let r = 0; r < RARITY_COUNT; r++) sum += Math.max(0, (by[r] | 0) - this.flying[r]);
+      const k = sum > count && sum > 0 ? count / sum : 1;
       let used = 0;
       for (let r = 0; r < RARITY_COUNT; r++) {
-        const v = Math.max(0, (by[r] | 0) - this.flying[r]);
+        const raw = Math.max(0, (by[r] | 0) - this.flying[r]);
+        const v = k === 1 ? raw : Math.round(raw * k * 1000) / 1000;
         used += v;
         if (v !== this.segLast[r]) {
           this.segLast[r] = v;
@@ -434,8 +501,24 @@ export class Hud {
         this.lastRest = rest;
         this.rest.style.setProperty('flex-grow', String(rest));
       }
+      // The overflow part: as wide as its capacity next to the main part's, filled by its ore.
+      this.overGone.set(ocap <= 0);
+      if (ocap > 0) {
+        const fill = extra < ocap ? extra : ocap;
+        if (fill !== this.lastOverFill) {
+          this.lastOverFill = fill;
+          this.overFill.style.setProperty('flex-grow', String(fill));
+        }
+        if (ocap - fill !== this.lastOverRest) {
+          this.lastOverRest = ocap - fill;
+          this.overRest.style.setProperty('flex-grow', String(ocap - fill));
+        }
+        if (ocapChanged) this.over.style.setProperty('flex-grow', String(ocap));
+      }
     }
-    this.packFull.set(shownFull);
+    // Urgent (red pulse) only while ore would be lost; full with the overflow open is calm.
+    this.packFull.set(pack === 'full' || pack === 'overflowFull');
+    this.packOver.set(pack === 'overflow' || pack === 'overflowFull');
     if (this.tickPending) {
       this.tickPending = false;
       this.barTick.play();

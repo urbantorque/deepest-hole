@@ -172,8 +172,14 @@ There is no global board, and the strings ship in English only. `NEXT.md` #1, #2
 Polish the 10-second loop, then the 2-minute loop, then add reasons to return, then make it social. Each phase
 ends at a gate with real players, because everything so far has been checked by scripts.
 
-**Status:** Phase 1 is built. Its human gate has not run yet; run it with `PLAYTEST.md`. What changed is in
-`DECISIONS.md` under "Roadmap Phase 1".
+**Status:**
+- **Phases 1 and 2 are built.** Their human gate has not run yet; run it with `PLAYTEST.md`.
+- **Phase 2 results:**
+  - Control time rose from about 44% to 67–74% on the standard seed (71.5% for the greedy player). The floor is 60%, not the 70% planned.
+  - The SPEC §4 windows hold for the greedy player.
+  - Divers were not slowed to 3 h. They reach Gerald faster than before, in 1:31–1:47 (`CUT_CORNERS.md` #0).
+  - Depots and things to do during rides were deferred.
+- **Details:** `DECISIONS.md`, under "Roadmap Phase 1" and "Roadmap Phase 2".
 
 | Phase | Weeks | Work | Gate before the next phase |
 |---|---|---|---|

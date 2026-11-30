@@ -1,7 +1,7 @@
 /**
  * Lane D / Lane A (Phase 4 round 2). Lift ride overlay (SPEC §5, §16 placement 2): progress, depth
  * counting, and a rewarded "Skip ride" (data-ad="skipRide") only when ads.rewardedVisible('skipRide')
- * and the ride is longer than 6 s, with a same-size decline twin "Enjoy the view"
+ * and the ride is longer than BALANCE.lift.skipRideMinS (6 s), with a same-size decline twin "Enjoy the view"
  * (data-ad-alt="skipRide"). The skip happens only inside the reward callback, and reports "nothing
  * granted" when no ride is running any more (a late adFinished, QA R2-26).
  *
@@ -15,6 +15,10 @@
  * Ride down from the hub (QA R3-20): the hub takes this hold before it closes when the coming ride
  * will offer Skip (rideDownFromHub), and the overlay adopts it, so closing the hub sends no
  * gameplayStart that the Skip offer would stop again a moment later.
+ * Roadmap Phase 2 (Lane U2): rides up are capped at lift.maxRideS (10 s) and rides down go
+ * downSpeedMult x faster, capped at maxRideDownS (5 s). Nothing here assumes a ride length: the
+ * overlay reads lift.durationS / lift.t / lift.remainingS, and the hub's estimate uses the 'down'
+ * timing. With today's numbers only rides up from past skipRideMinS x lift speed offer Skip.
  */
 import type { Ctx } from '../../core/context';
 import { DIG_MAX_X, DIG_MIN_X } from '../../core/field';
@@ -71,8 +75,11 @@ function rideWillOfferSkip(ctx: Ctx): boolean {
   const b = ctx.balance.lift;
   const lift = ctx.player.lift;
   // Already in the shaft column: the ride has begun. Else rideDown() set the trip's start depth to
-  // the ride's target, and the ride lasts what the controller's rideDuration gives for it.
-  const dur = lift.state !== 'none' ? lift.durationS : Math.min(b.maxRideS, ctx.economy.rideSeconds(ctx.state.trip.startDepth));
+  // the ride's target, and the ride lasts what the controller's rideDuration gives for a ride DOWN
+  // (Roadmap Phase 2: downSpeedMult x faster, capped at maxRideDownS, which is skipRideMinS today,
+  // so a ride down never offers Skip and the hub keeps no hold for it).
+  const dur =
+    lift.state !== 'none' ? lift.durationS : Math.min(b.maxRideDownS, ctx.economy.rideSeconds(ctx.state.trip.startDepth, 'down'));
   if (!(dur > b.skipRideMinS) || !(dur > SKIP_MIN_LEFT_S) || ctx.ads.busy) return false;
   // The walk to the shaft is at most the lawn's width; a cooldown that ends on the way still counts
   // (a wrong "yes" only moves gameplayStart to the ride start; a wrong "no" would be the old pair).

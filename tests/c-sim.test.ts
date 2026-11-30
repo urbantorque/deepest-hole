@@ -10,6 +10,14 @@ import { describe, expect, it } from 'vitest';
 import { SPAWN_X } from '../src/core/field';
 import { ALL_PROFILES, CHECKED_PROFILES, EARLY_STEP_COLS, EARLY_STEP_ROW, SIDESTEP_COLS, runSim } from '../tools/sim';
 
+/**
+ * The pure hold-Space column players (information-only profiles that mirror the e2e bot): longest
+ * allowed time between sells or purchases. Roadmap Phase 2: one trip into tool-gated Basalt with a
+ * Pickaxe (the diver gets there at ~7 min) runs a few seconds past 4 min; the gate hint names the
+ * drill. The checked profiles keep the 240 s limit (DECISIONS "Roadmap Phase 2").
+ */
+const COLUMN_DRY_SPELL_S = 250;
+
 describe('pacing sim', () => {
   for (const profile of CHECKED_PROFILES) {
     it(`${profile}: every check passes (SPEC §4 targets, room loot, egg prices)`, () => {
@@ -18,7 +26,8 @@ describe('pacing sim', () => {
       expect(failed, res.report).toEqual([]);
       expect(res.ok).toBe(true);
       // Gameplay guard rails used while tuning: frontier blocks stay snappy, pets help but never carry.
-      expect(res.secPerBlock).toBeLessThan(3.2);
+      // Roadmap Phase 2: 3.2 -> 3.4 s; the tool gate makes under-tooled blocks 1.46x slower on purpose.
+      expect(res.secPerBlock).toBeLessThan(3.4);
       expect(res.petBreakShare).toBeLessThan(0.4);
     });
   }
@@ -56,10 +65,11 @@ describe('pacing sim', () => {
       expect(res.shaftX, profile).toBe(SPAWN_X + SIDESTEP_COLS[profile]!);
       expect(res.firstSellAt, profile).not.toBeNull();
       expect(res.sidestepAt!, profile).toBeGreaterThanOrEqual(res.firstSellAt!);
-      // ...and keep a paying loop off the spawn column: a sell at least every 4 minutes.
+      // ...and keep a paying loop off the spawn column: a sell at least every 4 minutes (the pure
+      // hold-Space column player: COLUMN_DRY_SPELL_S, see below).
       let prev = 0;
       for (const t of res.sellTimes) {
-        expect(t - prev, `${profile}: sell at ${t}`).toBeLessThanOrEqual(240);
+        expect(t - prev, `${profile}: sell at ${t}`).toBeLessThanOrEqual(profile === 'columnSidestep' ? COLUMN_DRY_SPELL_S : 240);
         prev = t;
       }
     }
@@ -96,7 +106,7 @@ describe('pacing sim', () => {
     expect(res.sellTimes.filter((t) => t <= 180).length, res.report).toBeGreaterThanOrEqual(3);
     let prev = 0;
     for (const t of res.sellTimes) {
-      expect(t - prev, `sell at ${t}`).toBeLessThanOrEqual(240);
+      expect(t - prev, `sell at ${t}`).toBeLessThanOrEqual(COLUMN_DRY_SPELL_S);
       prev = t;
     }
   });
@@ -105,7 +115,7 @@ describe('pacing sim', () => {
     const res = runSim({ profile: 'column', maxHours: 1.2, voidMinutes: 0 });
     const gap = res.rows.find((r) => r.key === 'maxGap')!;
     expect(gap.t, res.report).not.toBeNull();
-    expect(gap.t!, res.report).toBeLessThanOrEqual(240);
+    expect(gap.t!, res.report).toBeLessThanOrEqual(COLUMN_DRY_SPELL_S);
     // Same shop as every profile: it buys eggs now (it bought none with the old e2e-only shop).
     expect(res.pets).toBeGreaterThan(0);
   });

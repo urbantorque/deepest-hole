@@ -191,6 +191,18 @@ display:flex;flex-direction:column;align-items:stretch;gap:.4em;pointer-events:n
 .dh-pack__rest{flex:1 1 0;flex-grow:1}
 .dh-pack.is-full{animation:dh-pulse-red .8s ease-in-out infinite}
 .dh-pack.is-full .dh-pack__count{color:#ff8a7a}
+/* Roadmap Phase 2 overflow: a hatched, dimmer part after the main bar (ore there is worth half),
+   as wide as its capacity next to the main part's. Hidden (dh-gone) until the overflow opens. */
+.dh-pack__over{flex:0 0 0;flex-grow:0;display:flex;height:100%;min-width:0;border-left:.12em solid var(--edge);
+background:repeating-linear-gradient(-45deg,rgba(255,224,138,.12) 0 .18em,transparent .18em .36em)}
+.dh-pack__ofill{flex:0 0 0;flex-grow:0;height:100%;min-width:0;opacity:.8;
+background:repeating-linear-gradient(-45deg,#ffd877 0 .18em,#9c7a2a .18em .36em);transition:flex-grow .25s ease-out}
+.dh-pack__orest{flex:0 0 0;flex-grow:0;min-width:0}
+/* Full with the overflow open: the long label takes the row (the icon still says backpack) in calm
+   amber; it turns red (and pulses) only when the overflow is full too and ore is being lost. */
+.dh-pack.is-over .dh-pack__label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.dh-pack.is-over .dh-pack__count{grid-column:2/4;color:#ffe08a}
+.dh-pack.is-over.is-full .dh-pack__count{color:#ff8a7a}
 @keyframes dh-pulse-red{50%{box-shadow:0 0 0 .25em rgba(255,90,74,.55),0 .2em 0 rgba(0,0,0,.35)}}
 /* An ore gem landed (Phase 1): the bar and its icon tick. Own elements, so the pack's pulse and blink keep running. */
 .dh-pack__bar.dh-tick-a{animation:dh-tickbar-a .26s ease-out}.dh-pack__bar.dh-tick-b{animation:dh-tickbar-b .26s ease-out}
@@ -239,6 +251,9 @@ font-weight:900;font-size:1.25em;color:var(--rc,#fff);text-shadow:var(--outline)
 .dh-pop__tag{font-size:.74em;letter-spacing:.06em;color:#fff}
 .dh-pop.is-big{font-size:1.6em}
 .dh-pop.is-coin{--rc:#ffc531}.dh-pop.is-good{--rc:#9cff8a}.dh-pop.is-warn{--rc:#ff8a7a}.dh-pop.is-info{--rc:#bfe9ff}.dh-pop.is-crystal{--rc:#d9b8ff}
+/* Roadmap Phase 2: an overflow ore's pop (half value) is a little dimmer, its "HALF" tag amber. */
+.dh-pop.is-half .dh-pop__val{opacity:.78}
+.dh-pop.is-half .dh-pop__tag{color:#ffe08a}
 .dh-pop-a{animation:dh-pop-a .95s cubic-bezier(.2,.8,.3,1) forwards}.dh-pop-b{animation:dh-pop-b .95s cubic-bezier(.2,.8,.3,1) forwards}
 @keyframes dh-pop-a{0%{opacity:0;transform:translate(calc(var(--x) - 50%),calc(var(--y) - 30%)) scale(.5)}
 15%{opacity:1;transform:translate(calc(var(--x) - 50%),calc(var(--y) - 80%)) scale(1.15)}
@@ -274,6 +289,8 @@ text-shadow:none!important;-webkit-text-stroke:.05em var(--edge)}
 .dh-gem>i>b{display:block;width:100%;height:100%;border-radius:.2em;background:var(--rc,#fff);border:.14em solid var(--edge);
 box-shadow:inset .14em .14em 0 rgba(255,255,255,.55);transform:rotate(45deg) scale(.82)}
 .dh-gem.dh-r6>i>b{background:linear-gradient(135deg,#ff5f6d,#ffc371,#7ce37c,#4a9dff,#c86bff)}
+/* An overflow ore's gem (Roadmap Phase 2) is dimmer, like the overflow part it lands in. */
+.dh-gem.is-half>i>b{opacity:.65}
 .dh-gem-a{animation:dh-gemx-a .55s linear forwards}.dh-gem-b{animation:dh-gemx-b .55s linear forwards}
 .dh-gem-a>i{animation:dh-gemy-a .55s cubic-bezier(.3,-0.9,.75,.55) forwards}.dh-gem-b>i{animation:dh-gemy-b .55s cubic-bezier(.3,-0.9,.75,.55) forwards}
 @keyframes dh-gemx-a{0%{opacity:1;transform:translateX(calc(var(--x0) - 50%))}88%{opacity:1}100%{opacity:0;transform:translateX(calc(var(--x1) - 50%))}}
@@ -351,6 +368,7 @@ white-space:nowrap;box-shadow:0 .2em 0 var(--accent-lip);animation:dh-bounce 1.1
 @keyframes dh-bounce{50%{transform:translateY(-.35em)}}
 .dh-hint--lift{position:absolute;left:auto;right:0;top:100%;margin-top:.5em;transform:none;flex-direction:column-reverse;align-items:flex-end}
 .dh-hint--lift .dh-hint__arrow{margin-right:1.6em}
+.dh-hint--lift .dh-hint__box{white-space:normal;max-width:min(17em,42vw);text-wrap:balance;text-align:right}
 .dh-hint--float{position:absolute;left:auto;top:auto;right:0;bottom:100%;margin-bottom:.4em;transform:none;align-items:flex-end}
 /* Above its tab, in the header strip, never over the shop tiles below (QA R1-13). .97em of a .95em tab. */
 .dh-tabhint{position:absolute;left:50%;bottom:calc(100% + .3em);translate:-50% 0;z-index:2;padding:.3em .7em;border-radius:999px;background:var(--accent);
@@ -459,6 +477,7 @@ background:#1a110b;border:.13em solid var(--edge)}
 .dh-sellbox{display:flex;flex-direction:column;gap:.35em;padding:.55em;border-radius:10px;background:var(--panel-2);border:.13em solid var(--edge)}
 .dh-sellbox__row{display:flex;justify-content:space-between;gap:.4em;font-size:.95em;color:var(--ink-dim)}
 .dh-sellbox__row b{color:var(--ink)}
+.dh-sellbox__over{color:#ffe08a;font-weight:800;text-wrap:pretty}
 /* The label wraps inside the button on narrow hub columns (800x450: "Backpack empty", QA R2-22). */
 .dh-sell{width:100%;min-height:calc(var(--tap) + .6em);font-size:1.2em;white-space:normal;text-align:center;line-height:1.05;padding:.2em .5em}
 .dh-sell>span{min-width:0;overflow-wrap:break-word}
@@ -528,6 +547,10 @@ font-weight:900;font-size:.92em}
 .dh-rung{display:inline-flex;align-items:center;gap:.25em;padding:.2em .55em;border-radius:999px;background:#1f150e;border:.12em solid var(--edge);font-size:.92em;color:var(--ink-dim)}
 .dh-rung.is-have{color:var(--good)}
 .dh-rung.is-now{background:var(--panel-3);color:#fff;box-shadow:inset 0 0 0 .12em var(--accent)}
+/* Roadmap Phase 2 tool gate: "for Magma" on the rung a reached layer needs, and the line under the hero. */
+.dh-rung__for{color:#ffb38a;font-weight:900}
+.dh-gateline{margin:-.2em 0 .6em;padding:.4em .65em;border-radius:10px;background:rgba(255,138,90,.12);border:.12em solid rgba(255,138,90,.5);
+color:#ffd2b8;font-weight:800;font-size:.95em;line-height:1.25}
 .dh-section{margin:.2em 0 .7em}
 .dh-section__head{display:flex;align-items:baseline;justify-content:space-between;gap:.5em;margin-bottom:.4em}
 .dh-empty{padding:.8em;border-radius:10px;background:rgba(0,0,0,.18);color:var(--ink-dim);font-weight:800;text-align:center;line-height:1.3}
@@ -647,6 +670,7 @@ border:.18em solid rgba(18,11,7,.9);box-shadow:0 .22em 0 rgba(0,0,0,.45);touch-a
 .dh-ui .dh-fly-a,.dh-ui .dh-fly-b,.dh-ui .dh-fly-a>i,.dh-ui .dh-fly-b>i{animation:none!important;opacity:0!important}
 .dh-ui .dh-gem-a,.dh-ui .dh-gem-b,.dh-ui .dh-gem-a>i,.dh-ui .dh-gem-b>i{animation:none!important;opacity:0!important}
 .dh-ui .dh-pack__bar,.dh-ui .dh-pack>.dh-ico,.dh-ui .is-best::after{animation:none!important}
+.dh-ui .dh-pack__seg,.dh-ui .dh-pack__ofill{transition:none!important}
 .dh-ui .dh-pop.is-sell{transform:translate(calc(var(--x) - 50%),calc(var(--y) - 115%))}
 .dh-ui .dh-pop.is-sell.dh-pop-a,.dh-ui .dh-pop.is-sell.dh-pop-b{animation-name:dh-rm-inout!important}
 .dh-ui .dh-hatch.is-reveal .dh-hatch__egg{opacity:0}

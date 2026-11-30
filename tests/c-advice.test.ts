@@ -84,8 +84,9 @@ describe('Lane U: Best buy scoring (economy/advice.ts, the sim\'s greedy best va
 
   it('a faster lift is worth more deeper down, until rides hit the lift.maxRideS cap', () => {
     const lift = item('liftSpeed', 60, 5, 6);
-    expect(gainOf(BALANCE, stats({ power: 6, row: 80 }), lift)).toBeGreaterThan(gainOf(BALANCE, stats({ power: 6, row: 3 }), lift));
-    // 201 m at 5 or 6 m/s is over 25 s either way: the capped ride does not get shorter.
+    // 41 m: 8.2 s up at 5 m/s, 6.8 s at 6 m/s (under the 12 s cap, Roadmap Phase 2), and the ride down shrinks too.
+    expect(gainOf(BALANCE, stats({ power: 6, row: 40 }), lift)).toBeGreaterThan(gainOf(BALANCE, stats({ power: 6, row: 3 }), lift));
+    // 201 m at 5 or 6 m/s is over 12 s up and 6 s down either way: the capped rides do not get shorter.
     expect(gainOf(BALANCE, stats({ power: 6, row: 200 }), lift)).toBe(0);
   });
 

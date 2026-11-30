@@ -14,6 +14,7 @@ import type { Ctx } from '../core/context';
 import { emptyCell } from '../core/contracts';
 import type { GameEvents } from '../core/events';
 import { SPECIAL, type LayerId } from '../core/ids';
+import { minToolOf } from '../economy/rhythm';
 import { PLAYER_TUNING } from './tuning';
 
 const EPS = 1e-6;
@@ -46,6 +47,7 @@ export class Digger {
   private readonly cell = emptyCell();
   private readonly hitEv: GameEvents['block:hit'] = { x: 0, y: 0, layer: 0, progress: 0, hp: 0 };
   private readonly phaseEv: GameEvents['phase:blocked'] = { x: 0, y: 0 };
+  private readonly gatedEv: GameEvents['dig:gated'] = { x: 0, y: 0, layer: 0, needTier: 0, mult: 1 };
 
   constructor(private readonly ctx: Ctx) {
     for (let i = 0; i < MEMORY; i++) this.mem.push({ x: 0, y: 0, progress: 0, lastS: -Infinity });
@@ -133,6 +135,19 @@ export class Digger {
       this.cur = this.lookup(x, y, now);
       this.hp = c.hp > 0 ? c.hp : 1;
       this.layer = c.layer;
+      // Roadmap Phase 2 tool gate: rock that needs a better tool takes gateMult x longer; say so once
+      // per target block (UI shows the hint, the Inspector may comment).
+      const gate = ctx.economy.gateMult(c.layer);
+      if (gate > 1) {
+        this.hp *= gate;
+        const g = this.gatedEv;
+        g.x = x;
+        g.y = y;
+        g.layer = c.layer;
+        g.needTier = minToolOf(ctx.balance, c.layer);
+        g.mult = gate;
+        ctx.bus.emit('dig:gated', g);
+      }
       this.hitTimer = 0;
       if (!sameTarget) this.phasedNow = false;
     } else if (!world.isSolid(x, y)) {

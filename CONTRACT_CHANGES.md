@@ -157,3 +157,12 @@ Lanes append requests here; the lead applies them (SPEC §0.2 Phase 1). One entr
 ## Roadmap Phase 1 (applied; additive)
 
 - `PlayerApi.damaged(out: DamagedCellView[]): number` and `DamagedCellView { x, y, progress }` (`src/core/contracts.ts`): the cells holding remembered partial damage (up to `out.length`, unexpired, still solid), written into a caller-owned array. Render keeps their crack stages (CUT_CORNERS #5). The fake player in `src/core/testing.ts` returns 0.
+
+## Roadmap Phase 2 (applied; additive)
+
+- `GameState.backpack.extra`: overflow ore past the capacity (count stays ≤ capacity). Saved as an extra element after `byRarity` (older saves read 0).
+- `EconomyApi.rideSeconds(depthM, dir?)`: `'down'` rides are `lift.downSpeedMult` faster and capped at `lift.maxRideDownS`; up rides cap at `lift.maxRideS` (now 10 s).
+- `EconomyApi.overflowCapacity()` and `EconomyApi.gateMult(layer)`; the pure rules live in `src/economy/rhythm.ts` (shared with the rate model and the sim).
+- Events: `ore:collected.overflow?`, `overflow:full { capacity }`, `dig:gated { x, y, layer, needTier, mult }`.
+- `BALANCE`: `layers[].minTool`, `dig.underToolHpMult`, `lift.maxRideDownS`, `lift.downSpeedMult`, `economy.overflow { capacityFrac, valueMult, afterTrips }`.
+- `RateInputs.toolTier?`, `RateInputs.overflowOn?`; `AdviceStats.toolTier?`, `AdviceStats.overflowOn?`.

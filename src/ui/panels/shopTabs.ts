@@ -9,9 +9,15 @@
  *  - Progressive disclosure: an upgrade card shows only once it is relevant (logic/disclosure.ts).
  *    Hidden cards keep their DOM (every shop-buy-<kind> hook exists from the start). A card that
  *    appears for the first time this session carries a "New" tag until the hub closes.
+ *
+ * Roadmap Phase 2 "Rhythm" (Lane U2), the tool gate: once the record depth reaches a layer whose
+ * rock needs a better tool (BALANCE.layers[].minTool), the rung of that tool says "for Magma", and
+ * while the player's tool is below it a line under the hero card says what it costs to dig there
+ * without it ("Magma needs the Diamond Drill. Until you have it, digging there is 4× slower.").
  */
 import type { ShopItemView } from '../../core/contracts';
-import { UPGRADE_KINDS, type UpgradeKind } from '../../core/ids';
+import { LAYER_KEYS, UPGRADE_KINDS, type LayerId, type UpgradeKind } from '../../core/ids';
+import { minToolOf } from '../../economy/rhythm';
 import { Flag, NumSlot, Replay, TextSlot, Vis, add, button, h, icon, testid } from '../dom';
 import {
   ICON_BACKPACK, ICON_BEAM, ICON_CLOVER, ICON_COIN, ICON_LAMP, ICON_LIFT, ICON_MOON, ICON_PAW, ICON_PICK, ICON_SNOW,
@@ -19,6 +25,7 @@ import {
 import { t } from '../i18n';
 import { groupInt } from '../logic/core';
 import { upgradeRelevant } from '../logic/disclosure';
+import { fmtMult } from '../logic/rhythm';
 import { fmtCoins, type Kit } from '../kit';
 import type { HubTab } from '../hub';
 
@@ -111,6 +118,12 @@ export class ToolsTab implements HubTab {
   private sig = '';
   private lastTier = -1;
   private lastLevel = -1;
+  /** Gated layers (Roadmap Phase 2), shallowest first: their rung label shows once reached. */
+  private readonly gates: { layer: LayerId; tier: number; startDepth: number; gone: Flag }[] = [];
+  private readonly gateTxt: TextSlot;
+  private readonly gateGone: Flag;
+  /** Which gate the line under the hero names (index * 1000 + mult * 10), -1 = none. */
+  private lastGateKey = -2;
 
   constructor(
     private readonly kit: Kit,
@@ -134,12 +147,30 @@ export class ToolsTab implements HubTab {
     const ladderHead = h(doc, 'div', 'dh-h2', t('tools.ladder'));
     ladderHead.style.setProperty('margin-top', '.6em');
     const ladder = h(doc, 'div', 'dh-ladder');
-    for (const tier of kit.ctx.balance.tools.tiers) {
-      const r = h(doc, 'span', 'dh-rung', t('tool.' + tier.id));
+    const b = kit.ctx.balance;
+    const tiers = b.tools.tiers;
+    for (let i = 0; i < tiers.length; i++) {
+      const r = h(doc, 'span', 'dh-rung', t('tool.' + tiers[i].id));
       ladder.appendChild(r);
       this.rungs.push({ have: new Flag(r, 'is-have'), now: new Flag(r, 'is-now') });
+      // "for Magma" on the rung a gated layer needs (shown once the record depth reaches it).
+      for (let L = 0; L < b.layers.length; L++) {
+        if (minToolOf(b, L) !== i || i <= 0) continue;
+        const tag = h(doc, 'span', 'dh-rung__for', t('tools.forLayer', { layer: t('layer.' + (LAYER_KEYS[L] ?? LAYER_KEYS[0])) }));
+        r.appendChild(tag);
+        const gone = new Flag(tag, 'dh-gone');
+        gone.set(true);
+        this.gates.push({ layer: L as LayerId, tier: i, startDepth: b.layers[L].startDepth, gone });
+      }
     }
-    add(this.root, this.hero, yours, ladderHead, ladder);
+    this.gates.sort((a, c) => a.startDepth - c.startDepth);
+    // The tool-gate line under the hero card (hidden while no reached gate is above your tool).
+    const gateLine = h(doc, 'div', 'dh-gateline');
+    gateLine.setAttribute('role', 'note');
+    this.gateTxt = new TextSlot(gateLine);
+    this.gateGone = new Flag(gateLine, 'dh-gone');
+    this.gateGone.set(true);
+    add(this.root, this.hero, gateLine, yours, ladderHead, ladder);
     this.ribbon = new Vis(ribbon);
     this.ribbon.set(false);
     this.ribbonTxt = new TextSlot(ribbon);
@@ -231,6 +262,37 @@ export class ToolsTab implements HubTab {
         this.rungs[i].now.set(i === tool.tier);
       }
     }
+    this.refreshGates();
+  }
+
+  /** Rung labels for reached gated layers, and the line for the shallowest one above your tool. */
+  private refreshGates(): void {
+    const ctx = this.kit.ctx;
+    const rec = ctx.state.recordDepth;
+    const tier = ctx.state.tool.tier;
+    let line = -1;
+    for (let i = 0; i < this.gates.length; i++) {
+      const g = this.gates[i];
+      const reached = rec >= g.startDepth;
+      g.gone.set(!reached);
+      if (reached && line < 0 && tier < g.tier) line = i;
+    }
+    const mult = line >= 0 ? ctx.economy.gateMult(this.gates[line].layer) : 1;
+    const key = line >= 0 && mult > 1 ? line * 1000 + Math.round(mult * 10) : -1;
+    if (key === this.lastGateKey) return;
+    this.lastGateKey = key;
+    if (key >= 0) {
+      const g = this.gates[line];
+      const tiers = ctx.balance.tools.tiers;
+      this.gateTxt.set(
+        t('tools.gateLine', {
+          layer: t('layer.' + (LAYER_KEYS[g.layer] ?? LAYER_KEYS[0])),
+          tool: t('tool.' + tiers[Math.min(tiers.length - 1, g.tier)].id),
+          mult: fmtMult(mult),
+        }),
+      );
+    }
+    this.gateGone.set(key < 0);
   }
 }
 

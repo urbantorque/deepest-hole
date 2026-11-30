@@ -10,7 +10,7 @@
  * sideways when walking into a solid block → down while dig-down is held. See digging.ts.
  *
  * Lift (SPEC §5): callLift() (or the lift key) underground → 'lift:called', cage instantly at the
- * miner, ride up for economy.rideSeconds(depth) (≤ 25 s) with no control → 'lift:arrived'
+ * miner, ride up for economy.rideSeconds(depth) (≤ 12 s since Roadmap Phase 2) with no control → 'lift:arrived'
  * {surface} → auto-walk to the sell stand → 'surface:arrived' (trip summary). rideDown() walks to
  * the shaft column and rides back to the return point: the deeper of where the lift was called
  * (if that is no longer open, the deepest open cell of that column) and the deepest open cell
@@ -362,7 +362,7 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
       // a new hole.
       if (surface && resolveReturn()) {
         const dropS = (rideTargetY - y) / b.movement.fallCellsPerS;
-        if (rideTargetX === x && !world.isSolid(x, ty) && openRunBottom(x) === rideTargetY && dropS <= rideDuration(depthOfRow(rideTargetY))) {
+        if (rideTargetX === x && !world.isSolid(x, ty) && openRunBottom(x) === rideTargetY && dropS <= rideDuration(depthOfRow(rideTargetY), 'down')) {
           // Dropping back into your own shaft: the trip starts where you land (Hole Grade depth gained).
           leaveSurface(depthOfRow(rideTargetY), false);
           digger.release();
@@ -396,10 +396,12 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
     }
   }
 
-  function rideDuration(depthM: number): number {
-    const s = ctx.economy.rideSeconds(depthM);
+  /** Roadmap Phase 2: rides down are faster (economy.rideSeconds 'down', capped at maxRideDownS). */
+  function rideDuration(depthM: number, dir: 'up' | 'down'): number {
+    const s = ctx.economy.rideSeconds(depthM, dir);
+    const cap = dir === 'down' ? b.lift.maxRideDownS : b.lift.maxRideS;
     const v = Number.isFinite(s) && s > 0 ? s : 0;
-    return v < b.lift.maxRideS ? v : b.lift.maxRideS;
+    return v < cap ? v : cap;
   }
 
   function beginAutoWalk(col: number, then: number): void {
@@ -451,7 +453,7 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
 
   function startRideDown(): void {
     const d = depthOfRow(rideTargetY);
-    const dur = rideDuration(d);
+    const dur = rideDuration(d, 'down');
     ride.begin('down', SURFACE_Y, rideTargetY, dur);
     rideRow = SURFACE_Y;
     moveMode = 'idle';
@@ -658,7 +660,7 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
       st.player.returnY = cellY;
       calledEv.fromDepth = d;
       ctx.bus.emit('lift:called', calledEv);
-      const dur = rideDuration(d);
+      const dur = rideDuration(d, 'up');
       ride.begin('up', cellY, SURFACE_Y, dur);
       rideRow = cellY;
       moveMode = 'idle';

@@ -38,13 +38,15 @@ export const BALANCE = {
 
   /** SPEC §3 table. startDepth in metres (= row index of the first row of the layer). */
   layers: [
-    { id: 'topsoil', startDepth: 0, hp: 1, valueMult: 1 },
-    { id: 'clay', startDepth: 25, hp: 3, valueMult: 3 },
-    { id: 'stone', startDepth: 75, hp: 8, valueMult: 10 },
-    { id: 'basalt', startDepth: 175, hp: 20, valueMult: 30 },
-    { id: 'crystal', startDepth: 375, hp: 50, valueMult: 100 },
-    { id: 'magma', startDepth: 675, hp: 120, valueMult: 300 },
-    { id: 'void', startDepth: 1000, hp: 300, valueMult: 1000 },
+    // minTool (Roadmap Phase 2): the tool tier (index into tools.tiers) this rock needs; below it,
+    // breaking a block takes dig.underToolHpMult times longer (economy.gateMult). 0 = no gate.
+    { id: 'topsoil', startDepth: 0, hp: 1, valueMult: 1, minTool: 0 },
+    { id: 'clay', startDepth: 25, hp: 3, valueMult: 3, minTool: 0 },
+    { id: 'stone', startDepth: 75, hp: 8, valueMult: 10, minTool: 0 },
+    { id: 'basalt', startDepth: 175, hp: 20, valueMult: 30, minTool: 3 },
+    { id: 'crystal', startDepth: 375, hp: 50, valueMult: 100, minTool: 0 },
+    { id: 'magma', startDepth: 675, hp: 120, valueMult: 300, minTool: 5 },
+    { id: 'void', startDepth: 1000, hp: 300, valueMult: 1000, minTool: 6 },
   ],
   /** Void HP grows +10% per 50 m below its start (SPEC §3). */
   voidHpGrowthPer50m: 0.1,
@@ -95,6 +97,8 @@ export const BALANCE = {
     partialKeepS: 2,
     /** 'block:hit' cadence while holding dig on one block (crack stages + dig-hit sfx). */
     hitIntervalS: 0.15,
+    /** Roadmap Phase 2 tool gate: a block of a layer whose minTool is above your tool tier takes this many times longer. */
+    underToolHpMult: 1.46,
   },
 
   movement: {
@@ -110,11 +114,11 @@ export const BALANCE = {
     tiers: [
       { id: 'shovel', power: 1, cost: 0 },
       { id: 'pickaxe', power: 3, cost: 6 },
-      { id: 'ironDrill', power: 8, cost: 3_200 },
-      { id: 'steelDrill', power: 20, cost: 38_000 },
-      { id: 'diamondDrill', power: 50, cost: 800_000 },
-      { id: 'plasmaDrill', power: 130, cost: 4_400_000 },
-      { id: 'laser', power: 350, cost: 30_000_000 },
+      { id: 'ironDrill', power: 8, cost: 3_680 },
+      { id: 'steelDrill', power: 20, cost: 43_700 },
+      { id: 'diamondDrill', power: 50, cost: 920_000 },
+      { id: 'plasmaDrill', power: 130, cost: 6_000_000 },
+      { id: 'laser', power: 350, cost: 34_500_000 },
       { id: 'voidLaser', power: 900, cost: 250_000_000 },
     ],
     levelsPerTier: 5,
@@ -130,7 +134,7 @@ export const BALANCE = {
 
   /** SPEC §4 upgrades. cost(level) = base * growth^level. value(level) per kind below. */
   upgrades: {
-    backpack: { base: 150, growth: 3.2, max: 30, start: 10, earlyStep: 5, earlyLevels: 1, lateStepFrac: 0.06 },
+    backpack: { base: 150, growth: 3.2, max: 30, start: 10, earlyStep: 5, earlyLevels: 1, lateStepFrac: 0.08 },
     liftSpeed: { base: 60, growth: 2.3, max: 25, start: 5, step: 1 },
     lamp: { base: 40, growth: 1.75, max: 7, start: 3, step: 1, cap: 10 },
     /** Luck = chance (0..1) that a collected ore is bumped one rarity tier (DECISIONS: Lane C). */
@@ -142,7 +146,9 @@ export const BALANCE = {
   },
 
   /** SPEC §5. */
-  lift: { baseSpeed: 5, maxRideS: 25, skipRideMinS: 6, autoWalkCellsPerS: 5 },
+  // Roadmap Phase 2: rides up are capped at 10 s (was 25; SPEC §5 deviation, DECISIONS "Roadmap Phase 2");
+  // rides down go downSpeedMult times faster, capped at maxRideDownS.
+  lift: { baseSpeed: 5, maxRideS: 10, maxRideDownS: 5, downSpeedMult: 2, skipRideMinS: 6, autoWalkCellsPerS: 5 },
 
   /** SPEC §3.1 signature mechanics. */
   mechanics: {
@@ -404,6 +410,12 @@ export const BALANCE = {
     lampCapWithPets: 14,
     /** Rough earning-rate model (earningRatePerS): seconds per trip spent walking/selling at the surface. */
     surfaceOverheadS: 16,
+    /**
+     * Roadmap Phase 2 overflow: past a full backpack, ore goes into an overflow holding capacityFrac x
+     * the backpack's capacity, worth valueMult each; only past that is ore lost. It unlocks after
+     * afterTrips completed trips, so the first trip still ends at a full backpack (FTUE).
+     */
+    overflow: { capacityFrac: 0.4, valueMult: 0.5, afterTrips: 1 },
   },
 };
 

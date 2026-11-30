@@ -518,3 +518,106 @@ run it on a Chromebook yet. The human playtest gate (`PLAYTEST.md`) is still to 
   - Lowered: the lift hum.
   - Softened: the crystal shatter hiss.
   - Details are in comments in `src/audio/sfx.ts`.
+
+## Roadmap Phase 2: Rhythm (lead, lane U2)
+
+**Goal:** cut the waiting out of the trip loop (`ROADMAP.md` opportunity 2).
+
+**Starting point:** players had control (digging, walking, falling) for about 44% of play time. Lift rides took about 39% and the surface about 17%, for every sim profile.
+
+**Gate status:** the Phase 1 human playtest gate was skipped by the user's choice; Phase 2 is checked by the sim, unit tests, e2e and a headless browser only.
+
+### Lead: what changed
+- **Rides (a SPEC §5 deviation):**
+  - Up: capped at 10 s (`lift.maxRideS`; SPEC §5 said 25).
+  - Down: `lift.downSpeedMult` = 2× faster, capped at 5 s (`lift.maxRideDownS`).
+  - Consequence: Skip ride is offered only on rides up of 6–10 s; a ride down never lasts long enough (`skipRideMinS` 6).
+  - The hub's ride-down Skip estimate was fixed to use the ride-down time (lane U2, `src/ui/panels/ride.ts`).
+  - *Why: the biggest single drain on play time. A 12 s cap alone took the greedy player from 44% to 53% control.*
+- **Overflow (a SPEC §4 deviation: "when full, ore is lost"):**
+  - **How it works:** from the second trip, ore past a full backpack goes into an overflow holding `economy.overflow.capacityFrac` = 0.4 × capacity, at half value (`valueMult` 0.5). Only past that is ore lost.
+  - **First trip:** there is no overflow, so it still ends at a full backpack: the FTUE and COMPLIANCE L27 "Backpack full: ride up!" are unchanged.
+  - **Code:** `src/economy/economy.ts` `collectOre`; state `backpack.extra` (saved after `byRarity`); events `ore:collected.overflow`, `overflow:full`.
+  - **Feedback:** overflow ore sings at half velocity with no sparkle (`src/audio/audio.ts` `OVERFLOW_NOTE_VELOCITY`).
+  - *Why: trips run longer and a full backpack becomes a choice, not a loss. The overflow is the main control-time lever. Its size is set by the purchase-gap rule (see "Control time" below).*
+- **Tool gate (new):**
+  - **Rule:** a block in a layer whose `minTool` is above your tool tier takes `dig.underToolHpMult` = 1.46× longer (`src/economy/rhythm.ts` `gateMultFor`).
+  - **Gated layers:** Basalt needs the Steel Drill (tier 3), Magma the Plasma Drill (5), the Void the Laser (6). The digger emits `dig:gated` once per block, and the UI names the tool.
+  - **Crystal stays ungated:** a Crystal gate made players save for an 800K drill and broke the first-hour purchase rhythm and the Crystal egg row.
+  - *Why: divers arrive under-tooled (the hold-Space player reached Magma holding a Steel Drill); the gate makes depth follow tools.*
+- **Late backpack growth 6% → 8% per level** (`upgrades.backpack.lateStepFrac`). *Why: longer late trips on the richest columns, where the backpack fills fastest.*
+- **Tool prices ×1.15:** Iron 3,680, Steel 43,700, Diamond 920K, Plasma 6M, Laser 34.5M; the Void Laser is unchanged.
+  - The other tuned prices went back to their pre-Phase 2 values.
+  - *Why: with shorter rides and longer trips, the greedy player reached Gerald just under 3 h on some seeds. The pre-Phase 2 prices, tuned over many seeds, were the most robust base.*
+- **Control time is a sim row:** play time with control, checked for every checked profile with a floor of 60% (`tools/sim.ts` `CONTROL_MIN_PCT`).
+  - **Result on the standard seed:**
+
+    | Profile | Control |
+    |---|---|
+    | Greedy | 71.5% |
+    | Hold-Space | 71.1% |
+    | Sidestep players | 67.3–74.2% |
+    | Early-step players | 67.1–71.2% |
+
+  - **Why not 70%, as the roadmap asked:** longer trips raise control time but stretch the SPEC §4 first-hour purchase gaps. Ablation over 12 seeds × 7 profiles, from the pre-Phase 2 balance:
+
+    | Change, alone | Effect |
+    |---|---|
+    | Ride caps | gap failures 1 → 0 |
+    | Gates, or the late backpack | 2 gap failures each |
+    | Overflow 0.6 | 9 gap failures and 7 egg-row failures |
+
+  - No setting held a 65–70% floor for every profile together with the gaps across seeds.
+- **Pacing (standard seed):**
+
+  | Milestone | Greedy player |
+  |---|---|
+  | First sell | 0:50 |
+  | First upgrade | 0:50 |
+  | First egg | 7:00 |
+  | 75 m | 9:28 |
+  | 175 m | 28:30 |
+  | 375 m | 1:17:40 |
+  | Gerald | 3:32:58 |
+  | Longest first-hour purchase gap | 3:17 |
+
+  The hold-Space, sidestep and early-step players pass every row.
+- **Robustness:** 78 of 84 (12 seeds × 7 checked profiles) pass every check, against 83 of 84 before Phase 2 on the same seeds. The misses: 4 first-hour gaps, 1 at 375 m, 1 Gerald. *The tuner now scores six seeds (`TUNE_SEEDS`), not three, so it looks for a balance that holds across seeds.*
+- **Divers are not slowed to 3 h (roadmap goal missed):**
+  - The hold-Space, sidestep and early-step players reach Gerald in 1:31–1:47, against about 2:00–2:20 before Phase 2: shorter rides and the overflow help them more than the gates slow them.
+  - Gating every layer on its matching tool did put them at 3:08–4:02, but pushed the greedy player to 5:40 and the first-hour gaps to 6–10 minutes.
+  - See CUT_CORNERS #0.
+- **Sim modelling:**
+  - The pure hold-Space column profiles (information only; they mirror the e2e bot) ride up at a full main backpack, as the bot does.
+  - Their guard tests allow 250 s between sells and purchases, not 240. One trip into gated Basalt with a Pickaxe at about 7 min runs a few seconds over (`tests/c-sim.test.ts` `COLUMN_DRY_SPELL_S`).
+  - The "frontier blocks stay snappy" rail went from 3.2 to 3.4 s per block, since the gate slows under-tooled digging on purpose.
+- **Deferred:** per-layer Depots and things to do during rides. With 5–10 s rides they matter far less. *Listed in ROADMAP for later.*
+
+### Lane U2 (UI)
+- **Overflow notes use the mechanic-hint slot:**
+  - The calm once-per-trip note ("Backpack full. Extra ore is worth half. Ride up when you like.") and the tool-gate note use the blue slot above the bar (`role=status`).
+  - Only "Overflow full: new ore is lost. Ride up!" uses the lift-button hint.
+  - *Why: the lift pill is the "act now" signal.*
+- **The lift pulses only while ore is being lost:** that is a full backpack on the first trip, or a full overflow. *Why: from the second trip a full backpack is a choice, not a failure.*
+- **The backpack bar has a hatched overflow part:**
+  - Its size is the overflow capacity relative to the main part; the main part shows the whole rarity mix, scaled.
+  - Labels: "FULL 10/10 · +4 at half value" (calm amber) and "FULL 10/10 · +6 · no room left" (urgent red). The word "BACKPACK" hides in the two long states so the label fits at 800×450.
+- **Overflow ore pops carry "HALF"** (also with mutations, e.g. "GOLD RUSH ×2 · HALF"), and overflow gems fly, dimmer, to the overflow part.
+- **The hub sell box shows "Overflow · N at half value"** when there is overflow; Worth already includes it.
+- **Tool-gate note:**
+  - It shows the first time per layer per session, then at most once a minute (UI time). The multiplier is rounded to one decimal ("1.5×").
+  - The text says "the {tool}", so it reads right whatever tier a gate names.
+- **Tools tab:** once your record depth reaches a gated layer, the rung that layer needs reads "for Basalt", and a line under the hero card names the shallowest unmet gate.
+- **Best buy sees the gate and the overflow** (`AdviceStats.toolTier`, `overflowOn`).
+
+### Lead: web-design-guidelines review of the Phase 2 UI
+- **Hints announce through an always-rendered live region:**
+  - `Announcer` in `src/ui/dom.ts` is a visually hidden `role=status` node. The lift hint ("Overflow full…", "Backpack full: ride up!") and the mechanic hints (the overflow note, the tool-gate note, every mechanic first-hint) write their text into it when they start.
+  - *Why: these hints are shown and hidden with visibility:hidden, so their own role=status left the accessibility tree and screen readers missed them.*
+- **"Backpack" stays readable to screen readers** in the long overflow labels: it is hidden visually, not with display:none.
+- **The lift hint wraps** (max 17em or 42vw) instead of a 350 px no-wrap pill over the cards column on short screens. The hub's overflow row uses `text-wrap: pretty`.
+- **Left as nice-to-haves:**
+  - the red pulse still animates box-shadow;
+  - the bar segments still animate flex-grow;
+  - the "HALF" tag is joined to the pop tag in code, not one i18n key;
+  - `fmtMult` uses toFixed rather than `Intl.NumberFormat` (the game is English-only).

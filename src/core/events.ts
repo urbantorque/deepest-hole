@@ -74,9 +74,18 @@ export interface GameEvents {
     layer: LayerId;
     /** True when the Luck roll bumped this ore one rarity tier on collection ("Lucky!"). */
     lucky?: boolean;
+    /** Roadmap Phase 2: it went into the overflow past a full backpack (value already halved). */
+    overflow?: boolean;
   };
   'ore:lost': { x: number; y: number; rarity: RarityId };
   'backpack:full': { capacity: number };
+  /** Roadmap Phase 2: the overflow past the full backpack is full too; further ore is lost. */
+  'overflow:full': { capacity: number };
+  /**
+   * Roadmap Phase 2 tool gate: the player hit a block of a layer whose minTool is above their tool
+   * tier (the digger emits it once per target block). needTier indexes BALANCE.tools.tiers.
+   */
+  'dig:gated': { x: number; y: number; layer: LayerId; needTier: number; mult: number };
   'coins:changed': { coins: number; delta: number; source: CoinSource | 'spend'; x?: number; y?: number };
   sell: { amount: number; count: number };
   purchase: { item: 'tool' | UpgradeKind | 'egg'; level: number; cost: number };

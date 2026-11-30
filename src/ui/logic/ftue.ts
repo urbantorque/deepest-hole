@@ -12,6 +12,9 @@
  *                 column and its guaranteed duck/ore). 6 s or until a sideways dig.
  *  - backpackFull "Backpack full: ride up!": first full backpack underground, until the lift is
  *                 called or the backpack is no longer full (QA R2-32: "Let it go" empties it).
+ *                 Roadmap Phase 2: only while the overflow is closed (the first trip); after
+ *                 that a full backpack keeps ore at half value and ui.ts shows the calm
+ *                 per-trip note and, when the overflow fills, the urgent one (logic/rhythm.ts).
  *  - pickaxe      first hub visit: the shop opens on Tools with the Pickaxe highlighted.
  *  - egg          the first time the hub is open with coins >= the Dirt Egg price.
  *  - float        first time in the Void: "Hold ▲ to float", after the Void's one-line mechanic
@@ -57,7 +60,14 @@ export interface FtueInput {
   riding: boolean;
   atSurface: boolean;
   inVoid: boolean;
+  /** The main backpack is full (count >= capacity). */
   backpackFull: boolean;
+  /**
+   * Roadmap Phase 2: the overflow is open (economy.overflowCapacity() > 0, from the second trip on).
+   * A full backpack then keeps ore at half value, so "Backpack full: ride up!" (the first trip's
+   * hint) does not start or stay; ui.ts shows the calm overflow note instead.
+   */
+  overflowOpen?: boolean;
   /** Ore visible in a solid diggable cell directly left or right of the miner. */
   oreBeside: boolean;
   coins: number;
@@ -140,12 +150,14 @@ export class Ftue {
       this.stop('backpackFull');
       this.stop('float');
     }
-    if (!inp.backpackFull) this.stop('backpackFull');
+    // "Backpack full: ride up!" belongs to a backpack that loses ore: before the overflow opens.
+    const rideUpNow = inp.backpackFull && inp.overflowOpen !== true;
+    if (!rideUpNow) this.stop('backpackFull');
     if (!inp.inVoid) this.stop('float');
 
     if (!inp.panelOpen && !inp.riding && !inp.atSurface && !inp.cinematic) {
       if (inp.oreBeside && (inp.soldOnce || inp.offSpawnEarly === true) && !inp.backpackFull && b.seen('dig') && !this.isActive('dig')) this.start('sideways', true);
-      if (inp.backpackFull) this.start('backpackFull', true);
+      if (rideUpNow) this.start('backpackFull', true);
       if (inp.inVoid && !inp.mechHint) this.start('float', true);
     }
 

@@ -2,12 +2,14 @@
  * Lane C. Analytic earning-rate model: how many coins per second a player with these stats earns
  * digging at a row, using the greedy pattern the pacing sim plays (dig a 1-wide shaft down the lane
  * centre; in every row dig sideways to each visible ore within `reach` cells, walk back; ride up
- * when the backpack is full). Used for `earningRatePerS()` (rewarded coin alternatives) and the
+ * when the backpack and, once open, its half-value overflow are full; Roadmap Phase 2 ride caps
+ * and tool gate). Used for `earningRatePerS()` (rewarded coin alternatives) and the
  * sim's best-value shop choice. Allocation-free: results go into a caller-owned object.
  */
 import type { Balance } from '../config/balance';
-import { DIG_MAX_X, SPAWN_X } from '../core/field';
+import { DIG_MAX_X, SPAWN_X, layerOfRow } from '../core/field';
 import { blockHpAt, expectedOreValueAt, oreChanceAt, shaftOreChanceAt } from './ores';
+import { gateMultFor, rideSecondsFor } from './rhythm';
 
 export interface RateInputs {
   power: number;
@@ -24,6 +26,10 @@ export interface RateInputs {
   valueMult: number;
   /** Seconds per trip spent at the surface (walk to stand, sell, shop). */
   overheadS: number;
+  /** Roadmap Phase 2: tool tier, for the tool gate of the row's layer (omitted = no gate). */
+  toolTier?: number;
+  /** Roadmap Phase 2: the overflow is open (adds capacityFrac x capacity at valueMult). */
+  overflowOn?: boolean;
 }
 
 export interface RateResult {
@@ -54,8 +60,10 @@ export function tripRate(b: Balance, inp: RateInputs, out: RateResult): RateResu
   // The shaft column carries the spawn-column vein (QA R1-01).
   const pShaft = shaftOreChanceAt(b, row);
   const pWall = Math.min(1, pLane * b.world.wallOreMult);
-  const tLane = breakSeconds(b, blockHpAt(b, row, false), inp.power, inp.speedMult);
-  const tWall = breakSeconds(b, blockHpAt(b, row, true), inp.power, inp.speedMult);
+  // Roadmap Phase 2 tool gate: rock that needs a better tool takes gateMult x longer.
+  const gate = inp.toolTier === undefined ? 1 : gateMultFor(b, inp.toolTier, layerOfRow(row));
+  const tLane = breakSeconds(b, blockHpAt(b, row, false) * gate, inp.power, inp.speedMult);
+  const tWall = breakSeconds(b, blockHpAt(b, row, true) * gate, inp.power, inp.speedMult);
 
   // One side: expected farthest ore distance F; blocks broken = sum_d P(F >= d).
   let sideOre = 0;
@@ -71,11 +79,13 @@ export function tripRate(b: Balance, inp: RateInputs, out: RateResult): RateResu
   }
   const orePerRow = pShaft + 2 * sideOre;
   const secondsPerRow = tLane + 1 / b.movement.fallCellsPerS + 2 * sideBreakS + (4 * sideCells) / b.movement.walkCellsPerS;
-  const rows = inp.capacity / Math.max(1e-6, orePerRow);
-  const ride = Math.min(b.lift.maxRideS, (row + 1) / Math.max(0.1, inp.liftSpeed));
-  const tripS = rows * secondsPerRow + 2 * ride + inp.overheadS;
+  // Roadmap Phase 2: the overflow past a full backpack (half value), faster rides down.
+  const extra = inp.overflowOn ? Math.floor(inp.capacity * b.economy.overflow.capacityFrac) : 0;
+  const rows = (inp.capacity + extra) / Math.max(1e-6, orePerRow);
+  const rides = rideSecondsFor(b, row + 1, inp.liftSpeed, 'up') + rideSecondsFor(b, row + 1, inp.liftSpeed, 'down');
+  const tripS = rows * secondsPerRow + rides + inp.overheadS;
   const valuePerOre = expectedOreValueAt(b, row, inp.luck) * inp.valueMult;
-  out.coinsPerS = (inp.capacity * valuePerOre) / tripS;
+  out.coinsPerS = ((inp.capacity + extra * b.economy.overflow.valueMult) * valuePerOre) / tripS;
   out.rowsPerS = rows / tripS;
   out.tripS = tripS;
   out.orePerRow = orePerRow;

@@ -3,12 +3,14 @@
  *  - player hint: bouncing pill above the miner ("Hold Click or Space" / "Hold to dig", then
  *    "Gems in the walls: dig sideways", desktop "Hold ↑ to float"), positioned through
  *    render.worldToScreen at the HUD rate (pure maths, no layout reads).
- *  - lift hint: "Backpack full: ride up!" anchored under the pulsing lift button.
+ *  - lift hint: "Backpack full: ride up!" anchored under the pulsing lift button (the first trip);
+ *    from the second trip "Overflow full: new ore is lost. Ride up!" in the same place when the
+ *    overflow fills (Roadmap Phase 2).
  *  - float hint (touch): anchored above the ▲ float button.
  * The Pickaxe highlight and the Eggs-tab hint live in the hub (hub.ts reads Ftue.isActive).
  */
 import type { Ctx } from '../core/context';
-import { TextSlot, VarSlot, Vis, add, h, icon } from './dom';
+import { Announcer, TextSlot, VarSlot, Vis, add, h, icon } from './dom';
 import { ICON_DOWN, ICON_UP } from './icons';
 import { t } from './i18n';
 import type { Ftue } from './logic/ftue';
@@ -20,6 +22,10 @@ export class HintViews {
   private readonly hx: VarSlot;
   private readonly hy: VarSlot;
   private readonly liftVis: Vis;
+  private readonly liftTxt: TextSlot;
+  /** Always-rendered live region for the lift hint; the text it last announced. */
+  private readonly liftLive: Announcer;
+  private liftSaid = '';
   private readonly floatVis: Vis;
   private readonly floatTxt: TextSlot;
   private readonly pt = { x: 0, y: 0 };
@@ -44,8 +50,15 @@ export class HintViews {
     this.hy = new VarSlot(this.player, '--hy', 'px');
 
     const lift = h(doc, 'div', 'dh-hint dh-hint--lift dh-off');
-    add(lift, h(doc, 'span', 'dh-hint__box', t('hint.backpackFull')), icon(doc, ICON_UP, 'dh-ico dh-hint__arrow'));
+    // Announced when it appears (it says ore is being lost), through an always-rendered live region:
+    // the hint itself toggles visibility (web-design-guidelines review, Roadmap Phase 2).
+    this.liftLive = new Announcer(doc);
+    liftAnchor.appendChild(this.liftLive.el);
+    const liftBox = h(doc, 'span', 'dh-hint__box');
+    add(lift, liftBox, icon(doc, ICON_UP, 'dh-ico dh-hint__arrow'));
     liftAnchor.appendChild(lift);
+    this.liftTxt = new TextSlot(liftBox);
+    this.liftTxt.set(t('hint.backpackFull'));
     this.liftVis = new Vis(lift);
     this.liftVis.set(false);
 
@@ -61,7 +74,12 @@ export class HintViews {
   /** The float hint is mounted by the touch controls (above the ▲ button). */
   readonly floatEl: HTMLElement;
 
-  update10(panelOpen: boolean): void {
+  /**
+   * overflowFull: the urgent "Overflow full: new ore is lost. Ride up!" is up (logic/rhythm.ts
+   * TripHints, Roadmap Phase 2). It shares the lift anchor with the first trip's "Backpack full:
+   * ride up!", which wins if both are up (they never are: one needs the overflow closed, one open).
+   */
+  update10(panelOpen: boolean, overflowFull = false): void {
     const f = this.ftue;
     const p = this.ctx.player;
     const touch = this.isTouch();
@@ -80,7 +98,16 @@ export class HintViews {
       this.playerVis.set(true);
     } else this.playerVis.set(false);
 
-    this.liftVis.set(f.isActive('backpackFull') && !blocked && !p.atSurface);
+    const ftueLift = f.isActive('backpackFull');
+    const liftOn = (ftueLift || overflowFull) && !blocked && !p.atSurface;
+    const liftText = liftOn ? (ftueLift ? t('hint.backpackFull') : t('hint.overflowFull')) : '';
+    if (liftOn) this.liftTxt.set(liftText);
+    if (liftText !== this.liftSaid) {
+      this.liftSaid = liftText;
+      if (liftText) this.liftLive.say(liftText);
+      else this.liftLive.clear();
+    }
+    this.liftVis.set(liftOn);
     const floatOn = f.isActive('float') && touch && !blocked;
     if (floatOn) this.floatTxt.set(t('hint.float.touch'));
     this.floatVis.set(floatOn);

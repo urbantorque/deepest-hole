@@ -78,8 +78,12 @@ export interface GameState {
   tool: { tier: number; level: number };
   upgrades: Record<UpgradeKind, number>;
 
-  /** Ore carried. value already includes layer mult, mutations, gold rush, boosts. */
-  backpack: { count: number; value: number; byRarity: number[] };
+  /**
+   * Ore carried. value already includes layer mult, mutations, gold rush, boosts. count never
+   * exceeds the capacity; `extra` counts overflow ore past it (Roadmap Phase 2), whose (halved)
+   * value is in `value` too and whose rarities are in `byRarity`.
+   */
+  backpack: { count: number; value: number; byRarity: number[]; extra: number };
 
   player: { x: number; y: number; returnX: number; returnY: number };
   /** All-time record depth in metres (SPEC §8 board shows it). */
@@ -159,7 +163,7 @@ export function createInitialState(nowMs: number): GameState {
     totalEarned: 0,
     tool: { tier: 0, level: 0 },
     upgrades,
-    backpack: { count: 0, value: 0, byRarity: [0, 0, 0, 0, 0, 0, 0] },
+    backpack: { count: 0, value: 0, byRarity: [0, 0, 0, 0, 0, 0, 0], extra: 0 },
     player: { x: SPAWN_X, y: SURFACE_Y, returnX: SPAWN_X, returnY: SURFACE_Y },
     recordDepth: 0,
     fieldMaxDepth: 0,
