@@ -140,7 +140,7 @@ export class AudioEngine {
     return true;
   }
 
-  private build(ac: AudioContext): void {
+  private build(ac: BaseAudioContext): void {
     const limiter = ac.createDynamicsCompressor();
     limiter.threshold.value = -2;
     limiter.knee.value = 0;
@@ -210,6 +210,24 @@ export class AudioEngine {
     for (let i = 0; i < ENGINE.busGain.length; i++) this.buses.push(g);
     this.white = white ?? this.noiseBuffer(ac, 1, false);
     this.brown = brown ?? this.noiseBuffer(ac, 2, true);
+    this.resetPool();
+  }
+
+  /**
+   * Measurement mode (src/audio/dev/measure.ts): build the FULL live graph (bus gains, reverb
+   * sends, master, compressor, limiter) on `ac`, an OfflineAudioContext, so a render hears exactly
+   * what a player hears. Voices start while it is not 'running'. Unbind with unbindOffline().
+   */
+  bindMeasure(ac: BaseAudioContext): void {
+    this.offline = true;
+    this.failed = false;
+    this.muted = false;
+    this.resetPool();
+    this.build(ac);
+    this.ac = ac as AudioContext;
+  }
+
+  private resetPool(): void {
     for (let i = 0; i < this.pool.length; i++) {
       const v = this.pool[i];
       v.out = null;
@@ -218,17 +236,14 @@ export class AudioEngine {
     }
   }
 
-  /** Drop the bake context (the engine keeps its noise buffers). */
+  /** Drop the bake / measurement context (the engine keeps its noise buffers). */
   unbindOffline(): void {
     if (!this.offline) return;
     this.ac = null;
+    this.master = null;
+    this.muteGain = null;
     this.buses.length = 0;
-    for (let i = 0; i < this.pool.length; i++) {
-      const v = this.pool[i];
-      v.out = null;
-      v.srcs.length = 0;
-      v.phase = 0;
-    }
+    this.resetPool();
   }
 
   /** The shared white/brown noise buffers (null before a graph exists). */
@@ -491,15 +506,30 @@ export class AudioEngine {
    * live recipe. `rate` shifts pitch (and length); `gain` sets the voice level.
    */
   playBuffer(v: Voice, buf: AudioBuffer, t0: number, rate = 1, gain = 1): AudioBufferSourceNode | null {
-    const ac = this.ac;
     const out = v.out;
-    if (!ac || !out) return null;
-    const s = ac.createBufferSource();
+    if (!this.ac || !out) return null;
+    if (gain !== 1) out.gain.value = gain > 0 && Number.isFinite(gain) ? gain : 0;
+    return this.source(v, buf, t0, rate, out);
+  }
+
+  /**
+   * Layer another pre-rendered buffer onto a playing voice (the dig hit's tool layer, the break's
+   * thump): its own playback rate, and its own gain node only when `gain` is not 1. The voice gain
+   * still applies on top; voice limiting and early fades treat the layers as one sound.
+   */
+  addBuffer(v: Voice, buf: AudioBuffer, t0: number, rate = 1, gain = 1): AudioBufferSourceNode | null {
+    const out = v.out;
+    if (!this.ac || !out || v.phase !== 1) return null;
+    const dest = gain === 1 ? out : this.gain(out, gain > 0 && Number.isFinite(gain) ? gain : 0);
+    return this.source(v, buf, t0, rate, dest);
+  }
+
+  private source(v: Voice, buf: AudioBuffer, t0: number, rate: number, dest: AudioNode): AudioBufferSourceNode {
+    const s = (this.ac as AudioContext).createBufferSource();
     s.buffer = buf;
     const r = rate > 0.05 && Number.isFinite(rate) ? rate : 1;
     if (r !== 1) s.playbackRate.value = r;
-    if (gain !== 1) out.gain.value = gain > 0 && Number.isFinite(gain) ? gain : 0;
-    s.connect(out);
+    s.connect(dest);
     s.start(t0);
     v.srcs.push(s);
     const end = t0 + buf.duration / r + 0.02;

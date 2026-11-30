@@ -47,7 +47,8 @@ Useful URL flags:
 
 Debug hooks (only when the SDK environment is not `crazygames`): `window.__dh.setDepth(m)`, `__dh.grant(coins)`,
 `__dh.triggerEvent('goldRush' | 'crystalRain' | 'wormMigration')`, `__dh.spawnFind(id)`, `__dh.fillBackpack()`,
-`__dh.forceAdErrors(true)`, and the perf probe `__dh.perfStart()` / `__dh.perfStop()` / `__dh.perfWorst(k)`.
+`__dh.forceAdErrors(true)`, the perf probe `__dh.perfStart()` / `__dh.perfStop()` / `__dh.perfWorst(k)`, and
+`await __dh.audioMix()`: it measures every sound through the mix chain and lists the ones outside their target level.
 
 ## Test it
 
@@ -99,4 +100,6 @@ Debug hooks (only when the SDK environment is not `crazygames`): `window.__dh.se
 ## Project docs
 
 `SPEC.md` (source of truth) · `ARCHITECTURE.md` (modules, lanes, contracts) · `DECISIONS.md` · `COMPLIANCE.md` ·
-`QA_REPORT.md` · `CONTENT.md` (every line of writing in one place) · `CUT_CORNERS.md` · `NEXT.md`
+`QA_REPORT.md` · `CONTENT.md` (every line of writing in one place) · `CUT_CORNERS.md` · `NEXT.md` ·
+`ROADMAP.md` (from MVP to a polished game, in phases) · `PLAYTEST.md` (the human gate at the end of each phase) ·
+`THIRD_PARTY_NOTICES.md`

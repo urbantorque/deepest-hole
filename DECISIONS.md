@@ -366,3 +366,155 @@ QA round 3 (QA_REPORT.md) was the last QA round SPEC §0.2 allows. Lane decision
 - **Empty page icon (Phase 5 browser check)**: `index.html` carries `<link rel="icon" href="data:,">`. No icon file ships, and the browser's automatic `/favicon.ico` request was the only console error left in a real-SDK run (two 404s).
 - **JS frame budget under load (SPEC §18, QA R3-02; COMPLIANCE L93 cites this title)**: SPEC §18's "≤ 4 ms of JS update per frame" is judged on all game JS per frame (sim steps plus the render hook's game code) in the e2e perf probe, 10 s of digging in Stone under a 4× CPU throttle. Two verify runs of the same build: on a quiet machine game JS p95 2.70 ms, max 4.00 ms (met); with other projects' browsers and test runners busy on the same machine (24 Chrome and 9 Node processes) game JS p95 5.50 ms, max 9.80 ms, the worst a 9.3 ms sim frame on `coins:changed` + `rival:overtake`; 0 frames over 16 ms in both. The sim update alone: p95 1.30 / 3.10 ms. A throttled shared desktop is only a proxy for the SPEC's low-end Chromebook, so this is recorded as a limitation, not claimed as met. *To close it: measure in the CrazyGames QA tool on a 4 GB Chromebook and a mid-range phone; if p95 is over 4 ms there, spread the overtake bookkeeping (toast batch, board reorder, coin count-up) across frames and pre-build the AudioContext graph in idle time (the first-dig frame).*
 - **Size shots fast-forward the ride (SPEC §0.3 e2e timeout)**: the e2e "screenshots at every SPEC §15 size" test brings the miner up from 60 m with `__dh.advance` (sim time) instead of six real lift rides; the ride itself stays covered by the FTUE and hold-Space tests. *On a busy machine the whole e2e run reached 10.1 min, over SPEC §0.3's 10-minute e2e timeout; the test went from 2.4 to 1.2 min.*
+
+## Roadmap Phase 1: Feel (lanes R/U/S, lead)
+
+**Scope:** `ROADMAP.md` opportunity 1 (dig feel, juice, sound), plus the quick wins from opportunity 4.
+
+**How it was checked:** unit tests, a headless browser and `__dh.audioMix()`. Nobody has listened to it or
+run it on a Chromebook yet. The human playtest gate (`PLAYTEST.md`) is still to run.
+
+### Lead
+- **Persistent cracks through `PlayerApi.damaged(out)`**:
+  - The digger already remembered partial damage for 2 s (SPEC §2).
+  - The player API now lists those cells into a caller-owned array: up to 4, unexpired and still solid. Render
+    uses the list to keep their crack stage.
+  - Files: contract in `src/core/contracts.ts` (`DamagedCellView`); code in `src/player/digging.ts` and
+    `controller.ts`; test in `tests/b-player.test.ts`.
+  - *This fixes CUT_CORNERS #5.*
+- **Ship Nunito, embedded**:
+  - The font comes from `@fontsource-variable/nunito` 5.3.0, under the OFL 1.1. It is pinned to an exact
+    version as a devDependency.
+  - Only the Latin subset ships, inlined as a data URL: a 39 KB woff2, about 52 KB in the bundle.
+  - The licence is in `THIRD_PARTY_NOTICES.md`.
+  - *Why: Windows with Office drew text in Arial Rounded, where ’ looks like an accent, and Chromebooks fell
+    back to Roboto. The game now looks the same everywhere.*
+- **The full Depth Board opens only when a rival passes you (lead browser check)**:
+  - Underground the board shows three rows: the crew above you, you, and the crew below you.
+  - When a rival passes you, the whole race shows for 4 s. Your own passes do not open it.
+  - *Why: Lane U opened it on every overtake. In the first minutes you pass a crew every few seconds, so the
+    board never compacted. The crew you just passed is already the row below you.*
+- **The impact hold needs heft, not only effort**:
+  - The render-only hit-stop needs a break of at least 0.4 s *and* a strength of at least 0.35
+    (`HOLD_MIN_STRENGTH`), where strength = effort^0.8 × layer heft.
+  - Result: Topsoil never holds; a slow Clay block (about 0.75 s or more) does; Magma does from about 0.27 s.
+  - *Why: every 1 s Shovel block in Topsoil froze the first seconds of the game.*
+- **A sell record needs two earlier sells and 1.25× the session best** (`SELL_PITCH.recordAfterSells`,
+  `recordFactor`). *Why: payouts grow every early trip, so "any bigger sell" played the flourish on most of
+  them.*
+- **Measured mix corrections (`MIX_LEVEL` in `src/audio/sfx.ts`)**:
+  - `__dh.audioMix()` in a real browser put every short percussive sound 8–18 dB under its target window.
+    Dig hits measured -66.5 dBFS (loudest 100 ms), against ore notes at -22.
+  - Per-family factors fixed this. Hits +16 dB, breaks +10.5, tool layers +9.5 and UI clicks +18, plus fault
+    ticks, the Void sounds, the stamp, the coin sounds and the Guard save.
+  - Off-target sounds fell from 92 of 215 to 11. Each of the 11 is within about 1 dB of its window, and the
+    windows themselves are guesses.
+  - Every ordering rule holds except one Shovel hit, which sits 5.9 dB under its break instead of 6. The
+    rules: tool under hit, hit 6 dB under the lightest break, break under the ore note.
+  - *The listening pass in `PLAYTEST.md` has the final say.*
+- **`__dh.audioMix()` loads its harness on demand**: it uses a dynamic import, so the build gains a third
+  file (7.6 KB) that normal play never requests. *Nothing requires exactly two files: `tools/package.mjs`
+  counts them, but nothing asserts the count.*
+- **Performance under load (SPEC §18)**:
+  - **Builds compared:** I alternated the live build and the Phase 1 build twice at a 4× CPU throttle. The
+    machine was about 54% busy.
+  - **Game JS per frame:** the same within noise, averaging 2.77 ms before and 2.69 ms after.
+  - **Trade-off:** particle updates rose by about 0.2–0.4 ms at the 95th percentile, and the compact board
+    saved about as much DOM work.
+  - **Particle pool alone (node benchmark, unthrottled):** about 17 µs per update before and 30 µs after.
+  - *The 4 ms budget is still unproven on target hardware (DECISIONS "JS frame budget under load").*
+- **A playtest kit for the human gate**: `PLAYTEST.md` covers 5 players for 15 minutes each, an observation
+  sheet, questions, a listening-pass checklist and pass criteria. *Why: every check so far has been a
+  script.*
+
+- **Tags reach the accessible name (web-design-guidelines review)**:
+  - A Buy button's label now ends with ", Best buy" and ", New" when its card wears them (`CostButton.setTags`), and the tags come first in the tile.
+  - A visually hidden polite status says "Sold for N coins.": the sell burst and the shower are aria-hidden.
+  - A focused Buy button rises above the ribbon, so the ribbon no longer clips its focus ring.
+  - Left as nice-to-have: the board's boolean aria-expanded across three views, a few forced layouts on one Sell click, and re-measuring the bar after a touch-mode switch.
+- **The return-card keyboard e2e is load-sensitive**:
+  - In the first Phase 1 verify, `ads.spec` "keyboard: Space on a focused return-card button" timed out twice. The machine was busy with other sessions.
+  - The old commit passed it once in a worktree under the same load, and the new build then passed it twice in a row.
+  - An instrumented copy showed why it is fragile: the mock ad finishes and pays, but the press lands 0.5 s after boot under the test's fake clock, so its timers slip.
+  - Boot cost measured the same within noise for both builds: 50 ms timers late by about 36–50 ms (old) and 54–63 ms (new), with runs overlapping.
+  - *Recorded rather than "fixed" by raising the timeout; if it fails again on a quiet machine, the boot work is the suspect.*
+
+### Lane R (render)
+- **Impact effort includes walls and speed buffs**:
+  - breakS = HP × (wall ? `wallHpMult` : 1) / (digPower × `digSpeedMult`).
+  - *That is the time the player actually spent.*
+  - Void HP growth with depth is ignored.
+- **Layer heft scales the kick**:
+  - strength = effort^0.8 × heft, with heft from 0.3 in Topsoil up to 1 in Magma and the Void.
+  - *Why: the Shovel in Topsoil also takes 1 s, and a 1 s Topsoil block must not land like Magma.*
+- **The kick snaps to full, then springs back with a small overshoot**: *so the impact hold freezes the
+  camera on the hit, not at rest.*
+- **The hold scales render dt; it never stops it**:
+  - After a heavy player break, the camera and particles advance at dt × 0.04 for 40–70 ms.
+  - The simulation, clock and loop are untouched, and holds never stack.
+- **One particle pool, two meshes, premultiplied blend**:
+  - Faceted chunks, lit in the shader, for debris, coins and gems.
+  - Soft quads (dot, star or streak, no texture) for sparks, embers, dust and glows. Additive and normal
+    blending share one draw call.
+  - Debris stops at 184 of 200, so gems and sparkles always get room.
+  - *This fixes CUT_CORNERS #11.*
+- **Debris floor found once at spawn**:
+  - It looks in the predicted landing column, at most 3 cells down. Debris and coins bounce up to twice.
+  - *No per-frame world queries.*
+- **Tool-tier hit effects**:
+  - Shovel and Pickaxe: chips and dust.
+  - Drills: spark streaks.
+  - Lasers: a glowing scorch and embers. The scorch is one quad outside the pool.
+- **Ore pops**:
+  - 1–3 gems, by rarity, pop out of the block face and then home to the miner. Rare and better adds a
+    sparkle.
+  - Pulled ore (Void drift, Magnet) already drifts, so it skips the pop.
+- **The miner detects heavy breaks itself**, from the dig progress slope plus `damaged()`, because
+  characters have no bus access.
+
+### Lane U (UI)
+- **Board header cycle**: compact → full (held for the session, lawn included) → collapsed → compact. The lawn
+  keeps its two-row view so the Museum stays visible.
+- **Best buy**:
+  - `src/economy/advice.ts` ports the pacing sim's greedy score. It weighs earning-rate gain per coin (from
+    `tripRate`), plus the tool bonus, the lamp and comfort values, and situational upgrades.
+  - A green ribbon and glow mark the winner, and its tab gets a dot.
+  - It recomputes on coins, sell, purchase and hub open, never per frame. It never shows while the
+    first-purchase "Start here!" is up.
+  - *Green, so it never reads like the yellow FTUE highlight.*
+- **Upgrades appear when they matter**:
+  - Always: Backpack, Lift Speed and Lamp.
+  - Luck after two trips or 25 m. Supports at 30 m. Cooling Suit at 500 m.
+  - Night Shift once you have a pet. Pet Slots when the slots are full.
+  - Bought upgrades stay visible. A card that appears during the session is tagged "New" until the hub
+    closes.
+  - *No save fields: it is all derived from state.*
+- **Ore flies to the backpack**:
+  - Up to 12 gems fly from the broken cell to the bar segment they fill. The bar ticks up and bumps on
+    landing.
+  - Skipped in capture mode, with reduced motion, or when 12 are already in flight.
+- **The sell shower scales with the payout**:
+  - 4 + 3·log10(amount + 1) coins, up to 18, and a "+amount" burst rises from the Sell button.
+  - Pops now lift above the hub sheet while a panel is open; before, they flew under it.
+- **Haptics on touch only, never while muted**:
+  - Pulses: 12 ms for a heavy break, 20 ms for Rare ore, [30, 40, 30] for Epic+ ore, 25 ms for a sell.
+  - At least 120 ms between pulses.
+
+### Lane S (audio)
+- **The tool layer shares the hit's voice**:
+  - One gate and one priority, so the 24-voice cap behaves as before.
+  - Four families (scrape, clink, whirr, zap), with 3 baked variants each. Drill and laser tiers pitch by
+    playback rate.
+  - Only the tool in hand is baked.
+- **Break weight**: the thump's level, pitch and length follow breakS, light at 0.3 s or less and heavy at
+  1 s or more. Chain, blast and pet breaks keep their own volumes.
+- **The sell pitch follows the payout**: up to +7 semitones against the last six sells, snapped to
+  major-scale steps. A record adds a flourish on the ka-ching.
+- **A mix measurement harness**:
+  - `src/audio/dev/measure.ts` renders every sound alone through the real chain.
+  - `checkMix` checks each category's peak and loudest-100 ms windows, plus three ordering rules.
+- **A blind mix pass before measuring**:
+  - Raised: the sell, purchase, coin, find, Crystal Rain and backpack-full sounds.
+  - Lowered: the lift hum.
+  - Softened: the crystal shatter hiss.
+  - Details are in comments in `src/audio/sfx.ts`.

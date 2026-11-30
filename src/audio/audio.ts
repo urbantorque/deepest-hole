@@ -10,6 +10,12 @@
  *  - bank.ts/baked.ts pre-rendered stings and dig sounds (QA R1-11): a sound whose recipe is baked
  *                    plays as one buffer source instead of 5-100 live nodes; bakes run in idle time,
  *                    the live recipe plays until a bake is ready.
+ *  - dev/measure.ts  mix measurement (`__dh.audioMix()`), dev only, never imported by the game.
+ *
+ * Phase 1 "Feel" (Lane S): a dig hit layers the tool in hand (state.tool.tier at the hit) on the
+ * hit's own voice; a player's break weighs the time the block took (louder, lower thump when
+ * heavy); a sell is pitched by its payout against the recent sells, and a session record adds a
+ * flourish at the ka-ching.
  *
  * Mute: the in-game toggle is state.muted (saved by Lane C). CrazyGames settings.muteAudio
  * (platformMuted / onPlatformMuteChange) wins over it, the ad manager mutes only while an ad plays
@@ -22,15 +28,14 @@
  */
 import type { AudioApi } from '../core/contracts';
 import type { Ctx } from '../core/context';
-import type { GameEvents } from '../core/events';
+import type { BrokenCell, GameEvents } from '../core/events';
 import { layerOfRow } from '../core/field';
 import { SPECIAL } from '../core/ids';
 import { IDLE_AUDIO, idleMeter, idleNow } from '../render/idle';
 import { Drone } from './ambient';
 import { BAKED, BREAK_VARIANTS, HIT_VARIANTS, SELL_MAX, SELL_MIN, SHOWER_MAX, SHOWER_MIN, type BakedRef } from './baked';
 import { SoundBank, defaultOfflineFactory, type OfflineFactory } from './bank';
-import { AudioEngine, BUS, PRIO, defaultContextFactory, type ContextFactory, type Voice } from './engine';
-import { playNote, sparkle } from './instruments';
+import { AudioEngine, defaultContextFactory, type ContextFactory, type Voice } from './engine';
 import { MuteState } from './mute';
 import * as sfx from './sfx';
 import { SingingHole, newCadenceOut, newComboOut, newNoteOut, staggerSlot, type CadenceOut, type ComboOut, type NoteOut } from './singing';
@@ -161,9 +166,13 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
   // Baking (QA R1-11).
   let hitVariant = 0;
   let breakVariant = 0;
+  let toolVariant = 0;
   let prewarmLayer = -2;
+  let prewarmTool = -1;
   let idleQueued = false;
   let pumpSkip = 0;
+  // Sell pitch and session record (Phase 1 "Feel"): session memory only, never saved.
+  const sellMem = new sfx.SellMemory();
 
   function wallS(): number {
     return ctx.clock.now() / 1000;
@@ -194,8 +203,29 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
     return v;
   }
 
+  /**
+   * Layer baked part `r` onto the playing voice `v` (the dig hit's tool layer, the break's thump).
+   * True when it played; false when it is not baked yet (the bake is queued urgently and the caller
+   * adds the live part to the same voice instead).
+   */
+  function part(v: Voice, r: BakedRef, rate: number, gain: number): boolean {
+    const b = bank.get(r.key);
+    if (!b) {
+      bank.request(r.key, r.spec, true);
+      return false;
+    }
+    engine.addBuffer(v, b.buf, v.start, rate, gain);
+    return true;
+  }
+
   function want(r: BakedRef, urgent = false): void {
     bank.request(r.key, r.spec, urgent);
+  }
+
+  /** The tool in hand's layer variants, at the front of the queue (on boot and after a purchase). */
+  function prewarmToolLayer(family: number): void {
+    prewarmTool = family;
+    for (let k = sfx.TOOL_VARIANTS - 1; k >= 0; k--) want(BAKED.tool[family][k], true);
   }
 
   /** Queue the bakes the player is about to need: this layer's and the next layer's sounds. */
@@ -204,10 +234,14 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
     const first = prewarmLayer === -2;
     prewarmLayer = L;
     const next = L < 6 ? L + 1 : 6;
-    // Most frequent first: this layer's dig sounds, then the stings, then the next layer.
+    // Most frequent first: this layer's dig sounds (hits, the tool in hand, crunch, thump), then the
+    // stings, then the next layer. Urgent requests go to the front, so the last one queued leads.
+    want(BAKED.thump, true);
     for (let k = BREAK_VARIANTS - 1; k >= 0; k--) want(BAKED.brk[L][0][k], true);
+    prewarmToolLayer(sfx.toolFamily(ctx.state.tool.tier));
     for (let k = HIT_VARIANTS - 1; k >= 0; k--) want(BAKED.hit[L][k], true);
     if (first) {
+      want(BAKED.sellRecord);
       // The discovery stings any session can hit early.
       want(BAKED.find[0]);
       want(BAKED.worm);
@@ -311,32 +345,34 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
     if (!n.melodic && n.sparkle === 0) return;
     const t = n.melodic ? slot() : engine.t0();
     if (t < 0) return;
-    const v = engine.voice(BUS.music, PRIO.note, t);
-    if (!v) return;
-    if (n.melodic) playNote(engine, v, n.timbre, n.midi, t, n.velocity);
-    if (n.sparkle > 0) sparkle(engine, v, n.midi, n.sparkle, t, 0.8);
+    sfx.oreNote(engine, n, t);
   }
 
   function playCombo(c: ComboOut): void {
     if (!engine.running || engine.isMuted() || c.notes.length === 0) return;
     const t = slot();
     if (t < 0) return;
-    const v = engine.voice(BUS.music, PRIO.high, t);
-    if (!v) return;
-    if (c.chord) {
-      for (let i = 0; i < c.notes.length; i++) playNote(engine, v, c.timbre, c.notes[i], t + i * 0.035, c.velocity * (i === 0 ? 0.6 : 0.8));
-      sparkle(engine, v, c.notes[c.notes.length - 1], 6, t + 0.12, 0.9);
-    } else playNote(engine, v, c.timbre, c.notes[0], t, c.velocity);
+    sfx.comboHit(engine, c, t);
   }
 
   function playCadence(c: CadenceOut): void {
     if (!engine.running || engine.isMuted()) return;
     const t = slot();
     if (t < 0) return;
-    const v = engine.voice(BUS.music, PRIO.note, t);
-    if (!v) return;
-    playNote(engine, v, c.timbre, c.dominant, t, c.velocity * 0.75);
-    playNote(engine, v, c.timbre, c.tonic, t + 0.16, c.velocity);
+    sfx.cadence(engine, c, t);
+  }
+
+  /**
+   * Seconds a dig break took: the block's HP (layer HP, x2 for a wall) over the tool's dig power,
+   * floored at BALANCE.dig.minBreakS like the digging itself. Void depth growth is left out.
+   */
+  function breakSeconds(c: BrokenCell): number {
+    const b = ctx.balance;
+    const layer = b.layers[c.layer < 0 ? 0 : c.layer > 6 ? 6 : c.layer];
+    const hp = (layer ? layer.hp : 1) * (c.wall ? b.world.wallHpMult : 1);
+    const power = ctx.economy.digPower();
+    const s = power > 0 ? hp / power : b.dig.minBreakS;
+    return s > b.dig.minBreakS ? s : b.dig.minBreakS;
   }
 
   // ---- bus wiring (subscriptions only; other systems are touched inside handlers) ----------
@@ -349,20 +385,45 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
     const base = L && L.hp > 0 ? L.hp : 1;
     const li = p.layer < 0 ? 0 : p.layer > 6 ? 6 : p.layer;
     hitVariant = (hitVariant + 1) % HIT_VARIANTS;
+    toolVariant = (toolVariant + 1) % sfx.TOOL_VARIANTS;
+    // The tool layer follows the tool in hand at the moment of the hit (Phase 1 "Feel").
+    const tier = ctx.state.tool.tier;
     const rate = sfx.digHitRate(p.hp / base, p.progress) * sfx.jitter(engine, 0.06);
-    if (baked(BAKED.hit[li][hitVariant], 0, 1, rate) === undefined) sfx.digHit(engine, p.layer, p.hp / base, p.progress);
+    const v = baked(BAKED.hit[li][hitVariant], 0, 1, rate);
+    if (v === undefined) {
+      sfx.digHit(engine, p.layer, p.hp / base, p.progress, true, tier, toolVariant);
+      return;
+    }
+    if (!v) return;
+    const fam = sfx.toolFamily(tier);
+    const toolRate = sfx.toolRate(tier) * sfx.jitter(engine, 0.04);
+    if (!part(v, BAKED.tool[fam][toolVariant], toolRate, 1)) sfx.toolLayer(engine, v, fam, v.start, toolRate, toolVariant);
   });
 
   bus.on('block:broken', (c) => {
     if (c.cause === 'debug' || c.cause === 'wendy') return;
     singing.activity(wallS());
     if (!gate(G.brk, 0.035)) return;
-    let vol = c.cause === 'dig' ? 1 : c.cause === 'pet' ? 0.6 : c.cause === 'chain' ? 0.45 : 0.35;
+    // A player's break weighs what it took to dig (Phase 1 "Feel"); chain, blast and pet breaks
+    // keep their own volumes at the middle weight.
+    const dig = c.cause === 'dig';
+    const w = dig ? sfx.breakWeight(breakSeconds(c)) : sfx.BREAK_WEIGHT.mid;
+    let vol = dig ? sfx.breakVolume(w) : c.cause === 'pet' ? 0.6 : c.cause === 'chain' ? 0.45 : 0.35;
     if (c.special === SPECIAL.Pot || c.special === SPECIAL.Worm) vol *= 0.6;
     const li = c.layer < 0 ? 0 : c.layer > 6 ? 6 : c.layer;
     breakVariant = (breakVariant + 1) % BREAK_VARIANTS;
     const r = BAKED.brk[li][sfx.breakShatters(c.special) ? 1 : 0][breakVariant];
-    if (baked(r, 0, vol, sfx.jitter(engine, 0.08)) === undefined) sfx.blockBreak(engine, c.layer, c.special, vol);
+    const j = sfx.jitter(engine, 0.08);
+    const v = baked(r, 0, vol, j);
+    if (v === undefined) {
+      sfx.blockBreak(engine, c.layer, c.special, vol, true, w);
+      return;
+    }
+    if (!v) return;
+    // The thump rides on the crunch's voice (the voice gain is the volume); its own gain is the weight.
+    const tg = dig ? sfx.thumpGain(w) : 1;
+    const tr = sfx.thumpRate(w) * j;
+    if (!part(v, BAKED.thump, tr, tg)) sfx.breakThump(engine, v, v.start, tg, tr);
   });
 
   bus.on('ore:collected', (p) => {
@@ -382,9 +443,16 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
   });
 
   bus.on('sell', (p) => {
+    // The payout sets the pitch against the player's recent sells; a session record adds a
+    // flourish that lands with the ka-ching (Phase 1 "Feel"). Baked sells pitch by playback rate.
+    const semis = sellMem.note(p.amount);
+    const rate = Math.pow(2, semis / 12);
     const n = Math.round(p.count);
     const i = (n < SELL_MIN ? SELL_MIN : n > SELL_MAX ? SELL_MAX : n) - SELL_MIN;
-    if (baked(BAKED.sell[i], 0, 1, 1) === undefined) sfx.sell(engine, p.count);
+    if (baked(BAKED.sell[i], 0, 1, rate) === undefined) sfx.sell(engine, p.count, semis);
+    if (!sellMem.record) return;
+    const at = sfx.SELL_KACHING_S / rate;
+    if (baked(BAKED.sellRecord, at, 1, rate) === undefined) sfx.sellRecord(engine, at, semis);
   });
 
   bus.on('coins:changed', (p) => {
@@ -748,11 +816,14 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
       if (singing.poll(wallS(), cadOut)) playCadence(cadOut);
       engine.reclaim();
       drone.update(dt, droneLayer(), true);
-      // Bakes: queue the sounds of the player's layer (and the next), start them from idle time.
+      // Bakes: queue the sounds of the player's layer (and the next) and the tool in hand's layer
+      // (a purchase changes it), start them from idle time.
       if (bakeAllowed()) {
         const p = ctx.player;
         const layer = p && p.y > 0 ? layerOfRow(p.y) : 0;
         if (layer !== prewarmLayer) prewarm(layer);
+        const fam = sfx.toolFamily(ctx.state.tool.tier);
+        if (fam !== prewarmTool) prewarmToolLayer(fam);
       }
       pumpBakes();
     },

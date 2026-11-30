@@ -140,12 +140,15 @@ export function coin(e: AudioEngine, v: Voice, hz: number, t0: number, peak: num
   e.tone(v, 'sine', hz * 1.5, t0 + 0.004, 0.001, peak * 0.6, 0.1);
 }
 
-/** Warm brass-ish fanfare note (used by stings). */
+/**
+ * Warm brass-ish fanfare note (used by stings). Mix pass: 0.26 -> 0.32 (+1.8 dB). The certificate
+ * fanfare landed level with a single ore note; it should clearly top them.
+ */
 export function horn(e: AudioEngine, v: Voice, midi: number, t0: number, vel: number, holdS: number): void {
   const hz = midiHz(midi);
   const a = vel * loudness(hz);
   const g = e.gain(out(v), 0);
-  const end = swell(g.gain, t0, 0.03, 0.26 * a, holdS, 0.45);
+  const end = swell(g.gain, t0, 0.03, 0.32 * a, holdS, 0.45);
   const lp = e.filter('lowpass', hz * 1.5, 1, g);
   lp.frequency.setValueAtTime(clampHz(hz * 1.5), t0);
   lp.frequency.linearRampToValueAtTime(clampHz(Math.min(hz * 6, 5000)), t0 + 0.05);

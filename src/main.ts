@@ -523,6 +523,20 @@ function installDebugHooks(ctx: Ctx, loop: FixedLoop, probe: PerfProbe, requestS
     clearNews() {
       (ctx.ui as { internals?: { clearNews?: () => void } }).internals?.clearNews?.();
     },
+    /**
+     * Roadmap Phase 1 (PLAYTEST.md listening pass): render every sound alone through the live mix
+     * chain (nothing plays) and report peak/loudness against src/audio/dev/measure.ts MIX_TARGETS.
+     * Dynamic import: the harness is its own chunk and never loads in normal play.
+     */
+    async audioMix() {
+      const m = await import('./audio/dev/measure');
+      const rows = await m.measureMix();
+      const off = m.checkMix(rows);
+      console.table(rows);
+      console.table(off.map((r) => ({ name: r.name, problem: r.problem })));
+      console.info(`[audio] ${rows.length} sounds, ${off.length} off target, ${(m.bakedBytes(rows) / 1048576).toFixed(2)} MB if every recipe were baked`);
+      return { rows, off };
+    },
   };
   (window as unknown as { __dh: typeof dh }).__dh = dh;
 }

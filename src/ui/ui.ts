@@ -19,7 +19,7 @@
  */
 import type { Ctx } from '../core/context';
 import type { UiApi } from '../core/contracts';
-import { LAYER_KEYS, RARITY_KEYS, type PanelId, type RewardedPlacement } from '../core/ids';
+import { LAYER_KEYS, RARITY, RARITY_KEYS, type PanelId, type RewardedPlacement } from '../core/ids';
 import { emptyCell } from '../core/contracts';
 import { SPAWN_X, SURFACE_LAYOUT, isDiggable } from '../core/field';
 import { UI_BOARD, UI_BUBBLE, UI_CARDS, UI_FOCUS, UI_HINTS, UI_HUD, UI_PANELS, UI_POPS, UI_TOASTS, uiParts } from '../core/loop';
@@ -27,12 +27,14 @@ import { FOSSIL_SETS } from '../content/fossils';
 import { Board } from './board';
 import { InspectorBubble } from './bubble';
 import { Vis, add, button, h, setInputLock, testid } from './dom';
+import { HAPTIC_EPIC, HAPTIC_HEAVY_BREAK, HAPTIC_RARE, HAPTIC_SELL, HEAVY_BREAK_S, Haptics, type VibrateTarget } from './haptics';
 import { HintViews } from './hints';
 import { Hub, type TabId } from './hub';
 import { Hud } from './hud';
 import { has, t } from './i18n';
 import { displayName, fillLeftovers, fmtClock, fmtCoins, tf, type Kit, type Params, type Tone } from './kit';
 import { GradeFlow, OVERTAKE_PASS, OVERTAKE_PASSED_BY, OvertakeBatch, PanelStack, RecordBanner, Throttle, groupInt } from './logic/core';
+import { SOLD_FLAG, soldOnce } from './logic/disclosure';
 import { Ftue, HintBook, type FtueInput } from './logic/ftue';
 import { CaveInPanel } from './panels/caveIn';
 import { Cards } from './panels/cards';
@@ -89,7 +91,7 @@ const STAMP_SKIP_AFTER_S = 0.5;
 /** After Gerald's reveal hold, the "wake Gerald" toast waits this long more (the certificate card goes first, QA R3-28). */
 const GERALD_TOAST_AFTER_S = 2;
 /** state.hints flag set on the first real sale ('sell' with coins): gates the sideways hint (QA R2-01). */
-export const SOLD_FLAG = 'ftue.sold';
+export { SOLD_FLAG };
 /** World height (units above the grass) of the Inspector's head: the anchored surface bubble's bottom. */
 const INSPECTOR_HEAD_Y = 1.15;
 
@@ -122,6 +124,15 @@ export function createUi(ctx: Ctx): UiImpl {
   let shortScreen = false;
   let narrowScreen = false;
   let screenW = 1280;
+  let screenH = 720;
+  /** prefers-reduced-motion: reduce (read at init and on change): no flying ore gems. */
+  let reducedMotion = false;
+  /** Where the next ore gem lands (reused; Hud.gemTarget fills it from its cached bar rect). */
+  const gemPt = { x: 0, y: 0 };
+  /** The last 'block:hit' cell and its HP: a dig break of that cell knows how heavy it was. */
+  let hitX = -1;
+  let hitY = -1;
+  let hitHp = 0;
   /** A full panel (or the blocking return card) was up last frame: toasts clear when one opens. */
   let wasFullUp = false;
   /**
@@ -196,6 +207,41 @@ export function createUi(ctx: Ctx): UiImpl {
   /** An ad is pending or playing (QA R2-06): our own flag and the ads module's, either one. */
   function adIsBusy(): boolean {
     return adBusy || !!(ctx.ads && ctx.ads.busy);
+  }
+
+  /** Muted by any source the sound toggle shows (in-game toggle, audio, CrazyGames muteAudio). Read only. */
+  function soundMuted(): boolean {
+    let platformMuted = false;
+    try {
+      platformMuted = !!ctx.platform && ctx.platform.platformMuted();
+    } catch {
+      platformMuted = false;
+    }
+    return !!(ctx.audio && ctx.audio.muted) || ctx.state.muted || platformMuted;
+  }
+
+  /**
+   * Phase 1 haptics (haptics.ts): touch controls on and sound not muted. The navigator is looked up
+   * per pulse (a handful per second at most), so a test document without one is simply skipped.
+   */
+  const haptics = new Haptics(
+    () => {
+      const win = v ? (v.root.ownerDocument.defaultView as (Window & { navigator?: VibrateTarget }) | null) : null;
+      return win ? win.navigator : null;
+    },
+    () => touchMode && !soundMuted(),
+    () => uiTime * 1000,
+  );
+
+  /**
+   * Phase 1: a collected ore flies as a gem from its block to the backpack bar, which counts it on
+   * arrival. Skipped in capture mode, with reduced motion, off screen or with GEM_POOL in flight:
+   * the bar then shows the ore at once, as before.
+   */
+  function launchGem(x: number, y: number, rarity: number): void {
+    if (!v || capture || reducedMotion) return;
+    v.hud.gemTarget(ctx.state.backpack.count, ctx.economy.backpackCapacity(), screenW, screenH, gemPt);
+    if (v.pops.flyGem(x, y, rarity, gemPt.x, gemPt.y)) v.hud.gemLaunched(rarity);
   }
 
   // ---- panels -----------------------------------------------------------------------------
@@ -320,7 +366,10 @@ export function createUi(ctx: Ctx): UiImpl {
    */
   const coinPt = { x: 40, y: 90 };
   function refreshCoinTarget(): void {
-    if (v) v.hud.coinTarget(coinPt);
+    if (!v) return;
+    v.hud.coinTarget(coinPt);
+    // The backpack bar too (the ore gems' target), on the same occasions (Phase 1).
+    v.hud.measurePack();
   }
   function coinTarget(): { x: number; y: number } {
     return coinPt;
@@ -359,6 +408,13 @@ export function createUi(ctx: Ctx): UiImpl {
   }
 
   // ---- helpers ----------------------------------------------------------------------------
+
+  /** A block's HP from the layer table (wall cells are tougher), when no 'block:hit' carried it. */
+  function layerHp(layer: number, wall: boolean): number {
+    const l = ctx.balance.layers[layer];
+    const hp = l ? l.hp : 1;
+    return wall ? hp * ctx.balance.world.wallHpMult : hp;
+  }
 
   /** Lowest ore rarity that toasts in this layer (BALANCE.rarity.toastMinByLayer, QA R3-31). */
   function oreToastMin(layer: number): number {
@@ -412,7 +468,7 @@ export function createUi(ctx: Ctx): UiImpl {
     probe.backpackFull = cap > 0 && st.backpack.count >= cap;
     // QA R1-02, R2-01: the sideways tip waits for a real sale, not just any coins (the first
     // overtake bonus pays +5 at about 0:08). 'insp.firstSell' is the older saves' sale flag.
-    probe.soldOnce = st.hints[SOLD_FLAG] === true || st.hints['insp.firstSell'] === true;
+    probe.soldOnce = soldOnce(st);
     probe.cinematic = cinematic;
     // QA R3-01 (EARLY-D): a miner who stepped off the spawn column above the side band before the
     // first sale has his starter ore beside him (column 25), so the tip may point him back at it.
@@ -432,6 +488,7 @@ export function createUi(ctx: Ctx): UiImpl {
     shortScreen = hgt < 560;
     narrowScreen = w < 720;
     screenW = w;
+    screenH = hgt;
     root.classList.toggle('is-short', shortScreen);
     root.classList.toggle('is-narrow', narrowScreen);
   }
@@ -487,6 +544,7 @@ export function createUi(ctx: Ctx): UiImpl {
     // The first real sale unlocks the sideways hint (QA R2-01); saved with the other hint flags.
     bus.on('sell', (p) => {
       if (p.amount > 0) ctx.state.hints[SOLD_FLAG] = true;
+      if (p.amount > 0) haptics.pulse(HAPTIC_SELL);
     });
 
     bus.on('grade:stamped', (p) => {
@@ -536,6 +594,9 @@ export function createUi(ctx: Ctx): UiImpl {
     bus.on('ore:collected', (p) => {
       if (!v) return;
       v.pops.queueOre(p.x, p.y, p.rarity, p.mutation, p.goldRush, p.value, p.lucky === true);
+      launchGem(p.x, p.y, p.rarity);
+      if (p.rarity >= RARITY.Epic) haptics.pulse(HAPTIC_EPIC);
+      else if (p.rarity === RARITY.Rare) haptics.pulse(HAPTIC_RARE);
       // The toast bar rises with depth (QA R3-31): its lowest tier at most once per gap, rarer always.
       const min = oreToastMin(p.layer);
       if (p.rarity >= min && (p.rarity > min || uiTime - lastEpicToast > EPIC_TOAST_GAP_S)) {
@@ -546,7 +607,12 @@ export function createUi(ctx: Ctx): UiImpl {
     bus.on('block:broken', (p) => {
       if (!v) return;
       v.pops.noteSource(p.x, p.y, p.ore);
-      if (p.cause === 'dig') ftue.onDig(p.y === ctx.player.y && p.x !== ctx.player.x);
+      if (p.cause !== 'dig') return;
+      ftue.onDig(p.y === ctx.player.y && p.x !== ctx.player.x);
+      // A heavy break (Phase 1 haptics): the block's HP at today's dig power took >= HEAVY_BREAK_S.
+      // The HP comes from the last 'block:hit' on this cell, else from the layer table.
+      const hp = p.x === hitX && p.y === hitY && hitHp > 0 ? hitHp : layerHp(p.layer, p.wall);
+      if (hp / Math.max(1e-6, ctx.economy.digPower()) >= HEAVY_BREAK_S) haptics.pulse(HAPTIC_HEAVY_BREAK);
     });
     bus.on('ore:pulled', (p) => {
       if (v) v.pops.noteSource(p.x, p.y, p.rarity);
@@ -612,7 +678,10 @@ export function createUi(ctx: Ctx): UiImpl {
       // A short blocking dialog now (QA R2-11): it takes focus like the other panels.
       if (v.returnCard.blocking) focusDialog(v.returnCard.el);
     });
-    bus.on('block:hit', () => {
+    bus.on('block:hit', (p) => {
+      hitX = p.x;
+      hitY = p.y;
+      hitHp = p.hp;
       if (v && v.returnCard.active) v.returnCard.onDig();
     });
 
@@ -651,6 +720,8 @@ export function createUi(ctx: Ctx): UiImpl {
       const crew = displayName(ctx.rivals.nameOf(p.crewId));
       if (p.byPlayer) overtakes.onPass(crew, p.bonus);
       else overtakes.onPassedBy(crew);
+      // Underground, a rival passing you opens the compact board to the whole race for a moment.
+      if (v) v.board.onOvertake(p.byPlayer);
     });
     bus.on('event:start', (p) => {
       // "HERE COMES WENDY" shows when her pass starts, not at the slot start (QA R3-05).
@@ -730,8 +801,10 @@ export function createUi(ctx: Ctx): UiImpl {
     }
     v.hud.update10();
     uiParts.mark(UI_HUD);
-    // On the lawn the board shrinks to your row and your nemesis, so the Museum shows (QA R2-31).
-    v.board.setCompact(ctx.player.atSurface && ctx.player.lift.state === 'none' && !cinematic);
+    // On the lawn the board shrinks to your row and your nemesis, so the Museum shows (QA R2-31);
+    // underground to the crews just above and below you (Phase 1), full for a moment on overtakes.
+    v.board.setScene(ctx.player.atSurface && ctx.player.lift.state === 'none' && !cinematic ? 'lawn' : 'dig');
+    v.board.tick(dt);
     v.board.update();
     uiParts.mark(UI_BOARD);
     v.ride.update10();
@@ -759,6 +832,8 @@ export function createUi(ctx: Ctx): UiImpl {
       // Build order = paint order inside each z-layer.
       parts.pops = new Popups(ctx, doc, root, ctx.balance.perf.maxPopups);
       parts.hud = new Hud(kit, root, { openShop: () => openHub(), hubOpen: () => panels.isOpen('hub') });
+      // An ore gem reached the backpack bar: the bar counts it and bumps (Phase 1).
+      parts.pops.onGemLanded = (rarity) => parts.hud.gemLanded(rarity);
       parts.board = new Board(ctx, doc, parts.hud.left, isTouch() && (doc.defaultView?.innerHeight ?? 720) < 520, kit.unlock);
       parts.mech = new MechHint(doc);
       parts.ride = new RideOverlay(kit);
@@ -782,7 +857,14 @@ export function createUi(ctx: Ctx): UiImpl {
       parts.hints = new HintViews(ctx, doc, root, parts.hud.liftWrap, ftue, () => touchMode);
       parts.touch.floatBtn.appendChild(parts.hints.floatEl);
       parts.stamp = new GradeStamp(doc, root);
-      parts.hub = new Hub(kit, { close: closeHub, coinCount: parts.hud.coinCount, ftue, pops: parts.pops });
+      parts.hub = new Hub(kit, {
+        close: closeHub,
+        coinCount: parts.hud.coinCount,
+        ftue,
+        pops: parts.pops,
+        // "Start here!" is up, or will be on this visit (the first hub visit claims it at the next tick).
+        pickaxeHint: () => ftue.isActive('pickaxe') || !book.seen('pickaxe'),
+      });
       parts.cavein = new CaveInPanel(kit);
       parts.hatch = new HatchOverlay(
         kit,
@@ -849,6 +931,17 @@ export function createUi(ctx: Ctx): UiImpl {
           if (v) applyScreenClasses(v.root);
           refreshCoinTarget();
         });
+        // Reduced motion: no flying ore gems (the CSS also hides them); follows the OS setting live.
+        const mm = (win as Window & { matchMedia?: (q: string) => MediaQueryList }).matchMedia;
+        if (typeof mm === 'function') {
+          try {
+            const mq = mm.call(win, '(prefers-reduced-motion: reduce)');
+            reducedMotion = !!mq.matches;
+            if (typeof mq.addEventListener === 'function') mq.addEventListener('change', (e) => void (reducedMotion = e.matches));
+          } catch {
+            reducedMotion = false;
+          }
+        }
         // Fonts and the first layout settle after boot: read the coin counter once more then
         // (timers and resize run outside the frame loop; QA R2-27).
         if (typeof win.setTimeout === 'function') win.setTimeout(refreshCoinTarget, 600);
@@ -924,6 +1017,7 @@ export function createUi(ctx: Ctx): UiImpl {
       }
       uiParts.mark(UI_PANELS);
       v.pops.flush();
+      v.pops.updateGems(d);
       uiParts.mark(UI_POPS);
       if (readyFallback > 0 && !ctx.ads.busy) {
         readyFallback -= d;

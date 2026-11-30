@@ -4,10 +4,19 @@
  * avatar (or "You"), crew badges so rivals read as computer crews (never "online"), a nemesis
  * marker, animated row swaps (rows slide via a CSS transform on --i), record depth and rebirths.
  * Collapsible (collapsed by default on short touch screens).
- * Compact at the surface (QA R2-31: at 1280x720 the full board hid the Museum and its plinths):
- * on the lawn it shows only your row and your nemesis (or the crew just ahead or behind), with
- * their real ranks; underground the whole race is back. Pressing the header while compact (or
- * collapsed) shows the full board until you leave the lawn; pressing it again collapses it.
+ *
+ * Compact by default, everywhere:
+ *  - On the lawn (QA R2-31: at 1280x720 the full board hid the Museum and its plinths): your row
+ *    and your nemesis (or the crew just ahead or behind), with their real ranks.
+ *  - Underground (ROADMAP Phase 1: the full board covered a fifth of the width and a third of the
+ *    height while digging): three rows with their real ranks, the crew just above you, you, and
+ *    the crew just below (two rows when you lead or trail).
+ *  - A rival passing you underground shows the full board for OVERTAKE_FULL_S, then it compacts
+ *    again; the rows slide between their compact and real places. Your own passes do not open it:
+ *    the crew you just passed is already the row below you, and early on you pass a crew every few
+ *    seconds, so opening on those kept the board full (lead browser check, Phase 1).
+ * Pressing the header cycles compact -> full -> collapsed -> compact. "Full" holds for the rest of
+ * the session, lawn included (the player asked for the whole race); collapsing returns to compact.
  * Built once: 8 row nodes keyed by row id; updates at the HUD rate write only what changed.
  */
 import type { Ctx } from '../core/context';
@@ -20,6 +29,13 @@ import { groupInt } from './logic/core';
 import { displayName, fmtDepth } from './kit';
 
 const ROWS = 8;
+/** Seconds the full board shows after an overtake underground (ROADMAP Phase 1: "about 4 s"). */
+export const OVERTAKE_FULL_S = 4;
+
+/** Where the miner is (ui.ts sets it at the HUD rate): the lawn or anywhere else (digging, riding). */
+export type BoardScene = 'lawn' | 'dig';
+/** What the board shows right now. */
+export type BoardView = 'full' | 'lawn' | 'dig';
 
 interface RowNode {
   el: HTMLElement;
@@ -60,10 +76,12 @@ export class Board {
   private readonly rebTxt: TextSlot;
   private readonly badgeOf = new Map<string, string>();
   private collapsed = false;
-  /** Surface mode: only your row and the nemesis (set by ui.ts each HUD tick). */
-  private compact = false;
-  /** The player opened the full board on the lawn (until compact mode ends). */
-  private expandedHere = false;
+  /** Lawn or underground (set by ui.ts each HUD tick). */
+  private scene: BoardScene = 'lawn';
+  /** The player pressed the header to the full board: it stays full for the session. */
+  private pinnedFull = false;
+  /** Seconds left of the full board after an overtake underground. */
+  private burstLeft = 0;
   private readonly compactFlag: Flag;
   private readonly rowsN: VarSlot;
   /** Row index (into rows()) shown in compact mode, by rank order; reused. */
@@ -105,11 +123,18 @@ export class Board {
     add(head, chev, title, rank);
     head.addEventListener('click', (ev: Event) => {
       unlock();
+      // compact -> full (for the session) -> collapsed -> compact. A full board that is only the
+      // overtake burst counts as compact: the press keeps it full.
       if (this.collapsed) {
+        this.pinnedFull = false;
         this.setCollapsed(false);
-        if (this.compact) this.expandedHere = true; // asked to see the board: all of it
-      } else if (this.compact && !this.expandedHere) this.expandedHere = true;
-      else this.setCollapsed(true);
+      } else if (!this.pinnedFull) {
+        this.pinnedFull = true;
+        this.burstLeft = 0;
+      } else {
+        this.pinnedFull = false;
+        this.setCollapsed(true);
+      }
       this.update();
       if ((ev as MouseEvent).detail > 0 && typeof head.blur === 'function') head.blur();
     });
@@ -183,15 +208,36 @@ export class Board {
     this.setCollapsed(collapsedByDefault);
   }
 
-  /** Surface mode on or off (ui.ts, HUD rate). Leaving the lawn forgets a manual expand. */
-  setCompact(on: boolean): void {
-    if (!on) this.expandedHere = false;
-    this.compact = on;
+  /** Lawn or underground (ui.ts, HUD rate). Back on the lawn, an overtake burst ends. */
+  setScene(scene: BoardScene): void {
+    if (scene === 'lawn') this.burstLeft = 0;
+    this.scene = scene;
+  }
+
+  /** HUD-rate timer step (seconds since the last pass). */
+  tick(dt: number): void {
+    if (this.burstLeft > 0) this.burstLeft = Math.max(0, this.burstLeft - (dt > 0 ? dt : 0));
+  }
+
+  /** 'rival:overtake': underground, a rival passing you shows the full race for a moment. */
+  onOvertake(byPlayer: boolean): void {
+    if (this.scene === 'dig' && !byPlayer) this.burstLeft = OVERTAKE_FULL_S;
+  }
+
+  /** What the board shows (collapsed or not): the full race, the lawn pair or the dig trio. */
+  get view(): BoardView {
+    if (this.pinnedFull) return 'full';
+    if (this.scene === 'lawn') return 'lawn';
+    return this.burstLeft > 0 ? 'full' : 'dig';
   }
 
   /** Compact rows are showing right now (tests). */
   get isCompact(): boolean {
-    return this.compact && !this.expandedHere;
+    return this.view !== 'full';
+  }
+
+  get isCollapsed(): boolean {
+    return this.collapsed;
   }
 
   setCollapsed(on: boolean): void {
@@ -203,11 +249,11 @@ export class Board {
   private ariaExpanded = '';
 
   /**
-   * aria-expanded is "true" only while the full board shows: collapsed and the 2-row compact lawn
-   * view both read as "false", so the press from compact to full is announced (lead review).
+   * aria-expanded is "true" only while the full board shows: collapsed and the compact lawn and
+   * dig views read as "false", so the press from compact to full is announced (lead review).
    */
   private syncExpanded(): void {
-    const v = !this.collapsed && !(this.compact && !this.expandedHere) ? 'true' : 'false';
+    const v = !this.collapsed && this.view === 'full' ? 'true' : 'false';
     if (!this.head || v === this.ariaExpanded) return;
     this.ariaExpanded = v;
     this.head.setAttribute('aria-expanded', v);
@@ -246,8 +292,8 @@ export class Board {
       this.order[j] = i;
     }
     for (let i = 0; i < ROWS; i++) this.placed[i] = false;
-    // Compact (lawn): your row plus the nemesis, or the crew just ahead (just behind when you lead).
-    const compact = this.compact && !this.expandedHere;
+    const view = this.view;
+    const compact = view !== 'full';
     this.compactFlag.set(compact);
     this.syncExpanded();
     let shown = n;
@@ -259,11 +305,22 @@ export class Board {
         if (row.isPlayer) pr = r;
         else if (row.isNemesis && nr < 0) nr = r;
       }
-      const other = nr >= 0 ? nr : pr > 0 ? pr - 1 : pr + 1 < n ? pr + 1 : -1;
       shown = 0;
-      for (let r = 0; r < n; r++) {
-        this.show[r] = pr < 0 || r === pr || r === other;
-        if (this.show[r]) shown++;
+      if (view === 'lawn') {
+        // Lawn: your row plus the nemesis, or the crew just ahead (just behind when you lead).
+        const other = nr >= 0 ? nr : pr > 0 ? pr - 1 : pr + 1 < n ? pr + 1 : -1;
+        for (let r = 0; r < n; r++) {
+          this.show[r] = pr < 0 || r === pr || r === other;
+          if (this.show[r]) shown++;
+        }
+      } else {
+        // Digging: the crew just above you, you, the crew just below (no player row: the top 3).
+        const lo = pr < 0 ? 0 : pr - 1;
+        const hi = pr < 0 ? 2 : pr + 1;
+        for (let r = 0; r < n; r++) {
+          this.show[r] = r >= lo && r <= hi;
+          if (this.show[r]) shown++;
+        }
       }
     }
     this.rowsN.set(compact ? Math.max(1, shown) : ROWS);

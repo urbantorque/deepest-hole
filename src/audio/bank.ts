@@ -85,6 +85,8 @@ export class SoundBank {
   constructor(
     private readonly factory: OfflineFactory | null,
     readonly sampleRate = BANK_RATE,
+    /** Memory cap (the game uses BANK_MAX_BYTES; the mix measurement renders everything). */
+    private readonly maxBytes = BANK_MAX_BYTES,
   ) {}
 
   /** Baking is possible here (OfflineAudioContext exists). */
@@ -112,7 +114,7 @@ export class SoundBank {
    * layer's dig sounds). No-op when already known, disabled, or over the memory cap.
    */
   request(key: string, spec: BakeSpec, urgent = false): void {
-    if (!this.factory || this.status.has(key) || this.bytes >= BANK_MAX_BYTES) return;
+    if (!this.factory || this.status.has(key) || this.bytes >= this.maxBytes) return;
     this.status.set(key, QUEUED);
     const job: Job = { key, spec };
     if (urgent && this.head > 0) this.queue[--this.head] = job;
@@ -128,19 +130,36 @@ export class SoundBank {
       this.queue.length = 0;
       this.head = 0;
     }
+    if (!this.factory) return false;
+    void this.run(job.key, job.spec);
+    return true;
+  }
+
+  /**
+   * Render one recipe now, outside the queue and the idle scheduling (the mix measurement in
+   * src/audio/dev/measure.ts; the game only uses request() + pump()). Resolves with the stored
+   * sound, or null when it failed.
+   */
+  bakeNow(key: string, spec: BakeSpec): Promise<BakedSound | null> {
+    const ready = this.sounds.get(key);
+    if (ready) return Promise.resolve(ready);
+    this.status.set(key, QUEUED);
+    return this.run(key, spec).then(() => this.sounds.get(key) ?? null);
+  }
+
+  /** Build the recipe on the offline engine and start the render; resolves once it is stored or failed. */
+  private run(key: string, spec: BakeSpec): Promise<void> {
     const factory = this.factory;
-    if (!factory) return false;
-    const key = job.key;
-    const len = Math.max(1, Math.ceil(job.spec.durS * this.sampleRate));
+    const len = Math.max(1, Math.ceil(spec.durS * this.sampleRate));
     let off: OfflineAudioContext | null = null;
     try {
-      off = factory(1, len, this.sampleRate);
+      off = factory ? factory(1, len, this.sampleRate) : null;
     } catch {
       off = null;
     }
     if (!off) {
       this.fail(key);
-      return true;
+      return Promise.resolve();
     }
     const ctx = off;
     try {
@@ -150,10 +169,10 @@ export class SoundBank {
         this.white = nb.white;
         this.brown = nb.brown;
       }
-      const v = job.spec.render(this.oe);
+      const v = spec.render(this.oe);
       if (!v) {
         this.fail(key);
-        return true;
+        return Promise.resolve();
       }
       this.status.set(key, RENDERING);
       this.started++;
@@ -164,14 +183,19 @@ export class SoundBank {
         else this.fail(key);
       };
       const p = ctx.startRendering() as Promise<AudioBuffer> | undefined;
-      if (p && typeof p.then === 'function') p.then(done, () => this.fail(key));
-      else (ctx as unknown as { oncomplete: ((ev: { renderedBuffer: AudioBuffer }) => void) | null }).oncomplete = (ev) => done(ev.renderedBuffer);
+      if (p && typeof p.then === 'function') return p.then(done, () => this.fail(key));
+      return new Promise<void>((resolve) => {
+        (ctx as unknown as { oncomplete: ((ev: { renderedBuffer: AudioBuffer }) => void) | null }).oncomplete = (ev) => {
+          done(ev.renderedBuffer);
+          resolve();
+        };
+      });
     } catch {
       this.fail(key);
+      return Promise.resolve();
     } finally {
       this.oe.unbindOffline();
     }
-    return true;
   }
 
   private fail(key: string): void {

@@ -151,7 +151,7 @@ describe('Lane D: HUD controls', () => {
       { id: 1, name: 'crew.graniteGang', avatarUrl: null, depth: 12, isPlayer: false, isNemesis: false, color: 0xf07b4f, lane: 4, rebirths: 0 },
     ];
     const h = harness({ configure: (ctx) => void (ctx.rivals.rows = () => rows) });
-    h.ctx.player.teleport(25, 30); // underground: the whole race shows (the lawn shows a compact board)
+    h.ctx.player.teleport(25, 30); // underground, #2 of 3: the compact trio (above, you, below) is the whole race
     h.frames(0.2);
     const board = h.tid('board')!;
     const shown = allByClass(board, 'dh-brow').filter((r) => isShown(r));
@@ -195,13 +195,15 @@ describe('Lane D: HUD controls', () => {
     expect(you.style.getPropertyValue('--i')).toBe('1');
     expect(you.textContent).toContain('3'); // real rank: #3 of 4
     expect(board.textContent).toContain('#3/4');
-    // Underground, the whole race is back.
+    // Underground (Phase 1): compact too, the crews just above and below you (Mole above, Rock
+    // Bottom below), with real ranks; Granite Gang at #1 is not shown.
     h.ctx.player.teleport(25, 30);
     h.frames(0.2);
-    expect(board.classList.contains('is-compact')).toBe(false);
-    expect(shown().length).toBe(4);
-    expect(rowsEl.style.getPropertyValue('--n')).toBe('8');
-    // On the lawn again, the header opens the full board until you leave; the next press collapses it.
+    expect(board.classList.contains('is-compact')).toBe(true);
+    expect(shown().length).toBe(3);
+    expect(rowsEl.style.getPropertyValue('--n')).toBe('3');
+    expect(shown().some((r) => r.textContent.includes('Granite Gang'))).toBe(false);
+    // On the lawn again; the header opens the full board (for the session); the next press collapses it.
     h.ctx.player.teleport(25, -1);
     h.frames(0.2);
     expect(shown().length).toBe(2);

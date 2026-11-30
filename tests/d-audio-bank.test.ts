@@ -160,12 +160,17 @@ describe('Phase 4 perf: baked sounds (SoundBank)', () => {
     r.step(1 / 60);
     await r.bakeAll();
     for (let k = 0; k < 3; k++) expect(r.audio.bank.get(BAKED.hit[0][k].key), BAKED.hit[0][k].key).not.toBeNull();
+    for (let k = 0; k < 3; k++) expect(r.audio.bank.get(BAKED.tool[0][k].key), BAKED.tool[0][k].key).not.toBeNull();
+    expect(r.audio.bank.get(BAKED.thump.key)).not.toBeNull();
     const srcBefore = r.fake.count('bufferSource');
+    // Phase 1 "Feel": the hit and the Shovel's tool layer, two sources on ONE voice.
     const n = nodesFor(r.fake, () => r.ctx.bus.emit('block:hit', { x: 25, y: 3, layer: 0, progress: 1, hp: 1 }));
-    expect(n).toBe(2);
-    expect(r.fake.count('bufferSource')).toBe(srcBefore + 1);
+    expect(n).toBe(3);
+    expect(r.fake.count('bufferSource')).toBe(srcBefore + 2);
+    expect(r.audio.engine.playing()).toBe(1);
     r.step(0.2);
-    // A pet break (volume 0.6) of a plain block: one source, voice gain 0.6.
+    // A pet break (volume 0.6) of a plain block: the crunch and the thump (at its baked level, no
+    // extra gain node) on one voice whose gain is 0.6.
     let gain = -1;
     const created: unknown[] = [];
     const origGain = r.fake.createGain.bind(r.fake);
@@ -179,7 +184,8 @@ describe('Phase 4 perf: baked sounds (SoundBank)', () => {
         x: 25, y: 3, layer: 0, wall: false, special: SPECIAL.None, ore: -1, crystalColor: -1, faultId: -1, findId: -1, fossilSet: -1, fossilPiece: -1, roomId: -1, cause: 'pet',
       }),
     );
-    expect(b).toBe(2);
+    expect(b).toBe(3);
+    expect(created.length).toBe(1);
     gain = (created[0] as { gain: { value: number } }).gain.value;
     expect(gain).toBeCloseTo(0.6, 5);
   });
@@ -197,9 +203,12 @@ describe('Phase 4 perf: baked sounds (SoundBank)', () => {
     };
     r.ctx.bus.emit('block:hit', { x: 25, y: 3, layer: 0, progress: 1, hp: 4 });
     const want = sfx.digHitRate(4, 1);
-    expect(sources.length).toBe(1);
+    // The layer hit first, then the tool layer (Shovel: rate 1 within its 4% jitter).
+    expect(sources.length).toBe(2);
     expect(sources[0].playbackRate.value).toBeGreaterThan(want * 0.93);
     expect(sources[0].playbackRate.value).toBeLessThan(want * 1.07);
+    expect(sources[1].playbackRate.value).toBeGreaterThan(0.95);
+    expect(sources[1].playbackRate.value).toBeLessThan(1.05);
   });
 
   it("Gerald's knock strength becomes the baked voice's gain", async () => {

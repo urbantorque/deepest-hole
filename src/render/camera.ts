@@ -2,11 +2,13 @@
  * Lane A render: camera rig (SPEC §2 view). PerspectiveCamera FOV 35, ~8 degree downward tilt,
  * follows the player with frame-rate independent smoothing and a small downward look-ahead.
  * ~22 columns visible at 16:9 (never fewer than 14 on narrow/portrait screens). Zooms out a little
- * at the surface to frame the lawn and lift towers; temporary focus() pans; shake; capture hero shot.
+ * at the surface to frame the lawn and lift towers; temporary focus() pans; shake; directional
+ * impact kick on dig breaks (kick(), scaled by effort in renderer.ts); capture hero shot.
  */
 import { PerspectiveCamera } from 'three';
 import { BALANCE } from '../config/balance';
 import { SPAWN_X } from '../core/field';
+import { kickEnvelope } from './juice';
 
 const DEG = Math.PI / 180;
 /** Fewest columns we ever show (portrait phones). */
@@ -80,6 +82,13 @@ export class CameraRig {
   private shakeAmp = 0;
   private shakeLeft = 0;
   private shakeDur = 0;
+  /** Directional impact kick (dig breaks): direction x amplitude, time and duration. */
+  private kickX = 0;
+  private kickY = 0;
+  private kickT = 0;
+  private kickDur = 0;
+  /** Current kick offset (world units; tests and the perf probe read it). */
+  readonly kickOffset = { x: 0, y: 0 };
   /** Continuous shake floor (rumble warning). */
   shakeHold = 0;
   private focusX = 0;
@@ -163,6 +172,31 @@ export class CameraRig {
       this.shakeDur = durationS;
       this.shakeLeft = durationS;
     }
+  }
+
+  /**
+   * Short directional kick (a dig break): the camera snaps `amp` along (dirX, dirY), springs back
+   * through rest with a small overshoot over `durS` (kickEnvelope). The stronger of the current and
+   * the new kick wins. Advances with the rig's dt, so the impact hold freezes it on the hit.
+   */
+  kick(dirX: number, dirY: number, amp: number, durS: number): void {
+    if (!(amp > 0) || !(durS > 0)) return;
+    const cur = this.kickDur > 0 && this.kickT < this.kickDur ? Math.hypot(this.kickX, this.kickY) * Math.abs(kickEnvelope(this.kickT / this.kickDur)) : 0;
+    if (amp < cur) return;
+    this.kickX = dirX * amp;
+    this.kickY = dirY * amp;
+    this.kickT = 0;
+    this.kickDur = durS;
+  }
+
+  /** Drop any running shake and kick (world reset). */
+  calm(): void {
+    this.shakeLeft = 0;
+    this.shakeDur = 0;
+    this.kickDur = 0;
+    this.kickT = 0;
+    this.kickOffset.x = 0;
+    this.kickOffset.y = 0;
   }
 
   focus(wx: number, wy: number, holdS: number, zoom = 1): void {
@@ -262,6 +296,22 @@ export class CameraRig {
       sx = (Math.sin(t * 61.3) * 0.6 + Math.sin(t * 37.7 + 1.3) * 0.4) * amp;
       sy = (Math.sin(t * 53.1 + 2.1) * 0.6 + Math.sin(t * 29.3 + 0.7) * 0.4) * amp;
     }
+    // Impact kick (directional, eased by the rig dt so the impact hold freezes it on the hit).
+    let kx = 0;
+    let ky = 0;
+    if (this.kickDur > 0) {
+      this.kickT += dt;
+      if (this.kickT >= this.kickDur) this.kickDur = 0;
+      else if (!this.capture) {
+        const e = kickEnvelope(this.kickT / this.kickDur);
+        kx = this.kickX * e;
+        ky = this.kickY * e;
+      }
+    }
+    this.kickOffset.x = kx;
+    this.kickOffset.y = ky;
+    sx += kx;
+    sy += ky;
 
     // Position: back along the tilted view axis from the look target on the cut plane.
     const c = this.camera;

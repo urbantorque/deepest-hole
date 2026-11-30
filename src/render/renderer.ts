@@ -23,18 +23,19 @@ import {
   type Material,
 } from 'three';
 import type { Ctx } from '../core/context';
-import type { CellInfo, ParticlesApi, RenderApi, RoomPlacement } from '../core/contracts';
-import { DIG_MAX_X, DIG_MIN_X, FIELD_COLS, PLAYER_LANE, RIVAL_LANES, SPAWN_X, layerOfRow } from '../core/field';
-import { MUTATION, RARITY_COLORS, SPECIAL, type EventKind } from '../core/ids';
+import type { CellInfo, DamagedCellView, ParticlesApi, RenderApi, RoomPlacement } from '../core/contracts';
+import { DIG_MAX_X, DIG_MIN_X, FIELD_COLS, PLAYER_LANE, RIVAL_LANES, SPAWN_X, isWallX, layerOfRow } from '../core/field';
+import { LAYER, MUTATION, RARITY_COLORS, SPECIAL, type EventKind } from '../core/ids';
 import { geraldRoot } from '../characters/gerald';
 import { GERALD_BODY } from '../characters/geraldModel';
 import { CREWS } from '../rivals/crews';
 import { CameraRig } from './camera';
 import { buildCavernGeometry, type CavernKeepOut } from './cavern';
 import { ChunkManager } from './chunks';
-import { Blobs, CrackOverlay, LiftCage } from './fx';
+import { Blobs, CRACK_SLOTS, CrackOverlay, LiftCage } from './fx';
 import { ContentLayer } from './gems';
 import { IdleJobs, browserIdle } from './idle';
+import { HOLD_DT_SCALE, contactPoint, gemCount, hitStyle, impactOf, kickDirection, type Contact, type Impact } from './juice';
 import { createLampUniforms, createLitMaterial, createTerrainMaterial, MAX_LIGHTS } from './materials';
 import type { CellSampler } from './mesher';
 import { CRYSTAL_COLORS, FAULT_GLOW, LIN_AMBIENT, LIN_BG, LAYER_PALETTES, blockColorHex } from './palette';
@@ -64,6 +65,14 @@ const CAPTURE_STAGE_ROWS = 24;
  * SPEC §18, QA R3-03).
  */
 const CHUNK_IDLE_TIMEOUT_MS = 250;
+/** block:hit effects at most this often (block:hit fires every BALANCE.dig.hitIntervalS while digging). */
+export const HIT_FX_GATE_S = 0.12;
+/** Drill spark colours, tiers 2-5 (Iron, Steel, Diamond, Plasma). */
+const SPARK_COLORS = [0xffc861, 0xfff1b8, 0xa8f4ff, 0xff7ae0] as const;
+/** Laser and Void Laser: ember and scorch colours. */
+const LASER_EMBER = [0xff6a2a, 0xc08cff] as const;
+const LASER_SCORCH = [0xff5a2e, 0xb07cff] as const;
+const MAGMA_EMBER = 0xff7a1a;
 
 export interface RenderInternals {
   chunks: ChunkManager;
@@ -76,6 +85,10 @@ export interface RenderInternals {
   cavernReady(): boolean;
   /** GPU programs compiled so far (perf checks; 0 without WebGL). */
   programs(): number;
+  /** Crack overlays (remembered damage). */
+  crack: CrackOverlay;
+  /** Seconds left of the render-only impact hold (hit-stop); 0 = none. */
+  holdLeft(): number;
 }
 
 /** Rows kept free between Gerald's head and any stalactite (breathing and yawn stretch him ~0.8). */
@@ -125,9 +138,11 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
   const contents = new ContentLayer(uniforms);
   scene.add(contents.group);
   const particles = new Particles(B.perf.maxParticles);
-  scene.add(particles.mesh);
+  scene.add(particles.mesh, particles.glow);
+  // Debris floors: one closure for the session (no per-frame allocation).
+  particles.setSolid((x: number, y: number) => ctx.world.isSolid(x, y));
   const crack = new CrackOverlay();
-  scene.add(crack.mesh);
+  scene.add(crack.group);
   const lift = new LiftCage(propsMat);
   scene.add(lift.group);
   const blobs = new Blobs(uniforms);
@@ -169,6 +184,18 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
   let eventPoll = 0;
   let trailAcc = 0;
   let lastChipS = -1;
+  let hitCount = 0;
+  /** Render-only impact hold left (s): particles and camera advance with dt x HOLD_DT_SCALE. */
+  let holdLeft = 0;
+  let pulledX = -1;
+  let pulledY = -1;
+  let pulledT = -1;
+  const damagedCells: DamagedCellView[] = [];
+  for (let i = 0; i < CRACK_SLOTS; i++) damagedCells.push({ x: 0, y: 0, progress: 0 });
+  const impact: Impact = { breakS: 0, strength: 0, amp: 0, durS: 0, holdS: 0 };
+  const kickDir = { x: 0, y: -1 };
+  const hitContact: Contact = { x: 0, y: 0, nx: 0, ny: 1 };
+  const scorchContact: Contact = { x: 0, y: 0, nx: 0, ny: 1 };
   let wendyActive = false;
   let wendyY = 0;
   let wendyDur = 8;
@@ -285,23 +312,62 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
   const bus = ctx.bus;
   bus.on('block:broken', (p) => {
     chunks.cellChanged(p.x, p.y);
-    if (p.cause === 'debug') return;
+    if (p.cause === 'debug' || capture) return;
     const wx = p.x + 0.5;
     const wy = -(p.y + 0.5);
-    const n = p.cause === 'dig' ? 8 : p.cause === 'wendy' ? 3 : 6;
-    particles.burst(wx, wy, blockColorHex(p.layer, p.wall, p.special, p.crystalColor), n, 1);
-    if (p.ore >= 0 && p.ore <= 6) particles.burst(wx, wy, RARITY_COLORS[p.ore], 3, 0.8);
+    const color = blockColorHex(p.layer, p.wall, p.special, p.crystalColor);
+    let strength = 0.3;
+    if (p.cause === 'dig' || p.cause === 'pet') {
+      // Impact by effort (break time = HP / dig power) and layer heft: a directional camera kick
+      // instead of a flat shake, plus a render-only hold on heavy player breaks.
+      const layer = p.layer >= 0 && p.layer < B.layers.length ? p.layer : 0;
+      const hp = B.layers[layer].hp * (p.wall ? B.world.wallHpMult : 1);
+      const mult = ctx.mechanics.digSpeedMult();
+      const power = ctx.economy.digPower() * (Number.isFinite(mult) && mult > 0 ? mult : 1);
+      impactOf(hp, power, layer, B.dig.minBreakS, impact);
+      strength = impact.strength;
+      kickDirection(p.x, p.y, ctx.player.x, ctx.player.y, kickDir);
+      rig.kick(kickDir.x, kickDir.y, impact.amp * (p.cause === 'pet' ? 0.5 : 1), impact.durS);
+      if (p.cause === 'dig' && impact.holdS > holdLeft) holdLeft = impact.holdS;
+    }
+    const n = p.cause === 'dig' ? Math.round(5 + 6 * strength) : p.cause === 'wendy' ? 3 : 5;
+    particles.debris(p.x, p.y, color, n, strength);
+    if (p.cause === 'dig') {
+      particles.dustPuff(wx, wy - 0.2, 0, 1, color, strength > 0.5 ? 3 : 2, 0.45 + 0.35 * strength);
+      if (p.layer === LAYER.Magma) particles.embers(wx, wy, 0, 1, MAGMA_EMBER, 2 + Math.round(2 * strength));
+    }
+    if (p.ore >= 0 && p.ore <= 6) particles.burst(wx, wy, RARITY_COLORS[p.ore], 2, 0.8);
     if (p.special === SPECIAL.Crystal && p.crystalColor >= 0 && p.crystalColor < 4) particles.sparkle(wx, wy, CRYSTAL_COLORS[p.crystalColor], 6);
-    if (p.cause === 'dig' || p.cause === 'pet') rig.shake(0.035, 0.1);
-    else if (p.cause === 'chain') rig.shake(0.05, 0.12);
+    if (p.cause === 'chain') rig.shake(0.05, 0.12);
     else if (p.cause === 'blast') rig.shake(0.2, 0.35);
   });
   bus.on('block:hit', (p) => {
-    if (realTime - lastChipS < 0.12) return;
+    if (capture) return;
+    if (realTime - lastChipS < HIT_FX_GATE_S) return;
     lastChipS = realTime;
-    particles.burst(p.x + 0.5, -(p.y + 0.5), blockColorHex(p.layer, false, 0, -1), 2, 0.5);
+    hitCount++;
+    // Tool-tier hit look at the face nearest the miner: chips + dust (Shovel, Pickaxe), sparks
+    // (drills), embers (lasers; their scorch is drawn per frame in frame()).
+    const pl = ctx.player;
+    const c = contactPoint(p.x, p.y, pl.x, pl.y, hitContact);
+    const tier = ctx.state.tool.tier;
+    const style = hitStyle(tier);
+    if (style === 0) {
+      const color = blockColorHex(p.layer, isWallX(p.x), 0, -1);
+      particles.chips(c.x, c.y, c.nx, c.ny, color, tier === 1 ? 3 : 2);
+      particles.dustPuff(c.x, c.y, c.nx, c.ny, color, 1, tier === 1 ? 0.36 : 0.3);
+    } else if (style === 1) {
+      const t = Math.min(3, tier - 2);
+      particles.sparks(c.x, c.y, c.nx, c.ny, SPARK_COLORS[t], t === 0 ? 2 : t === 1 ? 3 : 4);
+      if (hitCount % 2 === 0) particles.chips(c.x, c.y, c.nx, c.ny, blockColorHex(p.layer, isWallX(p.x), 0, -1), 1);
+    } else {
+      particles.embers(c.x, c.y, c.nx, c.ny, LASER_EMBER[tier >= 7 ? 1 : 0], 1 + (hitCount % 2));
+    }
   });
   bus.on('ore:pulled', (p) => {
+    pulledX = p.x;
+    pulledY = p.y;
+    pulledT = realTime;
     chunks.cellChanged(p.x, p.y);
     // SPEC §3.1 Void drift / §7 Magnet: the ore visibly floats out of the block to the miner.
     particles.drift(p.x + 0.5, -(p.y + 0.5), ctx.player.renderX, ctx.player.renderY, RARITY_COLORS[p.rarity] ?? 0xffffff, 3);
@@ -324,6 +390,9 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     rivalRow.fill(-1);
     reloadRooms();
     particles.clear();
+    crack.hide();
+    rig.calm();
+    holdLeft = 0;
     rig.snap();
     refreshCrewColors();
   });
@@ -352,9 +421,14 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
   bus.on('pot:burst', (p) => particles.coins(p.x + 0.5, -(p.y + 0.5), 14));
   bus.on('worm:boost', (p) => particles.sparkle(p.x + 0.5, -(p.y + 0.5), 0x7dff5a, 10));
   bus.on('ore:collected', (p) => {
+    if (capture) return;
     const wx = p.x + 0.5;
     const wy = -(p.y + 0.5);
-    if (p.rarity >= 2) particles.sparkle(wx, wy, RARITY_COLORS[p.rarity], 4 + 2 * p.rarity);
+    const col = RARITY_COLORS[p.rarity] ?? 0xffffff;
+    // Ore pop: gems burst out of the face toward the camera, then fly to the miner (pulled ore
+    // already drifts to him, so it skips the pop). Lane U flies the DOM gem to the backpack bar.
+    if (!(p.x === pulledX && p.y === pulledY && realTime === pulledT)) particles.gems(wx, wy, col, gemCount(p.rarity));
+    if (p.rarity >= 2) particles.sparkle(wx, wy, col, 3 + p.rarity);
     // SPEC §4: mutated ore gets a distinct look (gold sheen, cycling rainbow, crystal facets).
     if (p.mutation === MUTATION.Golden) particles.sparkle(wx, wy, 0xffd23a, 10);
     else if (p.mutation === MUTATION.Crystal) particles.sparkle(wx, wy, 0x9ff6ff, 10);
@@ -575,9 +649,16 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     jobs.tick();
 
     const p = ctx.player;
+    // Impact hold (render only): particles and camera crawl for a few frames after a heavy break.
+    // The simulation, clock and loop never see it.
+    let fxDt = dt;
+    if (holdLeft > 0) {
+      holdLeft = Math.max(0, holdLeft - dt);
+      fxDt = dt * HOLD_DT_SCALE;
+    }
     camIn.px = p.renderX;
     camIn.py = p.renderY;
-    camIn.dt = dt;
+    camIn.dt = fxDt;
     camIn.realTime = realTime;
     // Hero shot (QA R1-20): from just above the staged miner down to Gerald's chin (when the miner
     // is staged near the cavern roof, as main.ts does; otherwise the rig's default framing).
@@ -606,7 +687,18 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     updatePalette(dt, surfaceVisible);
     updateCavern();
 
-    crack.update(p.digTarget);
+    if (capture) crack.hide();
+    else {
+      const nd = typeof p.damaged === 'function' ? p.damaged(damagedCells) : 0;
+      crack.update(p.digTarget, damagedCells, nd);
+      // Laser tiers: a glowing scorch on the face being cut, brightening with dig progress.
+      const tgt = p.digTarget;
+      const tier = ctx.state.tool.tier;
+      if (tgt && hitStyle(tier) === 2) {
+        const c = contactPoint(tgt.x, tgt.y, p.x, p.y, scorchContact);
+        particles.scorch(c.x, c.y, 0.25 + 0.75 * tgt.progress, LASER_SCORCH[tier >= 7 ? 1 : 0]);
+      }
+    }
     lift.update(p.lift, p.renderX, dt, surfaceVisible, centerRow);
     const win = rig.viewRows * B.perf.chunkScreensAround;
     blobs.update(ctx.state.pickups ?? EMPTY, ctx.mechanics.fuses ?? EMPTY, centerRow - win, centerRow + win, realTime);
@@ -625,8 +717,9 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     v.cy = rig.ty;
     v.halfW = rig.viewCols * 0.5;
     v.halfH = rig.viewRows * 0.5;
+    particles.home(p.renderX, p.renderY + 0.1);
     const p0 = now();
-    particles.update(dt);
+    particles.update(fxDt);
     timings.particlesMs = now() - p0;
 
     uniforms.uTime.value = ctx.clock.gameS;
@@ -646,6 +739,8 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
       jobs,
       cavernReady: () => cavernGeo !== null,
       programs: () => (gl ? gl.info.programs?.length ?? 0 : 0),
+      crack,
+      holdLeft: () => holdLeft,
     },
 
     init(canvas: HTMLCanvasElement): void {
@@ -739,7 +834,13 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
       capture = on;
       rig.capture = on;
       rig.snap();
-      if (on) particles.clear();
+      if (on) {
+        // No juice in the hero shot: empty pools, no cracks, kick or hold.
+        particles.clear();
+        crack.hide();
+        rig.calm();
+        holdLeft = 0;
+      }
     },
 
     createLitMaterial(opts?: { emissive?: number; transparent?: boolean }): Material {

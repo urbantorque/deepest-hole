@@ -47,7 +47,7 @@
  * Zero allocation per step: payload objects and scratch values are reused.
  */
 import type { Ctx } from '../core/context';
-import { emptyCell, type LiftView, type PlayerApi, type PlayerMode } from '../core/contracts';
+import { emptyCell, type DamagedCellView, type LiftView, type PlayerApi, type PlayerMode } from '../core/contracts';
 import type { GameEvents } from '../core/events';
 import { DIG_MAX_X, DIG_MIN_X, SPAWN_X, SURFACE_LAYOUT, SURFACE_Y, depthOfRow, layerOfRow } from '../core/field';
 import { LAYER, type RarityId } from '../core/ids';
@@ -599,6 +599,9 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
     },
     get digTarget(): { x: number; y: number; progress: number } | null {
       return digger.digging ? digger.target : null;
+    },
+    damaged(out: DamagedCellView[]): number {
+      return digger.damaged(out);
     },
     get lift(): LiftView {
       return ride.view;

@@ -11,6 +11,16 @@
  * pending ring. The matching 'block:broken' / 'ore:pulled' (delivered to us right after the
  * economy's collect) carries the cell's generated rarity; a collected rarity above it was bumped
  * by Luck (ARCHITECTURE §12). Pending pops flush on the next frame either way.
+ *
+ * Phase 1 "Feel" (Lane U):
+ *  - Ore gems: a collected ore can fly as a small rarity-coloured gem from its cell to the
+ *    backpack bar (flyGem). At most GEM_POOL are in flight; each is fire-and-forget like a pop
+ *    (nested nodes animate X and Y with CSS keyframes, nothing is written per frame). A fixed
+ *    timer per node says when it lands (updateGems, allocation-free), so the HUD bar ticks up on
+ *    arrival instead of jumping when the ore is collected.
+ *  - The coin shower takes up to FLY_POOL coins; its stagger tightens so a big one still leaves
+ *    within about half a second.
+ *  - spawnAt also draws the big "+amount" sell burst (class 'is-sell').
  */
 import type { Ctx } from '../core/context';
 import { MUTATION, type MutationId } from '../core/ids';
@@ -46,8 +56,25 @@ interface FlyNode {
   anim: Replay;
 }
 
+interface GemNode {
+  el: HTMLElement;
+  anim: Replay;
+  /** Rarity class written last ('dh-r<n>'). */
+  cls: string;
+  /** Seconds until it lands; <= 0 = idle. */
+  left: number;
+  rarity: number;
+}
+
 const PENDING = 16;
-const FLY_POOL = 14;
+/** Coins in flight at once (a big sell shower uses up to this many). */
+export const FLY_POOL = 20;
+/** Ore gems in flight at once (ROADMAP Phase 1); ore beyond that just updates the bar. */
+export const GEM_POOL = 12;
+/** Seconds a gem takes from the block to the backpack bar (the .dh-gem keyframes last as long). */
+export const GEM_FLY_S = 0.55;
+/** A coin shower's stagger budget: the last coin leaves at most this long after the first. */
+const SHOWER_SPREAD_MS = 520;
 
 export class Popups {
   readonly root: HTMLElement;
@@ -56,6 +83,10 @@ export class Popups {
   private readonly pending: Pending[] = [];
   private readonly flies: FlyNode[] = [];
   private nextFly = 0;
+  private readonly gems: GemNode[] = [];
+  private gemsUp = 0;
+  /** Called when a gem reaches the bar, with its rarity. Set once by ui.ts. */
+  onGemLanded: ((rarity: number) => void) | null = null;
   private readonly pt = { x: 0, y: 0 };
 
   constructor(
@@ -83,8 +114,21 @@ export class Popups {
       this.root.appendChild(el);
       this.flies.push({ el, anim: new Replay(el, 'dh-fly') });
     }
+    // Gems get their own layer above the HUD (z 4), so they land on the backpack bar, not under it.
+    const gemRoot = h(doc, 'div', 'dh-gems');
+    gemRoot.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < GEM_POOL; i++) {
+      // .dh-gem moves along X, its <i> along Y (an arc), the <b> inside is the rotated gem.
+      const el = h(doc, 'div', 'dh-gem');
+      const mid = h(doc, 'i');
+      mid.appendChild(h(doc, 'b'));
+      el.appendChild(mid);
+      gemRoot.appendChild(el);
+      this.gems.push({ el, anim: new Replay(el, 'dh-gem'), cls: '', left: 0, rarity: 0 });
+    }
     for (let i = 0; i < PENDING; i++) this.pending.push({ used: false, x: 0, y: 0, rarity: 0, mutation: 0, goldRush: false, value: 0, lucky: false });
     parent.appendChild(this.root);
+    parent.appendChild(gemRoot);
   }
 
   /** Spawn a pop at screen px. cls: rarity class 'dh-r<n>' or 'is-coin' / 'is-good' / 'is-warn' / 'is-info'. */
@@ -167,7 +211,9 @@ export class Popups {
   // ---- coins flying to the counter -------------------------------------------------------------
 
   flyCoins(fromX: number, fromY: number, toX: number, toY: number, count: number): void {
-    const n = Math.max(1, Math.min(10, count | 0));
+    const n = Math.max(1, Math.min(FLY_POOL, count | 0));
+    // 45 ms apart for small showers (as before); tighter for big ones.
+    const gap = Math.min(45, Math.floor(SHOWER_SPREAD_MS / n));
     for (let k = 0; k < n; k++) {
       const f = this.flies[this.nextFly];
       this.nextFly = (this.nextFly + 1) % this.flies.length;
@@ -178,7 +224,7 @@ export class Popups {
       s.setProperty('--y0', Math.round(fromY + jy) + 'px');
       s.setProperty('--x1', Math.round(toX) + 'px');
       s.setProperty('--y1', Math.round(toY) + 'px');
-      s.setProperty('--d', k * 45 + 'ms');
+      s.setProperty('--d', k * gap + 'ms');
       f.anim.play();
     }
   }
@@ -186,6 +232,60 @@ export class Popups {
   flyCoinsFromCell(x: number, y: number, toX: number, toY: number, count: number): void {
     if (!this.ctx.render.worldToScreen(x + 0.5, -(y + 0.5), this.pt)) return;
     this.flyCoins(this.pt.x, this.pt.y, toX, toY, count);
+  }
+
+  // ---- ore gems flying to the backpack bar (ROADMAP Phase 1) ----------------------------------
+
+  /** Gems in flight right now. */
+  get gemsInFlight(): number {
+    return this.gemsUp;
+  }
+
+  /**
+   * Fly a gem from cell (x, y) to screen point (toX, toY). False (nothing launched: the caller
+   * shows the ore in the bar at once) when the cell is off screen or GEM_POOL are in flight.
+   */
+  flyGem(x: number, y: number, rarity: number, toX: number, toY: number): boolean {
+    if (this.gemsUp >= this.gems.length) return false;
+    if (!this.ctx.render.worldToScreen(x + 0.5, -(y + 0.5), this.pt)) return false;
+    let g: GemNode | null = null;
+    for (let i = 0; i < this.gems.length; i++)
+      if (this.gems[i].left <= 0) {
+        g = this.gems[i];
+        break;
+      }
+    if (!g) return false;
+    const r = Math.max(0, Math.min(6, rarity | 0));
+    const cls = 'dh-r' + r;
+    if (g.cls !== cls) {
+      if (g.cls) g.el.classList.remove(g.cls);
+      g.el.classList.add(cls);
+      g.cls = cls;
+    }
+    const s = g.el.style;
+    s.setProperty('--x0', Math.round(this.pt.x) + 'px');
+    s.setProperty('--y0', Math.round(this.pt.y) + 'px');
+    s.setProperty('--x1', Math.round(toX) + 'px');
+    s.setProperty('--y1', Math.round(toY) + 'px');
+    g.anim.play();
+    g.left = GEM_FLY_S;
+    g.rarity = r;
+    this.gemsUp++;
+    return true;
+  }
+
+  /** Per render frame: land the gems whose flight is over (no DOM writes, no allocation). */
+  updateGems(dt: number): void {
+    if (this.gemsUp === 0) return;
+    for (let i = 0; i < this.gems.length; i++) {
+      const g = this.gems[i];
+      if (g.left <= 0) continue;
+      g.left -= dt > 0 ? dt : 0;
+      if (g.left > 0) continue;
+      g.left = 0;
+      this.gemsUp--;
+      if (this.onGemLanded) this.onGemLanded(g.rarity);
+    }
   }
 }
 

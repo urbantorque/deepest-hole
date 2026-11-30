@@ -72,6 +72,26 @@ export class Digger {
     return 0;
   }
 
+  /**
+   * PlayerApi.damaged: every remembered, unexpired, still-solid partially-dug cell (the current
+   * target included), written into `out` (up to its length). Returns the count. Zero allocation.
+   */
+  damaged(out: { x: number; y: number; progress: number }[]): number {
+    const now = this.ctx.clock.gameS;
+    const keep = this.ctx.balance.dig.partialKeepS;
+    let n = 0;
+    for (let i = 0; i < MEMORY && n < out.length; i++) {
+      const m = this.mem[i];
+      if (m.lastS === -Infinity || m.progress <= 0 || now - m.lastS > keep + EPS) continue;
+      if (!this.ctx.world.isSolid(m.x, m.y)) continue;
+      const o = out[n++];
+      o.x = m.x;
+      o.y = m.y;
+      o.progress = m.progress;
+    }
+    return n;
+  }
+
   private lookup(x: number, y: number, now: number): Damage {
     const keep = this.ctx.balance.dig.partialKeepS;
     let oldest = this.mem[0];

@@ -2,11 +2,13 @@
  * Lane F. The miner (SPEC §14): a stocky little digger with a big yellow helmet and lamp, orange
  * hi-vis vest and one tool model per tool tier (shovel, pickaxe, four drills, two lasers).
  * Procedural animation: walk bob, breathing, squash on each strike, tool swing (shovel/pickaxe) or
- * point-and-buzz (drills, lasers with a beam), blink, facing turn, arms up while falling.
+ * point-and-buzz (drills, lasers with a beam), blink, facing turn, arms up while falling. A heavy
+ * break (a slow block, estimated from the dig progress rate) lands with a deeper squash, a small dip
+ * and tool recoil (ROADMAP Phase 1 impact feel).
  * Follows ctx.player.renderX/renderY (cell centre; feet at renderY - 0.5). Zero allocation per frame.
  */
 import { BoxGeometry, BufferGeometry, Group, Mesh, type Material } from 'three';
-import type { PlayerApi } from '../core/contracts';
+import type { DamagedCellView, PlayerApi } from '../core/contracts';
 import { GeoBuilder, xf } from './geo';
 
 const PI = Math.PI;
@@ -22,6 +24,27 @@ const DARK = 0x2a2730;
 
 /** Number of tool tiers with a model (BALANCE.tools.tiers order). */
 export const TOOL_MODELS = 8;
+/** Breaks at least this slow (s per block, from the progress rate) get the heavy impact squash. */
+export const HEAVY_BREAK_S = 0.4;
+/** Length of the heavy impact squash (s). */
+export const IMPACT_SQUASH_S = 0.24;
+
+/**
+ * Heavy-break squash over its life u = 0..1: full squash at once, spring back through rest at
+ * u = 1/3 into a small stretch, settled at 1.
+ */
+export function impactSquash(u: number): number {
+  if (u <= 0) return 1;
+  if (u >= 1) return 0;
+  const k = 1 - u;
+  return k * k * Math.cos(u * PI * 1.5);
+}
+
+/** 0..1 strength of a break that took `breakS` seconds per block (0 below HEAVY_BREAK_S). */
+export function heavyBreakStrength(breakS: number): number {
+  if (!(breakS >= HEAVY_BREAK_S)) return 0;
+  return Math.min(1, 0.35 + (breakS - HEAVY_BREAK_S) * 0.8);
+}
 
 /** Body (everything that turns with facing), origin at the feet, facing +z. */
 export function buildMinerBody(): BufferGeometry {
@@ -150,6 +173,22 @@ export class MinerModel {
   private blinkT = 0;
   private squashT = 0;
   private toolAngle = 0.5;
+  // Heavy-break detection: the last dig target, its progress slope and the impact squash.
+  private hadTgt = false;
+  private tgtX = 0;
+  private tgtY = 0;
+  private tgtProg = 0;
+  private tgtStartProg = 0;
+  private tgtStartT = 0;
+  private tgtLastT = 0;
+  private impactT = 0;
+  private impactK = 0;
+  private readonly dmg: DamagedCellView[] = [
+    { x: 0, y: 0, progress: 0 },
+    { x: 0, y: 0, progress: 0 },
+    { x: 0, y: 0, progress: 0 },
+    { x: 0, y: 0, progress: 0 },
+  ];
   readonly override: MinerOverride = { active: false, x: 0, y: 0, visible: true, spin: 0, squash: 0 };
 
   constructor(mat: Material, glowMat: Material) {
@@ -189,6 +228,55 @@ export class MinerModel {
     this.squashT = 0.14;
   }
 
+  /** Heavy break: deeper squash, dip and tool recoil, strength 0..1. */
+  impact(k: number): void {
+    const s = k < 0 ? 0 : k > 1 ? 1 : k;
+    if (s <= 0) return;
+    this.impactK = Math.max(s, this.impactT > 0 ? this.impactK : 0);
+    this.impactT = IMPACT_SQUASH_S;
+  }
+
+  /** Impact squash running (tests). */
+  get impacting(): boolean {
+    return this.impactT > 0;
+  }
+
+  /**
+   * Watch the dig target: when it changes or ends after real progress and the old cell is no
+   * longer remembered as damaged (PlayerApi.damaged drops broken cells), it broke. Its seconds per
+   * block come from the progress slope while it was dug. Zero alloc.
+   */
+  private watchBreak(p: PlayerApi): void {
+    const tgt = p.digTarget;
+    if (this.hadTgt && (!tgt || tgt.x !== this.tgtX || tgt.y !== this.tgtY)) {
+      this.hadTgt = false;
+      if (this.tgtProg >= 0.3 && !this.remembered(p, this.tgtX, this.tgtY)) {
+        const dp = this.tgtProg - this.tgtStartProg;
+        const dur = this.tgtLastT - this.tgtStartT;
+        const est = dp > 0.05 && dur > 0 ? dur / dp : 0;
+        this.impact(heavyBreakStrength(est));
+      }
+    }
+    if (tgt) {
+      if (!this.hadTgt) {
+        this.hadTgt = true;
+        this.tgtX = tgt.x;
+        this.tgtY = tgt.y;
+        this.tgtStartProg = tgt.progress;
+        this.tgtStartT = this.t;
+      }
+      this.tgtProg = tgt.progress;
+      this.tgtLastT = this.t;
+    }
+  }
+
+  private remembered(p: PlayerApi, x: number, y: number): boolean {
+    if (typeof p.damaged !== 'function') return this.tgtProg < 0.85;
+    const n = p.damaged(this.dmg);
+    for (let i = 0; i < n; i++) if (this.dmg[i].x === x && this.dmg[i].y === y) return true;
+    return false;
+  }
+
   update(dt: number, p: PlayerApi, tier: number): void {
     this.setTier(tier);
     this.t += dt;
@@ -208,6 +296,9 @@ export class MinerModel {
     this.turn += (wantTurn - this.turn) * (1 - Math.exp(-12 * dt));
     this.body.rotation.y = this.turn;
 
+    if (!o.active) this.watchBreak(p);
+    else this.hadTgt = false;
+
     // Bob / breathing / squash.
     const walking = mode === 'walk' || mode === 'autoWalk';
     if (walking) this.walkPhase += dt * 15;
@@ -220,6 +311,17 @@ export class MinerModel {
       const k = Math.sin((this.squashT / 0.14) * PI);
       sy -= 0.09 * k;
       sx += 0.06 * k;
+    }
+    let recoil = 0;
+    if (this.impactT > 0) {
+      this.impactT = Math.max(0, this.impactT - dt);
+      const e = impactSquash(1 - this.impactT / IMPACT_SQUASH_S) * this.impactK;
+      sy -= 0.17 * e;
+      sx += 0.11 * e;
+      if (e > 0) {
+        bob -= 0.035 * e;
+        recoil = 0.32 * e;
+      }
     }
     if (o.active && o.squash > 0) {
       sy -= 0.3 * o.squash;
@@ -290,7 +392,8 @@ export class MinerModel {
     while (d > PI) d -= 2 * PI;
     while (d < -PI) d += 2 * PI;
     this.toolAngle += d * (1 - Math.exp(-(mode === 'dig' ? 40 : 10) * dt));
-    tp.rotation.z = this.toolAngle;
+    // Heavy-break recoil: the tool kicks back toward the miner's back for a moment.
+    tp.rotation.z = this.toolAngle + facing * recoil;
   }
 
   dispose(): void {

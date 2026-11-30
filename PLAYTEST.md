@@ -1,0 +1,86 @@
+# Playtest kit: the human gate
+
+Every phase in `ROADMAP.md` ends with real players. All checks so far have been scripts, so this is the first
+time the game meets people. Use this kit for the Phase 1 gate and reuse it for the later ones.
+
+**Link:** <https://urbantorque.github.io/deepest-hole/> (rebuilt from `main` on every push).
+
+## Setup (5 players, about 25 minutes each)
+
+- **Devices:** at least one low-end Chromebook (4 GB) and one mid-range Android phone, plus laptops.
+  Landscape on the phone.
+- **A fresh first session:** use a private/incognito window so each player starts with no save.
+- **Sound on:** half the players on headphones, half on speakers.
+- **Record if you can:** screen plus voice (think-aloud), so you can re-watch the hesitations.
+
+## How to run it
+
+1. **Say only this:** "It's a digging game. Play however you like and think out loud. I can't help you."
+   Don't explain controls, the shop or the goal.
+2. **0–15 minutes: free play.** Stay silent. Fill in the observation sheet as you go.
+3. **At 5 and 10 minutes, ask once:** "What are you trying to do right now?" Write down the answer word for word.
+4. **15 minutes: stop and ask** the questions below.
+5. **Optional, Chromebook only:** after the session, open the console and run
+   `__dh.perfStart()`, dig for 20 s in the deepest layer reached, then `__dh.perfStop()`. Copy the result
+   (`p95GameJs`, `maxGameJs`).
+
+## Observation sheet (one per player)
+
+| Moment | Time (m:ss) or count | Notes |
+|---|---|---|
+| First dig | | Did they find the controls without help? |
+| First sell | | |
+| First purchase, and what | | Did they go to the "Best buy"? How long did they look at the shop? |
+| First egg | | |
+| First new layer (Clay at 25 m) | | |
+| Lift rides in 15 min | | Did a ride ever feel long? Did they reach for "Skip"? |
+| Times the backpack filled while digging | | Did they notice ore being lost? |
+| Smiles or laughs (what at) | | Inspector line, Wendy, a find, a big break... |
+| Hesitations over 5 s (where) | | Shop, lift, what to do next... |
+| Complaints, word for word | | |
+| Hitches or stutters seen | | Device and moment |
+
+## Questions after (rate 1–5, then "why?")
+
+1. Digging felt satisfying.
+2. I always knew what to buy next.
+3. The sounds were pleasant. Was any too loud, too quiet, harsh or repetitive?
+4. I'd come back tomorrow to keep digging.
+5. The funniest moment was...
+6. The most boring moment was...
+
+## Listening pass (one person, about 20 minutes, speakers and then headphones)
+
+For each sound, note whether it is fine, too loud, too quiet, harsh or repetitive.
+
+- Dig hits in every layer, and with the Shovel, Pickaxe, a drill and the Laser (`__dh.ctx.state.tool.tier = 0…7` in
+  the console).
+- Block breaks in every layer: a soft Topsoil block and a hard Magma block.
+- Ore notes (the "singing hole"): a run of Commons, then a Rare, Epic and Mythic. Crystal combo notes.
+- Sell: a small payout, then a big one.
+- Lift: call, ride, arrival. Backpack full.
+- Rumble and cave-in. Gas blast. Fault chain.
+- Events: Gold Rush, Crystal Rain, Wendy's pass (`__dh.triggerEvent('goldRush' | 'crystalRain' | 'wormMigration')`).
+- Layer stings (`__dh.setDepth(30 | 80 | 180 | 380 | 680 | 1001)`), and Gerald's snore at 1,000 m.
+- Hatch fanfare. Inspector bubble blip. UI clicks.
+- **Ten minutes of play without a break:** does anything grate?
+
+`__dh.audioMix()` in the console prints each sound's measured peak and loudness against its target window.
+Paste it next to your notes.
+
+## Pass criteria for the Phase 1 gate
+
+- At least 3 of 5 rate "digging felt satisfying" 4 or 5, and at least one says it unprompted.
+- Players find their next upgrade within about 3 s of opening the shop.
+- No hitch reported on the Chromebook, or `p95GameJs` under 4 ms there.
+- The listening pass ends with no sound marked harsh or too loud.
+
+## Results (fill in)
+
+| Player | Device | Q1 | Q2 | Q3 | Q4 | First sell | Rides | Top quote |
+|---|---|---|---|---|---|---|---|---|
+| 1 | | | | | | | | |
+| 2 | | | | | | | | |
+| 3 | | | | | | | | |
+| 4 | | | | | | | | |
+| 5 | | | | | | | | |

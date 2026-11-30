@@ -9,14 +9,28 @@
  * stands still, so their Inspector lines show in a strip above the tab pane at that moment
  * ('inspector:hub' -> showLine), styled like a discovery card's strip, not in the speech bubble.
  * Hidden it takes no space; shown, only the scrolling tab pane gets shorter (no button moves).
+ *
+ * Phase 1 "Feel" (Lane U):
+ *  - Best buy: economy/advice.ts bestBuy() scores the affordable, visible Tools and Upgrades items
+ *    by earning-rate gain per coin; the winner wears a ribbon and a soft glow, and its tab a dot
+ *    when another tab is showing. Recomputed on 'coins:changed', 'sell', 'purchase' and hub open
+ *    (and when the FTUE Pickaxe highlight starts or stops), never per frame. While the "Start
+ *    here!" highlight is up there is no Best buy; before the first purchase only the tool can win.
+ *  - Sell moment: on 'sell' the coin shower scales with the payout (logarithmic, capped), a big
+ *    "+amount" bursts from the Sell button and the coin pill bumps.
  */
+import type { ShopItemView } from '../core/contracts';
+import { layerOfRow } from '../core/field';
+import { LAYER, UPGRADE_KINDS, type UpgradeKind } from '../core/ids';
 import { COOLDOWN } from '../core/state';
+import { bestBuy, type AdviceStats, type BuyKind } from '../economy/advice';
 import { Flag, NumSlot, Replay, TextSlot, Vis, add, button, h, icon, testid } from './dom';
 import {
   ICON_BOOST, ICON_CLOSE, ICON_COIN, ICON_DOWN, ICON_MUSEUM, ICON_PAW, ICON_PICK, ICON_REBIRTH, ICON_UPGRADE, ICON_VIDEO, PORTRAIT_INSPECTOR, eggIcon,
 } from './icons';
 import { t } from './i18n';
 import { newPair, pairState, type CountUp } from './logic/core';
+import { upgradeRelevant } from './logic/disclosure';
 import type { Ftue } from './logic/ftue';
 import { fmtClock, fmtCoins, type Kit } from './kit';
 import type { Popups } from './popups';
@@ -34,6 +48,14 @@ export interface HubTab {
   /** <= 10 Hz while visible. Cheap: compare-and-write only. */
   refresh(): void;
   onShow?(): void;
+  /** The hub closed (per-visit marks such as "New" tags end). */
+  onHubClose?(): void;
+}
+
+/** Coins in the sell shower: 4 + 3 x log10(payout + 1), at most 18 (Phase 1 sell moment). */
+export function sellShowerCount(amount: number): number {
+  if (!(amount > 0)) return 0;
+  return Math.max(4, Math.min(18, Math.round(4 + 3 * Math.log10(amount + 1))));
 }
 
 export interface HubHooks {
@@ -42,6 +64,11 @@ export interface HubHooks {
   coinCount: CountUp;
   ftue: Ftue;
   pops: Popups;
+  /**
+   * The FTUE "Start here!" Pickaxe highlight is up or about to start (its hint not yet shown):
+   * no Best buy then. Optional; defaults to ftue.isActive('pickaxe').
+   */
+  pickaxeHint?: () => boolean;
 }
 
 /** Seconds an Inspector strip line stays up, and before a newer line may replace it (QA R3-06). */
@@ -64,6 +91,8 @@ export class Hub {
   private readonly coinPill: HTMLElement;
   private readonly coinBump: Replay;
   private readonly sellBtn: HTMLButtonElement;
+  /** Polite status with the last sale's amount (screen readers; visually hidden). */
+  private readonly soldSay: TextSlot;
   private readonly sellTxt: TextSlot;
   private lastSellValue = -1;
   private lastSellCount = -1;
@@ -84,10 +113,23 @@ export class Hub {
   private lastOfferSecs = -1;
   private lastOfferMode = '';
   private readonly rideTxt: TextSlot;
-  private readonly tabs = new Map<TabId, { btn: HTMLElement; tab: HubTab | null; hint: Vis; selected: Flag; glow: Flag }>();
+  private readonly tabs = new Map<TabId, { btn: HTMLElement; tab: HubTab | null; hint: Vis; selected: Flag; glow: Flag; dot: Vis; dotOn: boolean }>();
   private current: TabId = 'tools';
   private readonly pane: HTMLElement;
   readonly tools: ToolsTab;
+  readonly upgrades: UpgradesTab;
+  /** The current Best buy (null: none), and the FTUE highlight state it was computed under. */
+  private bestKind: BuyKind | null = null;
+  private adviceHint = false;
+  private readonly stats: AdviceStats = {
+    power: 1, capacity: 10, liftSpeed: 5, lampRadius: 3, luck: 0, valueMult: 1, row: 0, fieldDepthM: 0, inMagma: false, benchPets: 0,
+  };
+  /** Set per computation: no purchase yet, so only the tool may be the Best buy. */
+  private toolOnly = false;
+  private readonly allowBuy = (kind: BuyKind): boolean => {
+    if (kind === 'tool') return true;
+    return !this.toolOnly && upgradeRelevant(kind, this.kit.ctx.state);
+  };
   private isOpen = false;
   private readonly pt = { x: 0, y: 0 };
   /** The Inspector strip (QA R3-06): his line, how long it has been up, and one waiting line. */
@@ -142,7 +184,12 @@ export class Hub {
     testid(this.sellBtn, 'sell-all');
     const sellTxt = h(doc, 'span');
     add(this.sellBtn, icon(doc, ICON_COIN), sellTxt);
-    add(sellbox, r1, r2, this.sellBtn);
+    // The sale's amount for screen readers: the burst and shower are aria-hidden (guidelines review).
+    const soldSay = h(doc, 'span', 'dh-sr');
+    soldSay.setAttribute('role', 'status');
+    soldSay.setAttribute('aria-live', 'polite');
+    this.soldSay = new TextSlot(soldSay);
+    add(sellbox, r1, r2, this.sellBtn, soldSay);
     this.packTxt = new TextSlot(packTxt);
     this.worthTxt = new NumSlot(worth, fmtCoins);
     this.sellTxt = new TextSlot(sellTxt);
@@ -192,7 +239,10 @@ export class Hub {
       testid(b, 'shop-tab-' + id);
       const lbl = h(doc, 'span', 'dh-tab__label', t('hub.tab.' + id));
       const tip = h(doc, 'span', 'dh-tabhint', id === 'eggs' ? t('hint.egg') : '');
-      add(b, icon(doc, TAB_ICON[id]), lbl, tip);
+      // The Best buy waits on this tab (Phase 1): a small dot, also named in the tab's label.
+      const dot = h(doc, 'span', 'dh-tab__dot');
+      dot.setAttribute('aria-hidden', 'true');
+      add(b, icon(doc, TAB_ICON[id]), lbl, tip, dot);
       b.setAttribute('aria-label', t('hub.tab.' + id));
       b.addEventListener('click', (ev: Event) => {
         kit.unlock();
@@ -202,7 +252,9 @@ export class Hub {
       tabsEl.appendChild(b);
       const hint = new Vis(tip);
       hint.set(false);
-      this.tabs.set(id, { btn: b, tab: null, hint, selected: new Flag(b, 'is-selected'), glow: new Flag(b, 'is-hint') });
+      const dotVis = new Vis(dot);
+      dotVis.set(false);
+      this.tabs.set(id, { btn: b, tab: null, hint, selected: new Flag(b, 'is-selected'), glow: new Flag(b, 'is-hint'), dot: dotVis, dotOn: false });
     }
     // The Inspector strip: his portrait, name and line, the discovery cards' look (QA R3-06). It sits
     // below the tab pane, so showing or hiding it never moves a tile or Buy button under the pointer;
@@ -224,11 +276,22 @@ export class Hub {
     add(sheet, head, side, main);
 
     this.tools = new ToolsTab(kit, () => hooks.ftue.isActive('pickaxe'), () => hooks.ftue.onToolBought());
+    this.upgrades = new UpgradesTab(kit);
     // Build every tab up front (all shop-buy-* / journal-entry-* hooks exist from the start).
     for (const id of TAB_IDS) this.tab(id);
     this.vis = new Vis(this.el);
     this.vis.set(false);
-    void ctx;
+
+    // Best buy follows the coins and the shop (never per frame); the sell moment follows 'sell'.
+    const onShop = (): void => {
+      if (this.isOpen) this.refreshAdvice();
+    };
+    ctx.bus.on('coins:changed', onShop);
+    ctx.bus.on('purchase', onShop);
+    ctx.bus.on('sell', (p) => {
+      this.onSold(p.amount);
+      onShop();
+    });
   }
 
   private tab(id: TabId): HubTab {
@@ -239,7 +302,7 @@ export class Hub {
         id === 'tools'
           ? this.tools
           : id === 'upgrades'
-            ? new UpgradesTab(kit)
+            ? this.upgrades
             : id === 'eggs'
               ? new EggsTab(kit)
               : id === 'pets'
@@ -268,6 +331,66 @@ export class Hub {
     if (id === 'eggs') this.hooks.ftue.onEggsTab();
     if (tab.onShow) tab.onShow();
     tab.refresh();
+    this.syncDots();
+  }
+
+  /** The current Best buy (tests; null: none). */
+  get bestBuy(): BuyKind | null {
+    return this.bestKind;
+  }
+
+  private pickaxeHint(): boolean {
+    return this.hooks.pickaxeHint ? this.hooks.pickaxeHint() : this.hooks.ftue.isActive('pickaxe');
+  }
+
+  /**
+   * Recompute the Best buy (economy/advice.ts) and mark it. Called on hub open, 'coins:changed',
+   * 'sell', 'purchase', and when the FTUE Pickaxe highlight starts or stops: never per frame.
+   */
+  refreshAdvice(): void {
+    const ctx = this.kit.ctx;
+    const st = ctx.state;
+    const hint = this.pickaxeHint();
+    this.adviceHint = hint;
+    let best: BuyKind | null = null;
+    // The FTUE "Start here!" Pickaxe highlight wins: no second highlight beside it.
+    if (!hint) {
+      const e = ctx.economy;
+      const s = this.stats;
+      s.power = e.digPower();
+      s.capacity = e.backpackCapacity();
+      s.liftSpeed = e.liftSpeed();
+      s.lampRadius = e.lampRadius();
+      s.luck = e.luck();
+      s.valueMult = e.permanentMult();
+      s.row = Math.max(0, st.player.returnY);
+      s.fieldDepthM = st.fieldMaxDepth;
+      s.inMagma = layerOfRow(s.row) === LAYER.Magma;
+      let equipped = 0;
+      for (let i = 0; i < st.equipped.length; i++) if (st.equipped[i] >= 0) equipped++;
+      s.benchPets = Math.max(0, st.pets.length - equipped);
+      this.toolOnly = neverBought(st);
+      const items: readonly ShopItemView[] = e.shopItems();
+      best = bestBuy(ctx.balance, s, items, this.allowBuy);
+    }
+    this.bestKind = best;
+    this.tools.setBest(best === 'tool');
+    this.upgrades.setBest(best !== null && best !== 'tool' ? best : null);
+    this.syncDots();
+  }
+
+  /** The Best buy's tab gets a dot (and says so in its label) while another tab is showing. */
+  private syncDots(): void {
+    const best = this.bestKind;
+    const home: TabId | null = best === null ? null : best === 'tool' ? 'tools' : 'upgrades';
+    for (const tid of TAB_IDS) {
+      const slot = this.tabs.get(tid)!;
+      const on = home === tid && this.current !== tid;
+      slot.dot.set(on);
+      if (on === slot.dotOn) continue;
+      slot.dotOn = on;
+      slot.btn.setAttribute('aria-label', on ? t('hub.tab.bestInside', { tab: t('hub.tab.' + tid) }) : t('hub.tab.' + tid));
+    }
   }
 
   get currentTab(): TabId {
@@ -284,16 +407,23 @@ export class Hub {
     this.lastSellValue = -1;
     this.lastOfferMode = '';
     this.select(tab ?? this.current);
+    this.refreshAdvice();
     this.update10();
   }
 
   hide(): void {
+    const was = this.isOpen;
     this.isOpen = false;
     this.vis.set(false);
     // His line belongs to that visit: the next visit opens without it.
     this.sayLeft = 0;
     this.sayNext = '';
     this.sayGone.set(true);
+    if (!was) return;
+    for (const id of TAB_IDS) {
+      const tab = this.tabs.get(id)!.tab;
+      if (tab && tab.onHubClose) tab.onHubClose();
+    }
   }
 
   /**
@@ -331,12 +461,30 @@ export class Hub {
   private sell(): void {
     const ctx = this.kit.ctx;
     if (this.kit.busy?.() === true || ctx.state.backpack.count <= 0) return;
-    const gained = ctx.economy.sellAll();
-    if (gained > 0) this.flyToPill(this.sellBtn, Math.min(10, 3 + Math.floor(Math.log10(gained + 1) * 2)));
+    // The economy emits 'sell': onSold() plays the coin shower and the burst.
+    ctx.economy.sellAll();
     this.update10();
   }
 
-  /** Coins fly from an element to the coin pill (rects read once, inside this click handler). */
+  /**
+   * The sell moment (Phase 1): coins shower from the Sell button into the coin pill, more for a
+   * bigger payout (sellShowerCount: logarithmic, capped), a big "+amount" bursts at the button
+   * and the pill bumps. One-off handler: the two rects are read here, never per frame.
+   */
+  private onSold(amount: number): void {
+    if (!this.isOpen || !(amount > 0)) return;
+    this.soldSay.set(t('hub.sold', { v: fmtCoins(amount) }));
+    if (!rectCenter(this.sellBtn, this.pt)) {
+      this.coinBump.play();
+      return;
+    }
+    const fx = this.pt.x;
+    const fy = this.pt.y;
+    this.hooks.pops.spawnAt(fx, fy, t('pop.value', { v: fmtCoins(amount) }), '', 'is-sell');
+    this.flyToPill(this.sellBtn, sellShowerCount(amount));
+  }
+
+  /** Coins fly from an element to the coin pill (rects read once, inside a one-off handler). */
   flyToPill(from: HTMLElement, count: number): void {
     const a = rectCenter(from, this.pt);
     if (!a) return;
@@ -439,6 +587,9 @@ export class Hub {
 
     this.rideTxt.set(st.player.returnY >= 0 ? t('hub.rideDown') : t('hub.digDown'));
 
+    // The FTUE Pickaxe highlight started or stopped since the last advice: recompute (rare).
+    if (this.pickaxeHint() !== this.adviceHint) this.refreshAdvice();
+
     // tab hint (egg)
     const eggHint = this.hooks.ftue.isActive('egg');
     const eggSlot = this.tabs.get('eggs')!;
@@ -448,6 +599,13 @@ export class Hub {
     const slot = this.tabs.get(this.current);
     if (slot && slot.tab) slot.tab.refresh();
   }
+}
+
+/** No tool, upgrade or pet bought yet: before the first purchase only the tool can be the Best buy. */
+function neverBought(st: { tool: { tier: number; level: number }; upgrades: Record<UpgradeKind, number>; pets: readonly unknown[] }): boolean {
+  if (st.tool.tier > 0 || st.tool.level > 0 || st.pets.length > 0) return false;
+  for (const k of UPGRADE_KINDS) if ((st.upgrades[k] ?? 0) > 0) return false;
+  return true;
 }
 
 function rectCenter(el: HTMLElement, out: { x: number; y: number }): boolean {

@@ -1,6 +1,14 @@
 /**
  * Lane D. Hub tabs: Tools and Upgrades (SPEC §4 "Upgrades", §13 Pickaxe highlight).
  * Data: ctx.economy.shopItems() (reused views; read immediately, never kept) and economy.buy().
+ *
+ * Phase 1 "Feel" (Lane U, ROADMAP opportunity 4):
+ *  - Best buy: the hub picks one card (economy/advice.ts bestBuy) and calls setBest(); that card
+ *    gets a "Best buy" ribbon and a soft green glow. The FTUE "Start here!" Pickaxe highlight wins
+ *    over it on the Tools card.
+ *  - Progressive disclosure: an upgrade card shows only once it is relevant (logic/disclosure.ts).
+ *    Hidden cards keep their DOM (every shop-buy-<kind> hook exists from the start). A card that
+ *    appears for the first time this session carries a "New" tag until the hub closes.
  */
 import type { ShopItemView } from '../../core/contracts';
 import { UPGRADE_KINDS, type UpgradeKind } from '../../core/ids';
@@ -10,6 +18,7 @@ import {
 } from '../icons';
 import { t } from '../i18n';
 import { groupInt } from '../logic/core';
+import { upgradeRelevant } from '../logic/disclosure';
 import { fmtCoins, type Kit } from '../kit';
 import type { HubTab } from '../hub';
 
@@ -58,8 +67,19 @@ export class CostButton {
     this.itemName = name;
     this.applyLabel();
   }
+  /**
+   * The card's visible tags ("Best buy", "New") in the accessible label too, so a keyboard or
+   * screen-reader user tabbing through the buttons hears them (web-design-guidelines review).
+   */
+  setTags(best: boolean, fresh: boolean): void {
+    const tags = (best ? ', ' + t('shop.bestBuy') : '') + (fresh ? ', ' + t('shop.new') : '');
+    if (tags === this.tags) return;
+    this.tags = tags;
+    this.applyLabel();
+  }
+  private tags = '';
   private applyLabel(): void {
-    if (this.itemName) this.btn.setAttribute('aria-label', this.itemName + ': ' + this.costText);
+    if (this.itemName) this.btn.setAttribute('aria-label', this.itemName + ': ' + this.costText + this.tags);
   }
 }
 
@@ -74,7 +94,12 @@ export class ToolsTab implements HubTab {
   readonly root: HTMLElement;
   readonly hero: HTMLElement;
   private readonly ribbon: Vis;
+  private readonly ribbonTxt: TextSlot;
+  private readonly ribbonBest: Flag;
   private readonly heroGlow: Flag;
+  private readonly heroBest: Flag;
+  /** The hub's advice: the next tool step is the best buy. */
+  private best = false;
   private readonly kicker: TextSlot;
   private readonly name: TextSlot;
   private readonly stat: TextSlot;
@@ -117,7 +142,10 @@ export class ToolsTab implements HubTab {
     add(this.root, this.hero, yours, ladderHead, ladder);
     this.ribbon = new Vis(ribbon);
     this.ribbon.set(false);
+    this.ribbonTxt = new TextSlot(ribbon);
+    this.ribbonBest = new Flag(ribbon, 'is-best');
     this.heroGlow = new Flag(this.hero, 'is-hint');
+    this.heroBest = new Flag(this.hero, 'is-best');
     this.kicker = new TextSlot(kicker);
     this.name = new TextSlot(name);
     this.stat = new TextSlot(stat);
@@ -146,12 +174,32 @@ export class ToolsTab implements HubTab {
     this.refresh();
   }
 
+  /** The hub's Best buy advice (economy/advice.ts) points at the next tool step, or not. */
+  setBest(on: boolean): void {
+    this.best = on;
+    this.applyMark();
+  }
+
+  get isBest(): boolean {
+    return this.best && !this.hinted();
+  }
+
+  /** "Start here!" (FTUE, yellow pulse) wins over "Best buy" (green glow); one ribbon either way. */
+  private applyMark(): void {
+    const hint = this.hinted();
+    const best = this.best && !hint;
+    this.ribbon.set(hint || best);
+    this.ribbonTxt.set(hint ? t('tools.startHere') : t('shop.bestBuy'));
+    this.ribbonBest.set(best);
+    this.heroGlow.set(hint);
+    this.heroBest.set(best);
+    this.buy.setTags(best, false);
+  }
+
   refresh(): void {
     const ctx = this.kit.ctx;
     const v = itemOf(ctx.economy.shopItems(), 'tool');
-    const hint = this.hinted();
-    this.ribbon.set(hint);
-    this.heroGlow.set(hint);
+    this.applyMark();
     if (v) {
       const sig = v.nameKey + '|' + v.level + '|' + v.maxed + '|' + v.current + '|' + v.next;
       if (sig !== this.sig) {
@@ -208,15 +256,29 @@ interface UpRow {
   btn: CostButton;
   bump: Replay;
   sig: string;
+  /** Hidden until relevant (logic/disclosure.ts). */
+  gone: Flag;
+  /** "Best buy" ribbon and glow. */
+  best: Flag;
+  ribbon: Vis;
+  /** "New" tag: first appearance this session, until the hub closes. */
+  fresh: Vis;
 }
 
 export class UpgradesTab implements HubTab {
   readonly root: HTMLElement;
   private readonly rows: UpRow[] = [];
+  /** Cards that have been relevant at some point this session (the "New" baseline). */
+  private readonly known = new Set<UpgradeKind>();
+  /** Cards tagged "New" during this hub visit. */
+  private readonly fresh = new Set<UpgradeKind>();
+  private bestKind: UpgradeKind | null = null;
+  private readonly moreVis: Vis;
 
   constructor(private readonly kit: Kit) {
     const doc = kit.doc;
     this.root = h(doc, 'div', 'dh-grid');
+    const st = kit.ctx.state;
     for (const kind of UPGRADE_KINDS) {
       const tile = h(doc, 'div', 'dh-tile');
       const ic = h(doc, 'div', 'dh-tile__icon');
@@ -228,9 +290,12 @@ export class UpgradesTab implements HubTab {
       const val = h(doc, 'div', 'dh-tile__val');
       const btn = new CostButton(kit, 'shop-buy-' + kind, () => this.purchase(kind));
       btn.setName(t('upgrade.' + kind));
-      add(tile, ic, name, btn.btn, desc, val);
+      const ribbon = h(doc, 'span', 'dh-tile__ribbon', t('shop.bestBuy'));
+      const fresh = h(doc, 'span', 'dh-tile__new', t('shop.new'));
+      // The tags come first in the tile (read before the button); they are absolutely placed.
+      add(tile, ribbon, fresh, ic, name, btn.btn, desc, val);
       this.root.appendChild(tile);
-      this.rows.push({
+      const row: UpRow = {
         kind,
         tile,
         level: new TextSlot(lvl),
@@ -239,7 +304,46 @@ export class UpgradesTab implements HubTab {
         btn,
         bump: new Replay(tile, 'dh-bump'),
         sig: '',
-      });
+        gone: new Flag(tile, 'dh-gone'),
+        best: new Flag(tile, 'is-best'),
+        ribbon: new Vis(ribbon),
+        fresh: new Vis(fresh),
+      };
+      row.ribbon.set(false);
+      row.fresh.set(false);
+      // The session's baseline (ui.init, after the save loaded): cards relevant now are not "New".
+      const relevant = upgradeRelevant(kind, st);
+      if (relevant) this.known.add(kind);
+      row.gone.set(!relevant);
+      this.rows.push(row);
+    }
+    // While some cards wait, one quiet line says more will come (so the shop never looks finished).
+    const more = h(doc, 'div', 'dh-more', t('shop.moreSoon'));
+    this.root.appendChild(more);
+    this.moreVis = new Vis(more);
+    this.moreVis.set(false);
+  }
+
+  /** The hub's Best buy advice: this upgrade (or none) wears the ribbon. */
+  setBest(kind: UpgradeKind | null): void {
+    this.bestKind = kind;
+    for (const row of this.rows) {
+      row.best.set(row.kind === kind);
+      row.ribbon.set(row.kind === kind);
+      row.btn.setTags(row.kind === kind, this.fresh.has(row.kind));
+    }
+  }
+
+  get best(): UpgradeKind | null {
+    return this.bestKind;
+  }
+
+  /** The hub closed: this visit's "New" tags are spent. */
+  onHubClose(): void {
+    this.fresh.clear();
+    for (const row of this.rows) {
+      row.fresh.set(false);
+      row.btn.setTags(row.kind === this.bestKind, false);
     }
   }
 
@@ -256,8 +360,23 @@ export class UpgradesTab implements HubTab {
   }
 
   refresh(): void {
-    const items = this.kit.ctx.economy.shopItems();
+    const ctx = this.kit.ctx;
+    const st = ctx.state;
+    const items = ctx.economy.shopItems();
+    let hidden = 0;
     for (const row of this.rows) {
+      const relevant = upgradeRelevant(row.kind, st);
+      row.gone.set(!relevant);
+      if (!relevant) {
+        hidden++;
+        continue;
+      }
+      if (!this.known.has(row.kind)) {
+        this.known.add(row.kind);
+        this.fresh.add(row.kind);
+      }
+      row.fresh.set(this.fresh.has(row.kind));
+      row.btn.setTags(row.kind === this.bestKind, this.fresh.has(row.kind));
       const v = itemOf(items, row.kind);
       if (!v) continue;
       const sig = v.level + '|' + v.maxed + '|' + v.locked + '|' + v.current + '|' + v.next;
@@ -272,9 +391,10 @@ export class UpgradesTab implements HubTab {
         );
       }
       row.locked.set(v.locked);
-      const lockDepth = row.kind === 'cooling' ? this.kit.ctx.balance.upgrades.cooling.unlockDepth : 0;
+      const lockDepth = row.kind === 'cooling' ? ctx.balance.upgrades.cooling.unlockDepth : 0;
       row.btn.set(v.maxed ? 'max' : v.locked ? 'locked' : 'buy', v.cost, v.affordable, lockDepth > 0 ? t('shop.lockedAt', { depth: groupInt(lockDepth) }) : '');
     }
+    this.moreVis.set(hidden > 0);
   }
 }
 

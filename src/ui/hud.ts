@@ -85,6 +85,16 @@ export class Hud {
   private lastRest = -1;
   private readonly packFull: Flag;
   private readonly packBlink: Replay;
+  /** The bar and its icon bump when a flying ore gem lands (Phase 1; packEl has its own animations). */
+  private readonly packBar: HTMLElement;
+  private readonly barTick: Replay;
+  private readonly iconTick: Replay;
+  private tickPending = false;
+  /** Ore gems in flight per rarity: the bar shows them only once they land. */
+  private readonly flying: number[] = [];
+  private flyingTotal = 0;
+  /** Cached bar rect (measurePack: init, resize, fonts settled), never read in the frame path. */
+  private readonly barRect = { left: 0, top: 0, width: 0, height: 0 };
 
   private readonly heatVis: Vis;
   private readonly heatVar: VarSlot;
@@ -243,13 +253,18 @@ export class Hud {
       bar.appendChild(s);
       this.segs.push(s);
       this.segLast.push(-1);
+      this.flying.push(0);
     }
     this.rest = h(doc, 'span', 'dh-pack__rest');
     bar.appendChild(this.rest);
-    add(this.packEl, icon(doc, ICON_BACKPACK), packLabel, packCount, bar);
+    const packIcon = icon(doc, ICON_BACKPACK);
+    add(this.packEl, packIcon, packLabel, packCount, bar);
     this.packCount = new TextSlot(packCount);
     this.packFull = new Flag(this.packEl, 'is-full');
     this.packBlink = new Replay(this.packEl, 'is-blink');
+    this.packBar = bar;
+    this.barTick = new Replay(bar, 'dh-tick');
+    this.iconTick = new Replay(packIcon, 'dh-tick');
     add(this.bc, combo, heat, this.packEl);
     parent.appendChild(this.bc);
   }
@@ -261,6 +276,59 @@ export class Hud {
 
   blinkBackpack(): void {
     this.packBlink.play();
+  }
+
+  /** An ore gem left its block for the bar: hold that ore back from the bar until it lands. */
+  gemLaunched(rarity: number): void {
+    const r = Math.max(0, Math.min(RARITY_COUNT - 1, rarity | 0));
+    this.flying[r]++;
+    this.flyingTotal++;
+  }
+
+  /** A gem reached the bar: the next HUD pass adds its ore and bumps the bar. */
+  gemLanded(rarity: number): void {
+    const r = Math.max(0, Math.min(RARITY_COUNT - 1, rarity | 0));
+    if (this.flying[r] > 0) {
+      this.flying[r]--;
+      this.flyingTotal--;
+    }
+    this.tickPending = true;
+  }
+
+  /** Ore held back for gems still in flight (tests). */
+  get oreInFlight(): number {
+    return this.flyingTotal;
+  }
+
+  /**
+   * Read the bar's rect once (layout read): from init, resize and the fonts-settled timer only,
+   * never from the frame path. The bar sits at the bottom of a bottom-anchored, centred column, so
+   * the cache stays right while the heat, combo or ride rows come and go above it.
+   */
+  measurePack(): void {
+    const el = this.packBar as HTMLElement & { getBoundingClientRect?: () => DOMRect };
+    if (typeof el.getBoundingClientRect !== 'function') return;
+    const r = el.getBoundingClientRect();
+    this.barRect.left = r.left;
+    this.barRect.top = r.top;
+    this.barRect.width = r.width;
+    this.barRect.height = r.height;
+  }
+
+  /**
+   * Where a gem for the `count`-th ore lands: the spot in the cached bar where its segment ends
+   * (no layout read). Falls back to the bottom centre of the viewport before the first measure.
+   */
+  gemTarget(count: number, cap: number, viewW: number, viewH: number, out: { x: number; y: number }): void {
+    const b = this.barRect;
+    if (b.width <= 0) {
+      out.x = viewW * 0.5;
+      out.y = viewH - 40;
+      return;
+    }
+    const f = cap > 0 ? Math.max(0, Math.min(1, (count - 0.5) / cap)) : 0.5;
+    out.x = b.left + b.width * f;
+    out.y = b.top + b.height * 0.5;
   }
 
   /** Per render frame: animations that must be smooth (coin count-up). No DOM writes. */
@@ -343,16 +411,18 @@ export class Hud {
     this.rumbleVis.set(rumble && !atSurface);
     this.rumblePromptVis.set(rumble && !atSurface && !riding);
 
-    // backpack
-    const count = st.backpack.count;
+    // backpack: ore whose gem is still flying shows once it lands (Phase 1), so the bar ticks up
+    // gem by gem instead of jumping when the ore is collected.
+    const count = Math.max(0, st.backpack.count - this.flyingTotal);
+    const shownFull = cap > 0 && count >= cap;
     if (count !== this.lastCount || cap !== this.lastCap) {
       this.lastCount = count;
       this.lastCap = cap;
-      this.packCount.set(full ? t('hud.backpack.full') + ' ' + t('hud.backpack.count', { count, cap }) : t('hud.backpack.count', { count, cap }));
+      this.packCount.set(shownFull ? t('hud.backpack.full') + ' ' + t('hud.backpack.count', { count, cap }) : t('hud.backpack.count', { count, cap }));
       const by = st.backpack.byRarity;
       let used = 0;
       for (let r = 0; r < RARITY_COUNT; r++) {
-        const v = Math.max(0, by[r] | 0);
+        const v = Math.max(0, (by[r] | 0) - this.flying[r]);
         used += v;
         if (v !== this.segLast[r]) {
           this.segLast[r] = v;
@@ -365,7 +435,12 @@ export class Hud {
         this.rest.style.setProperty('flex-grow', String(rest));
       }
     }
-    this.packFull.set(full);
+    this.packFull.set(shownFull);
+    if (this.tickPending) {
+      this.tickPending = false;
+      this.barTick.play();
+      this.iconTick.play();
+    }
 
     // heat (Magma) and combo (Crystal)
     const inMagma = !atSurface && p.y >= 0 && layerOfRow(p.y) === LAYER.Magma;

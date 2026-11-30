@@ -201,6 +201,7 @@ export function noopPlayer(): PlayerApi {
     mode: 'idle' as const,
     atSurface: true,
     digTarget: null,
+    damaged: () => 0,
     lift: { state: 'none' as const, t: 0, durationS: 0, cageY: 0, remainingS: 0 },
     depth() {
       return depthOfRow(p.y);

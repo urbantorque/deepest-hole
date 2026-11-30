@@ -696,6 +696,8 @@ export const en: Record<string, string> = {
   'hub.tab.pets': 'Pets',
   'hub.tab.museum': 'Museum',
   'hub.tab.rebirth': 'Rebirth',
+  // Screen-reader label of a tab that holds the Best buy (the small dot on it).
+  'hub.tab.bestInside': '{tab}: best buy inside',
   'offer.oreBoost.title': 'Ore ×2 for 5 min',
   'offer.oreBoost.active': 'Ore ×2 active: {time}',
   'offer.oreBoost.cooldown': 'Back in {time}',
@@ -724,6 +726,11 @@ export const en: Record<string, string> = {
   'shop.unit.cooling': '{v}%',
   'shop.unit.nightShift': '{v}h',
   'shop.unit.petSlots': '{v} slots',
+  // Phase 1: the one card that earns the most per coin, a card's first appearance, more to come.
+  'shop.bestBuy': 'Best buy',
+  'hub.sold': 'Sold for {v} coins.',
+  'shop.new': 'New',
+  'shop.moreSoon': 'More upgrades unlock as you play.',
 
   // --- Eggs / Pets (SPEC §7) ---
   'eggs.buy': 'Buy + hatch',

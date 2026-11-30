@@ -120,7 +120,7 @@ Fault lines do not re-trigger from `chain` breaks.
 
 **Dig**: B finds the target (pointer cell if adjacent, else facing/down), checks `mechanics.isPhased`,
 accumulates damage `digPower × mechanics.digSpeedMult() × dt / hp` (break time floored at 0.08 s),
-emits `block:hit`, keeps partial damage 2 s after release, calls `world.breakCell(x,y,'dig')`.
+emits `block:hit`, keeps partial damage 2 s after release (listed by `player.damaged(out)`, so render keeps those crack stages), calls `world.breakCell(x,y,'dig')`.
 
 **Ore value** (C): `base[rarity] × layerMult × mutation × (goldRush ? 2 : 1) × comboMult × permanentMult × (oreBoost ? 2 : 1)`.
 Mutation roll: Rainbow 0.1% → Golden 1% → (Crystal Rain active) Crystal 20%. Luck shifts rarity weights.
@@ -201,8 +201,11 @@ Nothing is built inside a discovery event: every GPU program is compiled on the 
 cavern and model and Wendy are built in idle time ahead of need, Museum plinths are built one per idle
 period, Buried Room props are built hidden once the camera is within 120 rows of the room (QA R3-13), far
 terrain chunks are prefetched in idle time with at most one chunk job per animation frame across the
-in-frame and idle paths (QA R3-03), a dug cell re-meshes only the diggable band of its chunk (QA R3-02), and ~100 fixed sound recipes are pre-rendered with OfflineAudioContext (≤ 6 MB, current layer
+in-frame and idle paths (QA R3-03), a dug cell re-meshes only the diggable band of its chunk (QA R3-02), and about 160 fixed sound recipes are pre-rendered with OfflineAudioContext (≤ 6 MB, current layer
 first) and replayed as single buffer sources. Focus pans keep the miner inside the HUD-safe band.
+The impact hold on heavy breaks (Roadmap Phase 1, `src/render/juice.ts`) slows only the render dt of the camera and
+particles for 40-70 ms; the simulation, clock and loop never pause for juice. Particles are one pool of 200 drawn by two
+instanced meshes (lit chunks; soft quads, additive or normal in one draw call), with debris floors found once at spawn.
 
 ## 8. Strings
 
@@ -225,7 +228,7 @@ fossils, rooms, certificates `cert.<depth>.title/.body`, grade verdicts `grade.<
 When `environment !== 'crazygames'`, main exposes `window.__dh`:
 `setDepth(m)` (B `player.teleport` + `debug` breaks), `grant(coins)` (C `addCoins('grant')`),
 `triggerEvent(name)` (E `events.trigger`), `spawnFind(id)` (F `museum.grantFind`),
-`fillBackpack()` (C `debugFillBackpack`), plus `ctx`, `loop`, `forceAdErrors(on)`, `advance(s)`.
+`fillBackpack()` (C `debugFillBackpack`), plus `ctx`, `loop`, `forceAdErrors(on)`, `advance(s)`, the perf probe, `clearNews()` and `audioMix()` (Roadmap Phase 1: renders every sound alone through the mix chain and checks it against `src/audio/dev/measure.ts` targets; loaded on demand as its own chunk).
 
 ## 11. Shared pure helpers (lead-owned, use them; don't re-implement)
 

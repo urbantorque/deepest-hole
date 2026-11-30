@@ -35,7 +35,8 @@ export class Drone {
     if (want >= 0) this.start(want);
   }
 
-  private start(layer: number): void {
+  /** Start `layer`'s drone now (update() does this; public for the mix measurement in dev/measure.ts). */
+  start(layer: number): void {
     const e = this.e;
     const ac = e.ac;
     const bus = e.bus(BUS.ambient);

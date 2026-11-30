@@ -180,6 +180,32 @@ describe('digging: break time and partial damage (SPEC §2)', () => {
     expect(e.world.isDug(SPAWN_X, 6)).toBe(true);
   });
 
+  it('damaged() lists remembered partial damage until it expires or the block breaks (Roadmap Phase 1, CUT_CORNERS #5)', () => {
+    const r = rig();
+    const out = [0, 1, 2, 3].map(() => ({ x: 0, y: 0, progress: 0 }));
+    r.player.teleport(SPAWN_X, 5);
+    expect(r.player.damaged(out)).toBe(0);
+    r.input.setVirtual('dig', true);
+    r.step(30); // half of a 1 s block
+    r.input.setVirtual('dig', false);
+    r.step(60); // released 1 s ago: still remembered
+    expect(r.player.digTarget).toBeNull();
+    expect(r.player.damaged(out)).toBe(1);
+    expect(out[0]).toMatchObject({ x: SPAWN_X, y: 6 });
+    expect(out[0].progress).toBeCloseTo(0.5, 6);
+    expect(r.player.damaged(out.slice(0, 0))).toBe(0); // never writes past the caller's array
+    r.step(80); // 2.33 s: expired
+    expect(r.player.damaged(out)).toBe(0);
+
+    const b = rig();
+    b.player.teleport(SPAWN_X, 5);
+    b.input.setVirtual('dig', true);
+    b.step(30);
+    b.world.breakCell(SPAWN_X, 6, 'debug'); // broken under the miner (chain, blast)
+    b.input.setVirtual('dig', false);
+    expect(b.player.damaged(out)).toBe(0);
+  });
+
   it('switching to another block keeps the first block\x27s damage', () => {
     const r = rig();
     r.player.teleport(SPAWN_X, 5);

@@ -153,3 +153,7 @@ Lanes append requests here; the lead applies them (SPEC §0.2 Phase 1). One entr
   - `clearNews()`: drops queued and shown cards, banners, toasts and the caption; used by `__dh.clearNews()` in the e2e layer shots (lead, QA R3-26).
 - Why: see DECISIONS.md "Phase 4 round 3".
 - Status: applied (lanes, Phase 4 round 3; checked by the lead)
+
+## Roadmap Phase 1 (applied; additive)
+
+- `PlayerApi.damaged(out: DamagedCellView[]): number` and `DamagedCellView { x, y, progress }` (`src/core/contracts.ts`): the cells holding remembered partial damage (up to `out.length`, unexpired, still solid), written into a caller-owned array. Render keeps their crack stages (CUT_CORNERS #5). The fake player in `src/core/testing.ts` returns 0.

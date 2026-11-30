@@ -15,10 +15,15 @@
  * Layers (z-index): 1 screen fx, 2 world pops, 3 HUD, 4 hints/cards/banners, 5 full panels,
  * 6 stamp/bubble/toasts (must read over the hub), 7 ad spinner.
  * Motion: transforms and opacity only; prefers-reduced-motion removes bounces, pulses and shakes.
+ * Type: "DH Nunito" (src/ui/font.ts: the variable Latin subset inlined as woff2, SIL OFL 1.1)
+ * first, the old rounded stack after it. Body 700; headings, labels and numbers 800-900.
  */
+import { FONT_CSS } from './font';
+
 export const CSS = `
+/* Display font: Nunito (SIL Open Font License 1.1), shipped inline as "DH Nunito" (src/ui/font.ts). */
 .dh-ui{--fs:clamp(13px,calc(min(1.6vh,0.9vw) + 6px),18px);font-size:var(--fs);line-height:1.2;
-font-family:ui-rounded,"Arial Rounded MT Bold","Nunito","Segoe UI","Trebuchet MS",system-ui,sans-serif;font-weight:700;
+font-family:"DH Nunito",ui-rounded,"Arial Rounded MT Bold","Nunito","Segoe UI","Trebuchet MS",system-ui,sans-serif;font-weight:700;
 color:var(--ink);--ink:#fff4e2;--ink-dim:#e8d5b8;--ink-dark:#2a1a0c;--edge:#120b07;--panel:rgba(36,24,16,.9);
 --panel-solid:#2b1e15;--panel-2:#3f2d20;--panel-3:#523b2a;--accent:#ffc531;--accent-lip:#9c6a06;--cream:#fff1d0;
 --cream-lip:#b38f62;--danger:#ff5a4a;--good:#7ce37c;--tap:2.9em;--pad:calc(.5em + 4px);
@@ -187,6 +192,11 @@ display:flex;flex-direction:column;align-items:stretch;gap:.4em;pointer-events:n
 .dh-pack.is-full{animation:dh-pulse-red .8s ease-in-out infinite}
 .dh-pack.is-full .dh-pack__count{color:#ff8a7a}
 @keyframes dh-pulse-red{50%{box-shadow:0 0 0 .25em rgba(255,90,74,.55),0 .2em 0 rgba(0,0,0,.35)}}
+/* An ore gem landed (Phase 1): the bar and its icon tick. Own elements, so the pack's pulse and blink keep running. */
+.dh-pack__bar.dh-tick-a{animation:dh-tickbar-a .26s ease-out}.dh-pack__bar.dh-tick-b{animation:dh-tickbar-b .26s ease-out}
+@keyframes dh-tickbar-a{35%{transform:scale(1.03,1.5)}}@keyframes dh-tickbar-b{35%{transform:scale(1.03,1.5)}}
+.dh-pack>.dh-ico.dh-tick-a{animation:dh-tickico-a .3s ease-out}.dh-pack>.dh-ico.dh-tick-b{animation:dh-tickico-b .3s ease-out}
+@keyframes dh-tickico-a{35%{transform:scale(1.22) rotate(-8deg)}}@keyframes dh-tickico-b{35%{transform:scale(1.22) rotate(-8deg)}}
 .dh-pack.is-blink-a{animation:dh-pblink-a .5s ease-out}.dh-pack.is-blink-b{animation:dh-pblink-b .5s ease-out}
 @keyframes dh-pblink-a{30%{transform:scale(1.05);box-shadow:0 0 0 .3em rgba(255,90,74,.7)}}
 @keyframes dh-pblink-b{30%{transform:scale(1.05);box-shadow:0 0 0 .3em rgba(255,90,74,.7)}}
@@ -221,6 +231,9 @@ text-shadow:var(--outline),0 0 .5em rgba(255,40,30,.8);letter-spacing:.03em;poin
 
 /* ---------- world pops ---------- */
 .dh-pops{position:absolute;inset:0;z-index:2;pointer-events:none;overflow:hidden}
+/* Over a full panel the pops layer rises above it: the sell shower and burst play over the hub
+   (they flew under its sheet before). Nothing in the world pops while a panel pauses the game. */
+.dh-ui.has-panel .dh-pops{z-index:6}
 .dh-pop{position:absolute;left:0;top:0;display:flex;flex-direction:column;align-items:center;opacity:0;white-space:nowrap;
 font-weight:900;font-size:1.25em;color:var(--rc,#fff);text-shadow:var(--outline);will-change:transform,opacity}
 .dh-pop__tag{font-size:.74em;letter-spacing:.06em;color:#fff}
@@ -244,6 +257,29 @@ text-shadow:none!important;-webkit-text-stroke:.05em var(--edge)}
 @keyframes dh-flyx-b{0%{opacity:1;transform:translateX(var(--x0))}90%{opacity:1}100%{opacity:0;transform:translateX(var(--x1))}}
 @keyframes dh-flyy-a{0%{transform:translateY(var(--y0)) scale(.7)}100%{transform:translateY(var(--y1)) scale(1)}}
 @keyframes dh-flyy-b{0%{transform:translateY(var(--y0)) scale(.7)}100%{transform:translateY(var(--y1)) scale(1)}}
+/* The sell burst (Phase 1): a big "+amount" that thumps up from the Sell button over the hub. */
+.dh-pop.is-sell{--rc:#ffc531;font-size:2.4em}
+.dh-pop.is-sell.dh-pop-a{animation:dh-popsell-a 1.25s cubic-bezier(.2,.9,.3,1.2) forwards}.dh-pop.is-sell.dh-pop-b{animation:dh-popsell-b 1.25s cubic-bezier(.2,.9,.3,1.2) forwards}
+@keyframes dh-popsell-a{0%{opacity:0;transform:translate(calc(var(--x) - 50%),calc(var(--y) - 50%)) scale(.4)}
+18%{opacity:1;transform:translate(calc(var(--x) - 50%),calc(var(--y) - 115%)) scale(1.2)}30%{transform:translate(calc(var(--x) - 50%),calc(var(--y) - 115%)) scale(1)}
+75%{opacity:1}100%{opacity:0;transform:translate(calc(var(--x) - 50%),calc(var(--y) - 115% - 1em)) scale(1)}}
+@keyframes dh-popsell-b{0%{opacity:0;transform:translate(calc(var(--x) - 50%),calc(var(--y) - 50%)) scale(.4)}
+18%{opacity:1;transform:translate(calc(var(--x) - 50%),calc(var(--y) - 115%)) scale(1.2)}30%{transform:translate(calc(var(--x) - 50%),calc(var(--y) - 115%)) scale(1)}
+75%{opacity:1}100%{opacity:0;transform:translate(calc(var(--x) - 50%),calc(var(--y) - 115% - 1em)) scale(1)}}
+/* Ore gems flying to the backpack bar (Phase 1): above the HUD, so they land on the bar. The outer
+   node moves along X, its <i> along Y (popping up out of the block, then down), the <b> is the gem. */
+.dh-gems{position:absolute;inset:0;z-index:4;pointer-events:none;overflow:hidden}
+.dh-gem{position:absolute;left:0;top:0;opacity:0;width:.95em;height:.95em;will-change:transform,opacity}
+.dh-gem>i{display:block;width:100%;height:100%}
+.dh-gem>i>b{display:block;width:100%;height:100%;border-radius:.2em;background:var(--rc,#fff);border:.14em solid var(--edge);
+box-shadow:inset .14em .14em 0 rgba(255,255,255,.55);transform:rotate(45deg) scale(.82)}
+.dh-gem.dh-r6>i>b{background:linear-gradient(135deg,#ff5f6d,#ffc371,#7ce37c,#4a9dff,#c86bff)}
+.dh-gem-a{animation:dh-gemx-a .55s linear forwards}.dh-gem-b{animation:dh-gemx-b .55s linear forwards}
+.dh-gem-a>i{animation:dh-gemy-a .55s cubic-bezier(.3,-0.9,.75,.55) forwards}.dh-gem-b>i{animation:dh-gemy-b .55s cubic-bezier(.3,-0.9,.75,.55) forwards}
+@keyframes dh-gemx-a{0%{opacity:1;transform:translateX(calc(var(--x0) - 50%))}88%{opacity:1}100%{opacity:0;transform:translateX(calc(var(--x1) - 50%))}}
+@keyframes dh-gemx-b{0%{opacity:1;transform:translateX(calc(var(--x0) - 50%))}88%{opacity:1}100%{opacity:0;transform:translateX(calc(var(--x1) - 50%))}}
+@keyframes dh-gemy-a{0%{transform:translateY(calc(var(--y0) - 50%)) scale(1.25)}100%{transform:translateY(calc(var(--y1) - 50%)) scale(.7)}}
+@keyframes dh-gemy-b{0%{transform:translateY(calc(var(--y0) - 50%)) scale(1.25)}100%{transform:translateY(calc(var(--y1) - 50%)) scale(.7)}}
 
 /* ---------- toasts, banners, reward ---------- */
 .dh-toasts{position:absolute;z-index:6;top:calc(var(--pad) + var(--sat));left:50%;width:min(24em,46vw);transform:translateX(-50%);pointer-events:none}
@@ -440,7 +476,8 @@ border:.13em solid var(--edge);border-bottom:0;white-space:nowrap;touch-action:m
 .dh-tab .dh-ico{width:1.25em;height:1.25em}
 .dh-tab[aria-selected="true"]{background:var(--panel-3);color:#fff;box-shadow:inset 0 .2em 0 var(--accent)}
 .dh-tab:focus-visible{outline:3px solid #7fd3ff;outline-offset:-3px}
-.dh-tab__dot{position:absolute;right:.3em;top:.25em;width:.6em;height:.6em;border-radius:999px;background:var(--accent);border:.1em solid var(--edge)}
+/* The Best buy waits on this tab (Phase 1): the Best buy green. */
+.dh-tab__dot{position:absolute;right:.3em;top:.25em;width:.6em;height:.6em;border-radius:999px;background:var(--good);border:.1em solid var(--edge)}
 .dh-ui.is-narrow .dh-tab span.dh-tab__label{display:none}
 /* The Inspector's first-sell / first-purchase line (QA R3-06): the cards' strip, below the tab
    pane. Only the scrolling pane's bottom edge moves while it shows; no tile or button moves. The
@@ -449,8 +486,23 @@ border:.13em solid var(--edge);border-bottom:0;white-space:nowrap;touch-action:m
 .dh-hubsay{margin:0 .6em .45em;animation:dh-rm-in .25s ease-out}
 .dh-pane{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#7a5a3c transparent;padding:.6em .6em 1em;-webkit-overflow-scrolling:touch}
 .dh-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(15.5em,1fr));gap:.5em}
-.dh-tile{display:grid;grid-template-columns:auto 1fr auto;gap:.15em .55em;align-items:center;padding:.5em .55em;border-radius:10px;background:var(--panel-2);
+.dh-tile{position:relative;display:grid;grid-template-columns:auto 1fr auto;gap:.15em .55em;align-items:center;padding:.5em .55em;border-radius:10px;background:var(--panel-2);
 border:.13em solid var(--edge)}
+/* Best buy (Phase 1): one card, a green ribbon and a soft green glow (the FTUE "Start here!" is
+   yellow and wins on the Pickaxe). "New": a card's first appearance this session, until the hub closes. */
+.dh-tile.is-best,.dh-hero.is-best{box-shadow:0 0 0 .16em rgba(124,227,124,.8),0 0 .9em rgba(124,227,124,.25)}
+/* The soft glow breathes on its own layer (opacity only, no box-shadow animation). */
+.dh-tile.is-best::after,.dh-hero.is-best::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+box-shadow:0 0 1.4em .2em rgba(124,227,124,.45);opacity:.35;animation:dh-bestglow 2.4s ease-in-out infinite}
+@keyframes dh-bestglow{50%{opacity:1}}
+.dh-tile__ribbon,.dh-tile__new{position:absolute;z-index:1;top:-.62em;padding:.12em .55em;border-radius:999px;border:.14em solid var(--edge);font-weight:900;font-size:.92em;
+line-height:1.1;white-space:nowrap;pointer-events:none}
+.dh-tile__ribbon{right:.6em;background:var(--good);color:#10260f}
+.dh-tile__new{left:.6em;background:#bfe9ff;color:#0d2a3a;text-transform:uppercase;letter-spacing:.05em}
+.dh-tile .dh-btn:focus-visible{position:relative;z-index:2}
+.dh-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.dh-more{grid-column:1/-1;padding:.35em .6em;color:var(--ink-dim);font-weight:700;font-size:.95em;text-align:center}
+.dh-more.dh-off{display:none}
 .dh-tile__icon{grid-row:1/3;width:2.6em;height:2.6em;display:flex;align-items:center;justify-content:center;border-radius:10px;background:#1f150e}
 .dh-tile__icon .dh-ico{width:2.1em;height:2.1em}
 /* Names wrap (up to three lines) instead of clipping ("Cooling Suit", certificate titles: QA R1-40). */
@@ -471,6 +523,7 @@ border:.13em solid var(--edge)}
 .dh-hero .dh-btn{grid-column:2;justify-self:start;min-width:9em}
 .dh-hero__ribbon{position:absolute;right:.6em;top:-.7em;padding:.15em .6em;border-radius:999px;background:var(--accent);color:var(--ink-dark);border:.14em solid var(--edge);
 font-weight:900;font-size:.92em}
+.dh-hero__ribbon.is-best{z-index:1;background:var(--good);color:#10260f}
 .dh-ladder{display:flex;flex-wrap:wrap;gap:.35em}
 .dh-rung{display:inline-flex;align-items:center;gap:.25em;padding:.2em .55em;border-radius:999px;background:#1f150e;border:.12em solid var(--edge);font-size:.92em;color:var(--ink-dim)}
 .dh-rung.is-have{color:var(--good)}
@@ -592,6 +645,10 @@ border:.18em solid rgba(18,11,7,.9);box-shadow:0 .22em 0 rgba(0,0,0,.45);touch-a
 .dh-ui .dh-rumbleprompt,.dh-ui .dh-fx--rumble,.dh-ui .dh-fx--heat.is-hot::after,.dh-ui .dh-hatch__egg,.dh-ui .dh-hatch.is-reveal .dh-hatch__beam{animation:none!important}
 .dh-ui .dh-brow,.dh-ui .dh-card,.dh-ui .dh-return,.dh-ui .dh-toast{transition-duration:.01ms!important}
 .dh-ui .dh-fly-a,.dh-ui .dh-fly-b,.dh-ui .dh-fly-a>i,.dh-ui .dh-fly-b>i{animation:none!important;opacity:0!important}
+.dh-ui .dh-gem-a,.dh-ui .dh-gem-b,.dh-ui .dh-gem-a>i,.dh-ui .dh-gem-b>i{animation:none!important;opacity:0!important}
+.dh-ui .dh-pack__bar,.dh-ui .dh-pack>.dh-ico,.dh-ui .is-best::after{animation:none!important}
+.dh-ui .dh-pop.is-sell{transform:translate(calc(var(--x) - 50%),calc(var(--y) - 115%))}
+.dh-ui .dh-pop.is-sell.dh-pop-a,.dh-ui .dh-pop.is-sell.dh-pop-b{animation-name:dh-rm-inout!important}
 .dh-ui .dh-hatch.is-reveal .dh-hatch__egg{opacity:0}
 .dh-ui .dh-banner-a,.dh-ui .dh-banner-b,.dh-ui .dh-caption-a,.dh-ui .dh-caption-b,.dh-ui .dh-reward-a,.dh-ui .dh-reward-b{animation-name:dh-rm-inout!important}
 .dh-ui .dh-stamp-a .dh-stamp__ring,.dh-ui .dh-stamp-b .dh-stamp__ring,.dh-ui .dh-hatch.is-reveal .dh-hatch__pet{animation-name:dh-rm-in!important}
@@ -608,6 +665,7 @@ export function injectStyles(doc: Document): void {
   if (typeof doc.getElementById === 'function' && doc.getElementById(id)) return;
   const el = doc.createElement('style');
   el.setAttribute('id', id);
-  el.textContent = CSS;
+  // The @font-face rule (the inline Nunito woff2) goes first, then the UI sheet.
+  el.textContent = FONT_CSS + CSS;
   head.appendChild(el);
 }

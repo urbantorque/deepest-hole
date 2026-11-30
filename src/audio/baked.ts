@@ -5,6 +5,11 @@
  * per play is applied at playback as voice gain (strength, volume) or playback rate (dig pitch and
  * jitter), which is how those parameters act in the recipes.
  *
+ * Layered sounds (Phase 1 "Feel") bake their parts apart and replay them on ONE voice: a dig hit is
+ * the layer hit plus the tool layer (`tool`, by tool family, tier pitch as rate); a break is the
+ * crunch plus the shared `thump` (break weight as the thump's gain and rate). The tool layers are
+ * baked only for the tool in hand (about 45 KB per family; the thump is 18 KB).
+ *
  * Durations are generous on purpose: the bank trims the silence after rendering.
  */
 import { SPECIAL } from '../core/ids';
@@ -77,8 +82,10 @@ export const BAKED = {
   shower: range(2, (crack) =>
     range(SHOWER_MAX - SHOWER_MIN + 1, (i) => ref(`shower.${crack}.${i + SHOWER_MIN}`, 1.2, (e) => sfx.coinShower(e, showerCoinsFor(i + SHOWER_MIN), crack === 1))),
   ),
-  /** [n - SELL_MIN] */
+  /** [n - SELL_MIN], at its base pitch (the payout pitch is the playback rate). */
   sell: range(SELL_MAX - SELL_MIN + 1, (i) => ref('sell.' + (i + SELL_MIN), 2.0, (e) => sfx.sell(e, i + SELL_MIN))),
+  /** Session-record flourish over the ka-ching (played at the sell's rate, delayed to the ka-ching). */
+  sellRecord: ref('sell.record', 1.6, (e) => sfx.sellRecord(e, 0, 0)),
   /** Fault-line ripple tick by chain index 0..9, and the crumble by chain length 1..12. */
   faultTick: range(10, (i) => ref('fault.tick.' + i, 0.5, (e) => sfx.faultTick(e, i))),
   faultCrumble: range(12, (i) => ref('fault.crumble.' + (i + 1), 1.6, (e) => sfx.faultCrumble(e, i + 1))),
@@ -95,12 +102,18 @@ export const BAKED = {
   liftDing: [ref('lift.ding.0', 2.0, (e) => sfx.liftDing(e, false)), ref('lift.ding.1', 2.0, (e) => sfx.liftDing(e, true))],
   /** [close, open] */
   uiClick: [ref('ui.click.0', 0.6, (e) => sfx.uiClick(e, false)), ref('ui.click.1', 0.6, (e) => sfx.uiClick(e, true))],
-  /** [layer][variant], plain pitch (hardness/progress/jitter = playback rate). */
+  /** [layer][variant], plain pitch (hardness/progress/jitter = playback rate), no tool layer. */
   hit: range(LAYERS, (l) => range(HIT_VARIANTS, (k) => ref(`hit.${l}.${k}`, 0.3, (e) => sfx.digHit(e, l, 1, 0, false)))),
-  /** [layer][0 crunch, 1 shatter][variant], volume 1 (volume = voice gain, jitter = rate). */
+  /** [tool family][variant]: the tool layer alone at rate 1 (tier pitch and jitter = playback rate). */
+  tool: range(sfx.TOOL_FAMILIES, (f) => range(sfx.TOOL_VARIANTS, (k) => ref(`tool.${f}.${k}`, 0.4, (e) => sfx.toolHit(e, f, k)))),
+  /** [layer][0 crunch, 1 shatter][variant], volume 1, no thump (volume = voice gain, jitter = rate). */
   brk: range(LAYERS, (l) =>
-    range(2, (sh) => range(BREAK_VARIANTS, (k) => ref(`brk.${l}.${sh}.${k}`, 0.6, (e) => sfx.blockBreak(e, l, sh ? SPECIAL.Crystal : SPECIAL.None, 1, false)))),
+    range(2, (sh) =>
+      range(BREAK_VARIANTS, (k) => ref(`brk.${l}.${sh}.${k}`, 0.6, (e) => sfx.blockBreak(e, l, sh ? SPECIAL.Crystal : SPECIAL.None, 1, false, sfx.BREAK_WEIGHT.mid, false))),
+    ),
   ),
+  /** The break thump at mid weight (weight = its gain and rate on the break's voice). */
+  thump: ref('thump', 0.5, (e) => sfx.thump(e)),
 } as const;
 
 /** Every recipe (tests, budget checks). */

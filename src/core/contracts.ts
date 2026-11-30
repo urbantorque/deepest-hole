@@ -191,6 +191,14 @@ export interface LiftView {
   remainingS: number;
 }
 
+/** One remembered partially-dug cell (PlayerApi.damaged). */
+export interface DamagedCellView {
+  x: number;
+  y: number;
+  /** Damage 0..1. */
+  progress: number;
+}
+
 export interface PlayerApi {
   /** Current cell. */
   readonly x: number;
@@ -203,6 +211,12 @@ export interface PlayerApi {
   readonly atSurface: boolean;
   /** Cell being dug and its progress 0..1, or null. */
   readonly digTarget: { x: number; y: number; progress: number } | null;
+  /**
+   * Cells that still hold remembered partial damage (SPEC §2: kept 2 s after the last hit), the
+   * current target included. Writes up to `out.length` entries into `out` (caller-owned, reused)
+   * and returns how many it wrote. Roadmap Phase 1 / CUT_CORNERS #5: render keeps their crack stage.
+   */
+  damaged(out: DamagedCellView[]): number;
   readonly lift: LiftView;
   /** Displayed depth in metres (0 at surface). */
   depth(): number;

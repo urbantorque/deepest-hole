@@ -808,6 +808,10 @@ describe('World Depth Board: DOM writes only for what changed (QA R3-02)', () =>
     rivals.update(1 / 60);
     const { doc, root } = fakeRoot(1280, 720);
     const board = new Board(ctx, doc as unknown as Document, root as unknown as HTMLElement, false, () => {});
+    // Roadmap Phase 1: compact views write only the rows they show, so measure the full race (an
+    // underground overtake burst shows every row; update() alone never ends the burst).
+    board.setScene('dig');
+    board.onOvertake(false); // a rival passing you opens the full race
     board.update();
     board.update();
     // Count every DOM write in the board's subtree from here on.

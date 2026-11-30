@@ -1,6 +1,7 @@
 /**
  * Lane A render: small dynamic visuals.
- *  - Crack overlay on the dig target (4 stages by progress; SPEC §14 "block crack stages").
+ *  - Crack overlays on the dig target and every remembered partially-dug cell (4 stages by
+ *    progress; SPEC §14 "block crack stages", §2 damage kept 2 s; CUT_CORNERS #5).
  *  - Your lift cage + cable in your shaft, driven by player.lift.cageY (SPEC §5).
  *  - Wendy's castings (state.pickups) as glowing bobbing blobs (SPEC §9).
  *  - Lit gas fuses (mechanics.fuses): a pulsing green bulb before the blast (SPEC §3.1).
@@ -147,19 +148,93 @@ export class LiftCage {
   }
 }
 
+/** Cracked cells drawn at once: the digger remembers 4 partially-dug cells (SPEC §2). */
+export const CRACK_SLOTS = 4;
+/** Crack opacity on the cell being dug, and on remembered cells (slightly fainter). */
+export const CRACK_OPACITY = 0.6;
+export const CRACK_OPACITY_REMEMBERED = 0.4;
+
+export interface CrackCell {
+  x: number;
+  y: number;
+  progress: number;
+}
+
+const EMPTY_CELLS: readonly CrackCell[] = [];
+
+export interface CrackSlot {
+  x: number;
+  y: number;
+  stage: number;
+  /** The cell being dug right now (full opacity). */
+  target: boolean;
+}
+
+/**
+ * Which cells show cracks this frame (pure, zero alloc; CUT_CORNERS #5): the dig target first (its
+ * live progress), then every remembered partially-dug cell from PlayerApi.damaged, deduplicated,
+ * skipping cells below the first stage, at most out.length. Returns the count written to `out`.
+ */
+export function listCracks(target: CrackCell | null, cells: readonly CrackCell[], n: number, out: CrackSlot[]): number {
+  let m = 0;
+  if (target && out.length > 0) {
+    const s = CrackOverlay.stageFor(target.progress);
+    if (s >= 0) {
+      const o = out[m++];
+      o.x = target.x;
+      o.y = target.y;
+      o.stage = s;
+      o.target = true;
+    }
+  }
+  const count = Math.min(n, cells.length);
+  for (let i = 0; i < count && m < out.length; i++) {
+    const c = cells[i];
+    if (target && c.x === target.x && c.y === target.y) continue;
+    const s = CrackOverlay.stageFor(c.progress);
+    if (s < 0) continue;
+    let dup = false;
+    for (let j = 0; j < m; j++) if (out[j].x === c.x && out[j].y === c.y) dup = true;
+    if (dup) continue;
+    const o = out[m++];
+    o.x = c.x;
+    o.y = c.y;
+    o.stage = s;
+    o.target = false;
+  }
+  return m;
+}
+
+/**
+ * Crack overlays on up to CRACK_SLOTS cells: the dig target and every cell whose partial damage is
+ * still remembered (so resuming a block shows how far it already is). One mesh per slot; the 4
+ * stage geometries and 2 materials are shared, nothing is built per frame.
+ */
 export class CrackOverlay {
-  readonly mesh: Mesh;
+  readonly group = new Group();
+  readonly meshes: Mesh[] = [];
   private readonly stages: BufferGeometry[];
-  private stage = -1;
+  private readonly matTarget: MeshBasicMaterial;
+  private readonly matRemembered: MeshBasicMaterial;
+  private readonly slots: CrackSlot[] = [];
+  /** Cells drawn last update (tests). */
+  shown = 0;
 
   constructor() {
     this.stages = CRACKS.map(crackGeometry);
-    const mat = new MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.6, depthWrite: false });
-    this.mesh = new Mesh(this.stages[0], mat);
-    this.mesh.visible = false;
-    this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = 1;
-    this.mesh.name = 'crack';
+    this.matTarget = new MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: CRACK_OPACITY, depthWrite: false });
+    this.matRemembered = new MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: CRACK_OPACITY_REMEMBERED, depthWrite: false });
+    this.group.name = 'cracks';
+    for (let i = 0; i < CRACK_SLOTS; i++) {
+      const m = new Mesh(this.stages[0], this.matTarget);
+      m.visible = false;
+      m.frustumCulled = false;
+      m.renderOrder = 1;
+      m.name = 'crack';
+      this.meshes.push(m);
+      this.group.add(m);
+      this.slots.push({ x: 0, y: 0, stage: -1, target: false });
+    }
   }
 
   /** Stage 0..3 for dig progress (exported for tests). */
@@ -168,18 +243,36 @@ export class CrackOverlay {
     return progress < 0.25 ? 0 : progress < 0.5 ? 1 : progress < 0.75 ? 2 : 3;
   }
 
-  update(target: { x: number; y: number; progress: number } | null): void {
-    const s = target ? CrackOverlay.stageFor(target.progress) : -1;
-    if (s < 0 || !target) {
-      this.mesh.visible = false;
-      return;
+  /** Show cracks on the target and the first `n` remembered cells. Zero alloc. */
+  update(target: CrackCell | null, cells: readonly CrackCell[] = EMPTY_CELLS, n = 0): void {
+    const m = listCracks(target, cells, n, this.slots);
+    this.shown = m;
+    for (let i = 0; i < CRACK_SLOTS; i++) {
+      const mesh = this.meshes[i];
+      if (i >= m) {
+        mesh.visible = false;
+        continue;
+      }
+      const s = this.slots[i];
+      const geo = this.stages[s.stage];
+      if (mesh.geometry !== geo) mesh.geometry = geo;
+      const mat = s.target ? this.matTarget : this.matRemembered;
+      if (mesh.material !== mat) mesh.material = mat;
+      mesh.position.set(s.x, -s.y, 0.512);
+      mesh.visible = true;
     }
-    if (s !== this.stage) {
-      this.stage = s;
-      this.mesh.geometry = this.stages[s];
-    }
-    this.mesh.position.set(target.x, -target.y, 0.512);
-    this.mesh.visible = true;
+  }
+
+  /** Hide every crack (world reset, capture mode). */
+  hide(): void {
+    this.shown = 0;
+    for (let i = 0; i < CRACK_SLOTS; i++) this.meshes[i].visible = false;
+  }
+
+  /** Material of slot i (tests: remembered cells draw fainter). */
+  opacityOf(i: number): number {
+    const mat = this.meshes[i].material as MeshBasicMaterial;
+    return mat.opacity;
   }
 }
 
