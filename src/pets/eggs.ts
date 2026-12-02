@@ -5,9 +5,12 @@
  *    species of every egg you have unlocked.
  *  - Price = base x eggPriceGrowth^(pets + unhatched eggs you own from that egg), so a greedy
  *    buyer cannot farm one cheap egg forever (DECISIONS: Lane C).
+ *  - Roadmap Phase 3 (lane P): a merged pet counts as the 3^stars pets it was made of, so merging
+ *    never makes eggs cheaper; and eggs paid with an egg token never raise that egg's coin price
+ *    (they are counted in state.cooldowns under TOKEN_EGGS_KEY + kind and taken off the count).
  */
 import type { Balance } from '../config/balance';
-import type { EggKind, PetRarity } from '../core/ids';
+import { EGG_KINDS, type EggKind, type PetRarity } from '../core/ids';
 import type { Rng } from '../core/rng';
 import type { GameState } from '../core/state';
 import { SPECIES } from './species';
@@ -19,13 +22,19 @@ export function eggUnlocked(b: Balance, kind: EggKind, recordDepth: number): boo
   return recordDepth >= b.pets.eggs[kind].unlockDepth;
 }
 
-/** How many pets (+ unhatched eggs) the player owns that came from this egg kind. */
+/** Roadmap Phase 3: eggs of this kind paid with an egg token so far (state.tokenEggs, by EGG_KINDS index). */
+export function tokenEggsOf(state: GameState, kind: EggKind): number {
+  const v = state.tokenEggs ? state.tokenEggs[EGG_KINDS.indexOf(kind)] : 0;
+  return typeof v === 'number' && v > 0 ? Math.floor(v) : 0;
+}
+
+/** How many pets (+ unhatched eggs) the player owns that came from this egg kind (a merged pet counts 3^stars). */
 export function ownedFromEgg(state: GameState, kind: EggKind): number {
   let n = 0;
   const pets = state.pets;
   for (let i = 0; i < pets.length; i++) {
     const sp = SPECIES[pets[i].species];
-    if (sp && sp.egg === kind) n++;
+    if (sp && sp.egg === kind) n += Math.pow(3, Math.max(0, Math.min(6, pets[i].stars | 0)));
   }
   const eggs = state.eggs;
   for (let i = 0; i < eggs.length; i++) if (eggs[i].kind === kind) n++;
@@ -35,7 +44,8 @@ export function ownedFromEgg(state: GameState, kind: EggKind): number {
 export function eggPrice(b: Balance, state: GameState, kind: EggKind): number {
   if (kind === 'fossil') return 0;
   const base = b.pets.eggs[kind].price;
-  return Math.round(base * Math.pow(b.pets.eggPriceGrowth, ownedFromEgg(state, kind)));
+  const n = Math.max(0, ownedFromEgg(state, kind) - tokenEggsOf(state, kind));
+  return Math.round(base * Math.pow(b.pets.eggPriceGrowth, n));
 }
 
 /** Species indices an egg can hatch. Fossil: every species of the eggs unlocked at `recordDepth`. */

@@ -102,6 +102,9 @@ export interface ChunkManagerOptions {
   idle?: IdleScheduler | null;
   /** With `idle`: chunks within this many rows beyond the visible rows still get in-frame jobs (default 1 screen). */
   prefetchNearRows?: number;
+  /** Roadmap Phase 3 perf: chunks reaching row `skyFromRow` or below draw with this material (the starfield variant). */
+  skyMaterial?: Material;
+  skyFromRow?: number;
 }
 
 /** An idle period needs this much room left (ms) for another chunk job. */
@@ -248,6 +251,21 @@ export class ChunkManager {
   }
 
   /**
+   * The special of cell (x, y) as last sampled by the chunk holding row y, or -1 when no sampled
+   * chunk holds it (Roadmap Phase 3: crack overlays skip temple chimes). Reads the cache only.
+   */
+  specialAt(x: number, y: number): number {
+    const rows = this.opts.chunkRows;
+    for (let i = 0; i < this.active.length; i++) {
+      const c = this.active[i];
+      if (y < c.y0 || y >= c.y0 + rows) continue;
+      if (c.sampleNext <= y || !c.grid.covers(x, y)) return -1; // row not sampled (yet, or again)
+      return c.grid.special[c.grid.index(x, y)];
+    }
+    return -1;
+  }
+
+  /**
    * Per frame: keep the chunk window around `centerRow`, then do at most maxBuildsPerFrame chunk jobs
    * (nearest dirty chunk first). A job is a rebuild, or for a chunk that is not on screen yet one slice
    * of its first sampling (the last slice also meshes it). Returns the number of jobs done.
@@ -276,6 +294,9 @@ export class ChunkManager {
       const c = this.pool.length > 0 ? (this.pool.pop() as Chunk) : new Chunk(rows, this.material);
       c.k = k;
       c.reset(k * rows, rows);
+      // Only chunks that reach the Void's sky rows pay for the starfield shader.
+      const sky = this.opts.skyMaterial;
+      c.mesh.material = sky && (k + 1) * rows > (this.opts.skyFromRow ?? Infinity) ? sky : this.material;
       c.built = false;
       c.dirty = true;
       c.content.count = 0;

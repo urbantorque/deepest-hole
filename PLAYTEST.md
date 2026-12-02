@@ -75,6 +75,18 @@ Paste it next to your notes.
 - No hitch reported on the Chromebook, or `p95GameJs` under 4 ms there.
 - The listening pass ends with no sound marked harsh or too loud.
 
+## Phase 3 checks (Reasons to return; two short sessions a day apart)
+
+Use a saved game past 375 m, or jump there in the console (`__dh.setDepth(420)`, `__dh.grant(200000)`).
+
+- **Work Orders, day 1:** unlock them (`__dh.orders.unlock()` if the player is new), then let the player open the hub. Note whether they find the Orders button on their own, read an order aloud, and plan a dig around it.
+- **Work Orders, day 2:** the same player the next day. Do they open the clipboard first? Ask: "Did anything make you want to come back today?"
+- **Crystal Temple** (455 m, `__dh.setDepth(459)`): time how long they take to ring the four chimes low to high, without help. Over 60 s means the puzzle needs a clearer hint.
+- **Mother Lode** (`__dh.lode()` while underground): do they notice the plaque, follow the arrow and win? Note it if they lose because they opened the hub.
+- **Merging:** give three matching pets, open the Pets tab, and see whether the confirm makes the cost clear.
+- **Gerald finale** (`__dh.setDepth(995)`, then Rebirth tab → Wake Gerald, or `__dh.finale(3)`): note whether the timing ring and the snore make sense, and whether they catch the ore. Ask them which twist they picked and whether they noticed it in Field #2.
+- **The Void** (`__dh.void()`): ask "Where are you?" Pass if they mention space, stars or the bottom of the world.
+
 ## Results (fill in)
 
 | Player | Device | Q1 | Q2 | Q3 | Q4 | First sell | Rides | Top quote |

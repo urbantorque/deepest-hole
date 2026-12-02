@@ -18,6 +18,7 @@ import type {
   InspectorApi,
   MechanicsApi,
   MuseumApi,
+  OrdersApi,
   PetsApi,
   Platform,
   PlayerApi,
@@ -107,6 +108,16 @@ export class FakeWorld implements WorldApi {
     this.taken.add(this.k(x, y));
     this.bus.emit('ore:pulled', { x, y, rarity: c.ore as RarityId, cause });
     return c.ore;
+  }
+  private lode: { x: number; y: number } | null = null;
+  setLode(cell: { x: number; y: number } | null): void {
+    const prev = this.lode;
+    this.lode = cell ? { x: cell.x, y: cell.y } : null;
+    if (prev && (!cell || prev.x !== cell.x || prev.y !== cell.y)) this.bus.emit('cell:changed', { x: prev.x, y: prev.y });
+    if (cell) this.bus.emit('cell:changed', { x: cell.x, y: cell.y });
+  }
+  lodeCell(): { x: number; y: number } | null {
+    return this.lode;
   }
   faultLineCells(faultId: number, out: number[]): number {
     out.length = 0;
@@ -304,7 +315,14 @@ export function noopPets(): PetsApi {
     equip: () => false,
     unequip: noop,
     offlineRatePerS: () => 0,
+    mergePartners: () => [],
+    merge: () => null,
+    buyEggWithToken: () => false,
   };
+}
+
+export function noopOrders(): OrdersApi {
+  return { init: noop, update: noop, unlocked: () => false, list: () => [], claim: () => false, debugAdvanceDays: noop };
 }
 
 export function noopSave(): SaveApi {
@@ -413,6 +431,7 @@ export function noopEvents(): EventsApi {
     isActive: () => false,
     trigger: noop,
     wendy: () => null,
+    lode: () => null,
   };
 }
 
@@ -421,7 +440,7 @@ export function noopInspector(): InspectorApi {
 }
 
 export function noopCharacters(): CharactersApi {
-  return { init: noop, update: noop, cinematic: false, skipCinematic: noop };
+  return { init: noop, update: noop, cinematic: false, skipCinematic: noop, finale: false };
 }
 
 export function noopMuseum(): MuseumApi {
@@ -468,6 +487,7 @@ export function createTestCtx(overrides: Partial<Ctx> = {}): Ctx & { clock: Test
     inspector: noopInspector(),
     characters: noopCharacters(),
     museum: noopMuseum(),
+    orders: noopOrders(),
     ui: noopUi(),
     audio: noopAudio(),
     ...overrides,

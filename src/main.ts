@@ -266,6 +266,7 @@ async function boot(): Promise<void> {
   ctx.input.init(canvas);
   ctx.characters.init();
   ctx.museum.init();
+  ctx.orders.init();
   ctx.audio.init();
   ctx.ui.init(uiRoot);
   if (ctx.flags.capture) {
@@ -536,6 +537,79 @@ function installDebugHooks(ctx: Ctx, loop: FixedLoop, probe: PerfProbe, requestS
       console.table(off.map((r) => ({ name: r.name, problem: r.problem })));
       console.info(`[audio] ${rows.length} sounds, ${off.length} off target, ${(m.bakedBytes(rows) / 1048576).toFixed(2)} MB if every recipe were baked`);
       return { rows, off };
+    },
+
+    // ---- Roadmap Phase 3 debug hooks: each lane adds below its own marker (Edit only) ----
+    // [P3-O debug]
+    /** Work Orders (lane O): drive the Inspector's clipboard from the console. */
+    orders: {
+      /** The current orders (copies). */
+      list() {
+        return ctx.orders.list().map((o) => ({ ...o, params: { ...o.params }, reward: { ...o.reward } }));
+      },
+      /** Act as if the local date moved on by n days (rolls new dailies; Monday rolls the weekly). */
+      advanceDays(n = 1) {
+        ctx.orders.debugAdvanceDays(n);
+      },
+      /** Finish a slot's order now (0..2 daily, 3 weekly). */
+      complete(slot: number) {
+        (ctx.orders as { debugComplete?: (s: number) => void }).debugComplete?.(slot);
+      },
+      claim(slot: number) {
+        return ctx.orders.claim(slot);
+      },
+      /** Meet the unlock rule now (enough trips) and roll the first orders. */
+      unlock() {
+        const st = ctx.state;
+        st.stats.trips = Math.max(st.stats.trips, ctx.balance.orders.unlock.afterTrips);
+        ctx.orders.init(); // the unlock check (and first roll) without waiting for the next trip
+        return ctx.orders.unlocked();
+      },
+    },
+    // [P3-P debug]
+    /** Start a Mother Lode race now (the miner must be underground; qualified or not). Returns the geode cell or null. */
+    lode() {
+      ctx.events.trigger('motherLode');
+      const c = ctx.world.lodeCell();
+      return c ? { x: c.x, y: c.y } : null;
+    },
+    /** (The Crystal Temple's hall: __dh.setDepth(459) lands on its floor, row 458.) Give egg tokens (Work Order rewards) to try the Eggs tab. */
+    eggTokens(n = 1) {
+      ctx.state.eggTokens = Math.max(0, Math.floor(ctx.state.eggTokens + n));
+      return ctx.state.eggTokens;
+    },
+    // [P3-G debug]
+    /**
+     * Lane G: jump into the Gerald finale now (marks Gerald as seen; `snacks` > 0 adds a feeding
+     * beat). Returns false when it cannot start.
+     */
+    finale(snacks = 0) {
+      const st = ctx.state;
+      st.geraldSeen = true;
+      if (snacks > 0) st.snacks = Math.max(st.snacks, Math.floor(snacks));
+      ctx.bus.emit('finale:request', {});
+      return ctx.characters.finale;
+    },
+    /** Lane G: set this field's twist now (a key of BALANCE.ladder.twists, or 'none'); returns the twist in force. */
+    twist(id: string) {
+      if (id === 'none' || Object.prototype.hasOwnProperty.call(ctx.balance.ladder.twists, id)) ctx.state.twist = id as typeof ctx.state.twist;
+      return ctx.state.twist;
+    },
+    // [P3-V debug]
+    /**
+     * Lane V (Void art pass): jump to `m` metres (default 1,050, below Gerald's cavern), carve a 5 x 3
+     * viewing pocket (Phase blocks kept) and light it with a lamp of radius `lamp` (0 = normal lamp).
+     */
+    void(m = 1050, lamp = 7) {
+      return (ctx.render as unknown as { internals?: { voidDebug?: { jump(m: number, lamp: number): unknown } } }).internals?.voidDebug?.jump(m, lamp);
+    },
+    /** Lane V: render-only previews beside the miner: 'lode', 'lodeFar' (14 rows down), 'chimes', 'clear'. */
+    voidPreview(kind: 'lode' | 'lodeFar' | 'chimes' | 'clear' = 'lode') {
+      return (ctx.render as unknown as { internals?: { voidDebug?: { preview(k: string): unknown } } }).internals?.voidDebug?.preview(kind);
+    },
+    /** Lane V: play a cell effect at the miner, no game events: 'chime' | 'fizzle' (note 0..3), 'solved', 'lodeSpawn', 'lodeWin', 'lodeLost'. */
+    voidFx(name = 'chime', note = 0) {
+      return (ctx.render as unknown as { internals?: { voidDebug?: { fx(n: string, note: number): unknown } } }).internals?.voidDebug?.fx(name, note);
     },
   };
   (window as unknown as { __dh: typeof dh }).__dh = dh;

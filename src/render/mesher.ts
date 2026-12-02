@@ -8,7 +8,11 @@
  *    side/top/bottom quads only where the neighbour is (visually) air; decals (veins, fault cracks,
  *    planks) as thin quads just in front of the face.
  *  - air (y >= 0): one darker back-wall quad at z = -0.5 with baked corner AO. Gerald's cavern rows
- *    have no back wall here (the cavern shell provides a far one).
+ *    have no back wall here (the cavern shell provides a far one). Void back walls below the cavern
+ *    (outside rooms) carry aPhase = SKY_MARK: the terrain shader paints the parallax starfield there
+ *    (Roadmap Phase 3, lane V), so they get no baked specks.
+ *  - Roadmap Phase 3 cells: the Mother Lode geode (glowing Mythic cracks + a Lode content record) and
+ *    Crystal Temple chimes (note + 1 glowing pips + a Chime content record coloured by the note).
  *  - "object" cells (chests and room fossils/eggs standing in an open room): rendered like air plus a
  *    content record (the object model is instanced elsewhere).
  * Contents (ore gems, worms, pots...) are emitted as compact records for the instanced layer.
@@ -19,8 +23,10 @@ import { DIG_MAX_X, DIG_MIN_X, FIELD_COLS, isEdgeX } from '../core/field';
 import { LAYER, SPECIAL } from '../core/ids';
 import { phaseOffset } from '../core/phase';
 import { hash01 } from '../core/rng';
+import { SKY_MARK } from './materials';
 import {
   LIN_BACK,
+  LIN_CHIME,
   LIN_CRYSTAL,
   LIN_DECAL,
   LIN_FAULT,
@@ -29,9 +35,9 @@ import {
   LIN_GAS_PORE,
   LIN_GRASS,
   LIN_GRASS_DARK,
+  LIN_LODE_GLOW,
   LIN_PLANK_BACK,
   LIN_PLANK_DARK,
-  LIN_VOID_SPECKS,
   LAYER_PALETTES,
   blockColor,
 } from './palette';
@@ -69,8 +75,12 @@ export const CONTENT = {
   Bone: 7,
   Chest: 8,
   Vapour: 9,
+  /** Roadmap Phase 3: the Mother Lode geode (a = 0). */
+  Lode: 10,
+  /** Roadmap Phase 3: a Crystal Temple chime (a = note 0..3). */
+  Chime: 11,
 } as const;
-export const CONTENT_KINDS = 10;
+export const CONTENT_KINDS = 12;
 
 /** Compact per-chunk list of content records (preallocated). */
 export class ContentList {
@@ -119,7 +129,7 @@ export class ChunkGrid {
   readonly flags: Uint8Array;
   readonly fault: Int32Array;
   readonly room: Int8Array;
-  /** crystalColor for Crystal, findId for Find, fossilSet for FossilPiece. */
+  /** crystalColor for Crystal and Chime (its note), findId for Find, fossilSet for FossilPiece. */
   readonly aux: Int8Array;
   /** Linear base colour, 3 floats per cell. */
   readonly col: Float32Array;
@@ -251,7 +261,7 @@ export class ChunkGrid {
     this.flags[i] = (c.wall ? F_WALL : 0) | (c.diggable ? F_DIGGABLE : 0) | (isEdgeX(x) ? F_EDGE : 0);
     this.fault[i] = sp === SPECIAL.Fault ? c.faultId : -1;
     this.room[i] = c.roomId;
-    this.aux[i] = sp === SPECIAL.Crystal ? c.crystalColor : sp === SPECIAL.Find ? c.findId : sp === SPECIAL.FossilPiece ? c.fossilSet : -1;
+    this.aux[i] = sp === SPECIAL.Crystal || sp === SPECIAL.Chime ? c.crystalColor : sp === SPECIAL.Find ? c.findId : sp === SPECIAL.FossilPiece ? c.fossilSet : -1;
     blockColor(c.layer, c.wall, isEdgeX(x), sp, c.crystalColor, c.tint, hash01(seed, x, ly, 0x7c01), this.col, i * 3);
   }
 }
@@ -368,6 +378,10 @@ export interface MeshOptions {
 
 const AO = [1, 0.72, 0.55, 0.42];
 const SQ = Math.SQRT1_2;
+/** Glowing cracks around a Mother Lode geode (2 decal quads each). */
+export const LODE_CRACKS = 5;
+/** Gap between a chime's note pips (cell units). */
+export const CHIME_PIP_GAP = 0.14;
 
 /**
  * The band of columns whose geometry a change in the diggable columns (DIG_MIN_X..DIG_MAX_X) can
@@ -549,10 +563,13 @@ function emitBackWall(grid: ChunkGrid, opts: MeshOptions, out: MeshBuffers, i: n
   const fBR = AO[aoLevel(R, D, vis[i + W + 1] === VIS_SOLID)];
   const fBL = AO[aoLevel(L, D, vis[i + W - 1] === VIS_SOLID)];
   const z = BACK_Z;
-  const vBL = out.vert(x, -(y + 1), z, 0, 0, 1, r * fBL, g * fBL, b * fBL, 0, -1);
-  const vBR = out.vert(x + 1, -(y + 1), z, 0, 0, 1, r * fBR, g * fBR, b * fBR, 0, -1);
-  const vTR = out.vert(x + 1, -y, z, 0, 0, 1, r * fTR, g * fTR, b * fTR, 0, -1);
-  const vTL = out.vert(x, -y, z, 0, 0, 1, r * fTL, g * fTL, b * fTL, 0, -1);
+  // Void below Gerald's cavern, outside rooms (their planks stay planks): the starfield shows here,
+  // also behind a phased Phase block (Roadmap Phase 3, lane V).
+  const sky = layer === LAYER.Void && grid.room[i] < 0 && y >= opts.cavernTop + opts.cavernRows ? SKY_MARK : -1;
+  const vBL = out.vert(x, -(y + 1), z, 0, 0, 1, r * fBL, g * fBL, b * fBL, 0, sky);
+  const vBR = out.vert(x + 1, -(y + 1), z, 0, 0, 1, r * fBR, g * fBR, b * fBR, 0, sky);
+  const vTR = out.vert(x + 1, -y, z, 0, 0, 1, r * fTR, g * fTR, b * fTR, 0, sky);
+  const vTL = out.vert(x, -y, z, 0, 0, 1, r * fTL, g * fTL, b * fTL, 0, sky);
   // Flip the diagonal so AO interpolates symmetrically.
   if (fBL + fTR < fBR + fTL) {
     out.tri(vBR, vTR, vTL);
@@ -562,18 +579,10 @@ function emitBackWall(grid: ChunkGrid, opts: MeshOptions, out: MeshBuffers, i: n
   }
   out.faces.back++;
 
-  // Starfield specks on the Void back wall; faint glints in Crystal back walls.
+  // Faint glints in Crystal back walls. (The Void's old baked specks are gone: the shader's
+  // starfield replaces them, and specks glued to the wall would break its parallax.)
   if (opts.decor && grid.vis[i] !== VIS_SOLID) {
-    if (layer === LAYER.Void) {
-      for (let k = 0; k < 3; k++) {
-        if (hash01(opts.seed, x, y, 0x5a00 + k) > 0.55) continue;
-        const sx = x + 0.12 + 0.76 * hash01(opts.seed, x, y, 0x5a10 + k);
-        const sy = -(y + 0.12 + 0.76 * hash01(opts.seed, x, y, 0x5a20 + k));
-        const s = 0.025 + 0.035 * hash01(opts.seed, x, y, 0x5a30 + k);
-        const ci = ((hash01(opts.seed, x, y, 0x5a40 + k) * 3) | 0) * 3;
-        speck(out, sx, sy, s, z + 0.004, LIN_VOID_SPECKS[ci], LIN_VOID_SPECKS[ci + 1], LIN_VOID_SPECKS[ci + 2], 1);
-      }
-    } else if (layer === LAYER.Crystal && hash01(opts.seed, x, y, 0x5a50) < 0.3) {
+    if (layer === LAYER.Crystal && hash01(opts.seed, x, y, 0x5a50) < 0.3) {
       const sx = x + 0.2 + 0.6 * hash01(opts.seed, x, y, 0x5a51);
       const sy = -(y + 0.2 + 0.6 * hash01(opts.seed, x, y, 0x5a52));
       speck(out, sx, sy, 0.05, z + 0.004, LIN_DECAL[l3], LIN_DECAL[l3 + 1], LIN_DECAL[l3 + 2], 0.8);
@@ -659,6 +668,41 @@ function emitDecals(grid: ChunkGrid, opts: MeshOptions, out: MeshBuffers, i: num
     }
     return;
   }
+  if (sp === SPECIAL.MotherLode) {
+    // Roadmap Phase 3: the rock splits around the geode, glowing Mythic pink cracks running out
+    // from it to the edges of the block (the geode model itself is a Lode content record).
+    const r = LIN_LODE_GLOW[0];
+    const g = LIN_LODE_GLOW[1];
+    const b = LIN_LODE_GLOW[2];
+    for (let k = 0; k < LODE_CRACKS; k++) {
+      const a = ((k + 0.35 * hash01(seed, x, y, 0x6c00 + k)) / LODE_CRACKS) * Math.PI * 2;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const r0 = 0.3;
+      const r1 = 0.47 + 0.03 * hash01(seed, x, y, 0x6c10 + k);
+      seg(out, cx + ca * r0, cy + sa * r0, cx + ca * r1, cy + sa * r1, 0.15, z, r * 0.45, g * 0.45, b * 0.45, 0.6);
+      seg(out, cx + ca * r0, cy + sa * r0, cx + ca * r1, cy + sa * r1, 0.055, z + 0.003, r, g, b, 1);
+    }
+    return;
+  }
+  if (sp === SPECIAL.Chime) {
+    // Roadmap Phase 3: note + 1 glowing pips along the bottom (the scale reads without colour) and a
+    // thin glowing frame in the note colour.
+    const note = grid.aux[i];
+    if (note >= 0 && note < 4) {
+      const o = note * 3;
+      const r = LIN_CHIME[o];
+      const g = LIN_CHIME[o + 1];
+      const b = LIN_CHIME[o + 2];
+      const n = note + 1;
+      for (let k = 0; k < n; k++) speck(out, cx + (k - (n - 1) * 0.5) * CHIME_PIP_GAP, -(y + 0.92), 0.05, z, r, g, b, 1);
+      seg(out, x + 0.12, -(y + 0.14), x + 0.12, -(y + 0.74), 0.035, z, r, g, b, 0.6);
+      seg(out, x + 0.88, -(y + 0.14), x + 0.88, -(y + 0.74), 0.035, z, r, g, b, 0.6);
+    }
+    return;
+  }
+  // Phase blocks are glass (shader): a rock decal would float in the ghost's open interior.
+  if (sp === SPECIAL.Phase) return;
   if (sp === SPECIAL.RoomWall) {
     // Plank gaps + nails: reads as a built structure, not rock.
     const r = LIN_PLANK_DARK[0];
@@ -759,6 +803,13 @@ function recordSolid(grid: ChunkGrid, content: ContentList, i: number, x: number
     case SPECIAL.Gas:
       content.push(CONTENT.Vapour, x, y, 0, 0);
       if (ore >= 0) content.push(CONTENT.Gem, x, y, ore, 0);
+      return;
+    case SPECIAL.MotherLode:
+      // The geode is the payout: never also a gem, whatever ore the generated cell held.
+      content.push(CONTENT.Lode, x, y, 0, 0);
+      return;
+    case SPECIAL.Chime:
+      content.push(CONTENT.Chime, x, y, grid.aux[i], 0);
       return;
     case SPECIAL.Bedrock:
       return;

@@ -11,19 +11,26 @@
  *  - 'reward:granted' {oreBoost} -> startOreBoost() (idempotent, so UI may also call it).
  * Emits: ore:collected, ore:lost, backpack:full, coins:changed, sell, purchase, oreBoost:changed,
  *  egg:found, happytime{mythic}.
+ * Roadmap Phase 3 (lane G) Field twists, read through twistFx(state) (src/content/twists.ts):
+ *  - collectOre rolls mutations under the twist (goldVeins, crystalRich) and pays a goldVeins Golden
+ *    ore its goldenMult (through the extra multiplier, so ores.ts stays twist-free);
+ *  - a Crystal combo pays 1 + (m - 1) x comboBoost (crystalRich);
+ *  - fossilBeds: a plain dig break (no ore, no special) turns up a Fossil egg with fossilEggChance, at
+ *    most once per fossilEggGapS of game time ('egg:found', like a generated Fossil egg).
  * Hot path (collectOre) is allocation-free: payload objects are reused (listeners copy).
  */
 import type { Ctx } from '../core/context';
 import type { EconomyApi, ShopItemView } from '../core/contracts';
 import type { CoinSource, GameEvents } from '../core/events';
 import { layerOfRow, rowOfDepth } from '../core/field';
-import { RARITY, SPECIAL, type LayerId, type MutationId, type RarityId, type UpgradeKind } from '../core/ids';
+import { twistFx } from '../content/twists';
+import { MUTATION, RARITY, SPECIAL, type LayerId, type MutationId, type RarityId, type UpgradeKind } from '../core/ids';
 import { COOLDOWN } from '../core/state';
 import { offlineCapSeconds, offlineCoins } from './offline';
 import { luckBump, oreValue } from './ores';
 import { MAX_REACH, newRateResult, tripRate, type RateInputs } from './rate';
 import { applyRebirthToState, permanentMultOf } from './rebirth';
-import { rollMutation } from './mutations';
+import { goldenMultOf, rollMutation } from './mutations';
 import { SHOP_KINDS, applyPurchase, fillShopItem, newShopItemView, nextCost, type ShopKind } from './shop';
 import { toolPower, upgradeValue } from './upgrades';
 import { gateMultFor, overflowCapacityFor, rideSecondsFor } from './rhythm';
@@ -164,9 +171,12 @@ export function createEconomy(ctx: Ctx): EconomyApi {
         return false;
       }
       const r = luckBump(b, ctx.rng, rarity, api.luck(), y);
-      const mutation = rollMutation(b, ctx.rng, crystalRainLive());
+      const fx = twistFx(s);
+      const mutation = rollMutation(b, ctx.rng, crystalRainLive(), fx);
       const goldRush = goldRushLive();
-      const full1 = oreValue(b, r, layer, mutation, goldRush, extraMult, permanentMultOf(s, b), checkBoost());
+      // goldVeins: a Golden ore is worth the twist's multiplier instead of the usual one.
+      const em = mutation === MUTATION.Golden && fx.goldenMult > 0 ? extraMult * (goldenMultOf(b, fx) / b.mutations.golden.mult) : extraMult;
+      const full1 = oreValue(b, r, layer, mutation, goldRush, em, permanentMultOf(s, b), checkBoost());
       const value = intoOverflow ? full1 * b.economy.overflow.valueMult : full1;
       if (intoOverflow) bp.extra = (bp.extra ?? 0) + 1;
       else bp.count += 1;
@@ -299,18 +309,32 @@ export function createEconomy(ctx: Ctx): EconomyApi {
   };
 
   // ---- listeners ------------------------------------------------------------------------
+  /** Game second of the last fossilBeds egg (the twist's eggs keep a minimum gap). */
+  let twistEggS = Number.NEGATIVE_INFINITY;
+
   ctx.bus.on('block:broken', (c) => {
     if (c.cause === 'wendy' || c.cause === 'debug') return;
     const s = ctx.state;
+    const fx = twistFx(s);
     // stats.blocksBroken is counted once, in world.breakCell.
     if (c.special === SPECIAL.FossilEgg) {
       s.eggs.push({ id: s.nextId++, kind: 'fossil' });
       ctx.bus.emit('egg:found', { x: c.x, y: c.y, kind: 'fossil' });
+    } else if (fx.fossilEggChance > 0 && c.cause === 'dig' && c.special === SPECIAL.None && c.ore < 0) {
+      // fossilBeds: the rock itself coughs up an old egg now and then (runtime only, never placed).
+      const now = ctx.clock.gameS;
+      if (now - twistEggS >= fx.fossilEggGapS && ctx.rng.next() < fx.fossilEggChance) {
+        twistEggS = now;
+        s.eggs.push({ id: s.nextId++, kind: 'fossil' });
+        ctx.bus.emit('egg:found', { x: c.x, y: c.y, kind: 'fossil' });
+      }
     }
     let mult = 1;
     if (c.special === SPECIAL.Crystal && c.crystalColor >= 0) {
       const m = ctx.mechanics ? ctx.mechanics.onCrystalBroken(c.crystalColor) : 1;
       mult = Number.isFinite(m) && m > 0 ? m : 1;
+      // crystalRich: combos count for more (the combo itself, and its counter, are the mechanics').
+      if (mult > 1 && fx.comboBoost !== 1) mult = 1 + (mult - 1) * fx.comboBoost;
     }
     if (c.ore >= 0 && c.ore <= RARITY.Secret) api.collectOre(c.x, c.y, c.ore as RarityId, c.layer, mult);
   });

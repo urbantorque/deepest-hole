@@ -20,6 +20,7 @@ import type {
   RarityId,
   RewardedPlacement,
   SpecialId,
+  TwistId,
   UpgradeKind,
 } from './ids';
 import type { AdsHiddenReason } from './contracts';
@@ -51,7 +52,11 @@ export type CoinSource =
   | 'offline'
   | 'grant'
   | 'refund'
-  | 'oreBoostCoin';
+  | 'oreBoostCoin'
+  // Roadmap Phase 3.
+  | 'order'
+  | 'lode'
+  | 'finale';
 
 export interface GameEvents {
   // ---- digging / world --------------------------------------------------------------
@@ -138,7 +143,8 @@ export interface GameEvents {
 
   // ---- pets & eggs (SPEC §7) ------------------------------------------------------------------
   'egg:found': { x: number; y: number; kind: EggKind };
-  'egg:bought': { kind: EggKind };
+  /** token: paid with an egg token (Roadmap Phase 3), not coins. */
+  'egg:bought': { kind: EggKind; token?: boolean };
   'hatch:start': { eggId: number; kind: EggKind };
   'pet:hatched': { petId: number; species: number; rarity: number };
   'pet:equipped': { petId: number; slot: number };
@@ -191,6 +197,40 @@ export interface GameEvents {
   'oreBoost:changed': { active: boolean; until: number };
   happytime: { reason: 'mythic' | 'fossilSet' | 'rebirth' | 'motherLode' };
   'save:request': { reason: string; immediate?: boolean };
+
+  // ---- Roadmap Phase 3: reasons to return ------------------------------------------------
+  /** A solid cell changed without breaking (the Mother Lode geode placed or cleared): renderers rebuild it. */
+  'cell:changed': { x: number; y: number };
+  // Lane O, Work Orders. slot: 0..ORDER_DAILY-1 daily, ORDER_SLOTS-1 weekly. def: ORDER_DEFS index.
+  'orders:rolled': { day: number; week: number; daily: boolean; weekly: boolean };
+  'order:progress': { slot: number; def: number; progress: number; target: number };
+  'order:done': { slot: number; def: number };
+  'order:claimed': { slot: number; def: number; coins: number; eggTokens: number; stampNew: boolean };
+  // Lane P: P2 rooms, Mother Lode, pet merging.
+  /** A temple chime rang. step = chimes lit so far in this attempt; ok=false resets the sequence. */
+  'temple:chime': { x: number; y: number; note: number; step: number; ok: boolean };
+  'temple:solved': { roomId: number; x: number; y: number };
+  'snack:found': { count: number; total: number };
+  /** A Mother Lode geode appeared at (x, y); the nemesis reaches it at endsAt (wall ms). */
+  'lode:spawned': { x: number; y: number; endsAt: number };
+  /** The race ended: byPlayer = the player broke the geode first (coins paid); else the nemesis took it. */
+  'lode:ended': { byPlayer: boolean; coins: number; x: number; y: number };
+  'pet:merged': { petId: number; species: number; rarity: number; stars: number; consumed: number[] };
+  // Lane G: Gerald finale, rebirth twists.
+  'finale:start': Record<string, never>;
+  /** One beat of the finale set piece (lane G names the beats, e.g. 'feed', 'roll', 'roar'). */
+  'finale:beat': { beat: string; step: number };
+  'finale:done': { keepsake: number; eggTokens: number };
+  'twist:picked': { twist: TwistId };
+  // Lanes may add events below their own marker only (Edit, never rewrite the file).
+  // [P3-O events]
+  // [P3-P events]
+  // [P3-G events]
+  /** The Rebirth tab's Wake Gerald (confirmed): start the finale set piece; it ends in the rebirth cinematic. */
+  'finale:request': Record<string, never>;
+  /** secondWendy twist: Wendy's twin starts a pass at row y ('wendy:start' follows at once). */
+  'twist:sister': { y: number };
+  // [P3-V events]
   'audio:muted': { muted: boolean };
   'game:paused': { paused: boolean; reason: string };
 }

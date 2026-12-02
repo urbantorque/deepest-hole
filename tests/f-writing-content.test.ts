@@ -275,19 +275,27 @@ describe('Lane F writing: grades, certificates, fossils, rooms', () => {
     });
   });
 
-  it('rooms: order matches ROOM_IDS, 7x5 templates in the legend, names and notes', () => {
+  // Roadmap Phase 3 (lane P): the P2 rooms are on, and the Crystal Temple is a 9-wide hall with
+  // chimes ('H') and a sealed chest ('S') in its border (solid room cells, so breaking in still
+  // always discovers the room; the top row stays all shell).
+  it('rooms: order matches ROOM_IDS, 7x5 templates (9x5 for the temple) in the legend, names and notes', () => {
     expect(ROOM_DEFS.map((r) => r.key)).toEqual([...ROOM_IDS]);
     for (const r of ROOM_DEFS) {
-      expect([r.w, r.h], r.key).toEqual([7, 5]);
+      const puzzle = r.template.join('').includes('H');
+      expect([r.w, r.h], r.key).toEqual(puzzle ? [9, 5] : [7, 5]);
       expect(r.template.length, r.key).toBe(r.h);
       for (const row of r.template) {
         expect(row.length, r.key).toBe(r.w);
-        expect(row, r.key).toMatch(/^[#.CEF]+$/);
+        expect(row, r.key).toMatch(puzzle ? /^[#.HS]+$/ : /^[#.CEF]+$/);
       }
-      // Shell all round, so breaking in always discovers the room.
+      // Solid all round, so breaking in always discovers the room.
       expect(r.template[0]).toBe('#'.repeat(r.w));
-      expect(r.template[r.h - 1]).toBe('#'.repeat(r.w));
-      for (const row of r.template) expect(row[0] + row[r.w - 1], r.key).toBe('##');
+      expect(r.template[r.h - 1]).not.toContain('.');
+      for (const row of r.template) expect(row[0] + row[r.w - 1], r.key).not.toContain('.');
+      if (!puzzle) {
+        expect(r.template[r.h - 1]).toBe('#'.repeat(r.w));
+        for (const row of r.template) expect(row[0] + row[r.w - 1], r.key).toBe('##');
+      }
       expect(enContent[`room.${r.key}.name`], r.key).toBeTruthy();
       expect(enContent[`room.${r.key}.note`], r.key).toBeTruthy();
       expect(words(enContent[`room.${r.key}.note`])).toBeLessThanOrEqual(MAX_DESC_WORDS);
@@ -299,7 +307,7 @@ describe('Lane F writing: grades, certificates, fossils, rooms', () => {
       expect(r.props.some((p) => p.kind === 'note'), `${r.key} note prop`).toBe(true);
     }
     const flags = ROOM_DEFS.map((r) => [r.p1, r.enabled]);
-    expect(flags).toEqual([[true, true], [true, true], [true, true], [false, false], [false, false], [false, false]]);
+    expect(flags).toEqual([[true, true], [true, true], [true, true], [false, true], [false, true], [false, true]]);
     const nest = ROOM_DEFS[1];
     expect(nest.template.join('')).toContain('E');
     expect(nest.template.join('')).toContain('F');
@@ -473,7 +481,7 @@ describe('Lane F writing: QA round 1 fixes (QA_REPORT.md, Writing)', () => {
 
 describe('Lane F writing: house style and CONTENT.md', () => {
   it('every content key belongs to a known family', () => {
-    const fam = /^(insp\.|find\.\w+\.(name|desc)$|fossil\.\w+\.(name|desc|piece\.\w+)$|room\.\w+\.(name|note)$|cert\.\d+\.(title|body)$|grade\.[DCBAS]\.\d+$)/;
+    const fam = /^(insp\.|find\.\w+\.(name|desc)$|fossil\.\w+\.(name|desc|piece\.\w+)$|room\.\w+\.(name|note)$|cert\.\d+\.(title|body)$|grade\.[DCBAS]\.\d+$|keepsake\.\d+\.(name|desc)$)/;
     expect(Object.keys(enContent).filter((k) => !fam.test(k))).toEqual([]);
     const findKeys = new Set(FINDS.map((f) => f.key));
     for (const k of Object.keys(enContent)) {

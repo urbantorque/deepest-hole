@@ -22,17 +22,29 @@
  * Roadmap Phase 2 "Rhythm" (Lane U2): the sell box shows "Overflow · 4 at half value" while the
  * backpack carries overflow ore (Worth is backpack.value, which already counts it at half), and
  * the Best buy model hears the tool tier and whether the overflow is open.
+ *
+ * Roadmap Phase 3 (lane O), Work Orders: an "Orders" button in the header (between the title and
+ * the coin pill, the same height as the close button, so the header does not grow and nothing
+ * moves; hidden until the orders unlock) opens the Inspector's clipboard (panels/orders.ts) in the
+ * tab pane, with no tab selected; a tab, or the button again, goes back. The tab bar stays at six
+ * tabs and the side column (Sell, 2x Ore, Ride down) is untouched: at 800x450 it has no room
+ * left (ROADMAP opportunity 4: the hub is already too big). The button carries a green badge
+ * with the number of orders ready to claim (and a soft glow), and a "New" tag until the clipboard
+ * is first opened. The Inspector speaks in the strip: once when the orders unlock (the first
+ * visit after it), on the first visit of a session while none of the day's orders is claimed, and when
+ * the third daily is claimed.
  */
 import type { ShopItemView } from '../core/contracts';
+import { INSPECTOR_TRIGGERS } from '../content/inspector';
 import { layerOfRow } from '../core/field';
 import { LAYER, UPGRADE_KINDS, type UpgradeKind } from '../core/ids';
-import { COOLDOWN } from '../core/state';
+import { COOLDOWN, ORDER_DAILY } from '../core/state';
 import { bestBuy, type AdviceStats, type BuyKind } from '../economy/advice';
 import { Flag, NumSlot, Replay, TextSlot, Vis, add, button, h, icon, testid } from './dom';
 import {
-  ICON_BOOST, ICON_CLOSE, ICON_COIN, ICON_DOWN, ICON_MUSEUM, ICON_PAW, ICON_PICK, ICON_REBIRTH, ICON_UPGRADE, ICON_VIDEO, PORTRAIT_INSPECTOR, eggIcon,
+  ICON_BOOST, ICON_CLOSE, ICON_COIN, ICON_DOWN, ICON_MUSEUM, ICON_PAW, ICON_PICK, ICON_REBIRTH, ICON_UPGRADE, ICON_VIDEO, PORTRAIT_INSPECTOR, eggIcon, findIcon,
 } from './icons';
-import { t } from './i18n';
+import { has, t } from './i18n';
 import { newPair, pairState, type CountUp } from './logic/core';
 import { upgradeRelevant } from './logic/disclosure';
 import type { Ftue } from './logic/ftue';
@@ -43,9 +55,26 @@ import { EggsTab, PetsTab } from './panels/petTabs';
 import { MuseumTab } from './panels/museumTab';
 import { RebirthTab } from './panels/rebirthTab';
 import { rideDownFromHub } from './panels/ride';
+import { OrdersPanel } from './panels/orders';
 
 export type TabId = 'tools' | 'upgrades' | 'eggs' | 'pets' | 'museum' | 'rebirth';
 export const TAB_IDS: readonly TabId[] = ['tools', 'upgrades', 'eggs', 'pets', 'museum', 'rebirth'];
+/** What the pane shows: a tab, or the Inspector's clipboard (Roadmap Phase 3, no tab of its own). */
+export type PaneId = TabId | 'orders';
+
+/** state.hints flags (saved): the orders were introduced; the clipboard was opened once. */
+export const ORDERS_INTRO_FLAG = 'orders.intro';
+export const ORDERS_SEEN_FLAG = 'orders.seen';
+/** Inspector strip triggers (src/content/inspector.ts). */
+const SAY_INTRO = 'orders.intro';
+const SAY_NEW = 'orders.new';
+const SAY_ALL = 'orders.allDaily';
+
+/** A trigger's variant count from the content table (0: not registered). */
+function variantsOf(id: string): number {
+  for (const tr of INSPECTOR_TRIGGERS) if (tr.id === id) return tr.variants;
+  return 0;
+}
 
 export interface HubTab {
   readonly root: HTMLElement;
@@ -122,7 +151,23 @@ export class Hub {
   private lastOfferMode = '';
   private readonly rideTxt: TextSlot;
   private readonly tabs = new Map<TabId, { btn: HTMLElement; tab: HubTab | null; hint: Vis; selected: Flag; glow: Flag; dot: Vis; dotOn: boolean }>();
-  private current: TabId = 'tools';
+  private current: PaneId = 'tools';
+  /** The tab the clipboard button returns to. */
+  private lastTab: TabId = 'tools';
+  // ---- Work Orders (Roadmap Phase 3, lane O) ----
+  readonly orders: OrdersPanel;
+  private readonly ordBtn: HTMLButtonElement;
+  private readonly ordGone: Flag;
+  private readonly ordReady: Flag;
+  private readonly ordBadge: TextSlot;
+  private readonly ordBadgeGone: Flag;
+  private readonly ordNewGone: Flag;
+  private readonly ordBump: Replay;
+  private lastReady = -1;
+  private lastOrdPressed: boolean | null = null;
+  /** The orders' day this session already greeted (the "fresh orders" line), and the lines used. */
+  private greetedDay = -1;
+  private readonly saidAll = new Set<number>();
   private readonly pane: HTMLElement;
   readonly tools: ToolsTab;
   readonly upgrades: UpgradesTab;
@@ -177,7 +222,26 @@ export class Hub {
     testid(close, 'hub-close');
     close.setAttribute('aria-label', t('ui.close'));
     close.appendChild(icon(doc, ICON_CLOSE));
-    add(head, title, this.coinPill, close);
+    // Work Orders (lane O): the Inspector's clipboard, opened in the pane. Hidden until unlocked.
+    this.ordBtn = button(doc, 'dh-btn--dark dh-ordbtn', null, () => this.toggleOrders(), kit.unlock);
+    testid(this.ordBtn, 'hub-orders');
+    this.ordBtn.setAttribute('aria-pressed', 'false');
+    const ordLbl = h(doc, 'span', 'dh-ordbtn__label', t('orders.button'));
+    const ordBadge = h(doc, 'span', 'dh-ordbtn__badge dh-num');
+    ordBadge.setAttribute('aria-hidden', 'true');
+    const ordNew = h(doc, 'span', 'dh-ordbtn__new', t('orders.buttonNew'));
+    ordNew.setAttribute('aria-hidden', 'true');
+    add(this.ordBtn, icon(doc, findIcon('clipboard')), ordLbl, ordBadge, ordNew);
+    this.ordGone = new Flag(this.ordBtn, 'dh-gone');
+    this.ordGone.set(true);
+    this.ordReady = new Flag(this.ordBtn, 'is-ready');
+    this.ordBadge = new TextSlot(ordBadge);
+    this.ordBadgeGone = new Flag(ordBadge, 'dh-gone');
+    this.ordBadgeGone.set(true);
+    this.ordNewGone = new Flag(ordNew, 'dh-gone');
+    this.ordNewGone.set(true);
+    this.ordBump = new Replay(this.ordBtn, 'dh-bump');
+    add(head, title, this.ordBtn, this.coinPill, close);
 
     // ---- side: sell, 2x ore, ride down ----
     const side = h(doc, 'div', 'dh-hub__side');
@@ -294,6 +358,16 @@ export class Hub {
     this.upgrades = new UpgradesTab(kit);
     // Build every tab up front (all shop-buy-* / journal-entry-* hooks exist from the start).
     for (const id of TAB_IDS) this.tab(id);
+    this.orders = new OrdersPanel(kit, {
+      onClaimed: (from, coins) => {
+        if (coins > 0) this.flyToPill(from, sellShowerCount(coins));
+      },
+      onAllDaily: () => this.sayFrom(SAY_ALL, this.saidAll),
+    });
+    this.orders.root.classList.add('dh-gone');
+    this.orders.root.setAttribute('role', 'region');
+    this.orders.root.setAttribute('aria-label', t('orders.title'));
+    this.pane.appendChild(this.orders.root);
     this.vis = new Vis(this.el);
     this.vis.set(false);
 
@@ -331,8 +405,11 @@ export class Hub {
     return slot.tab;
   }
 
-  select(id: TabId): void {
+  select(id: PaneId): void {
+    // The clipboard only once the orders exist (a saved 'orders' pane on a locked save: Tools).
+    if (id === 'orders' && !this.kit.ctx.orders.unlocked()) id = this.lastTab;
     this.current = id;
+    if (id !== 'orders') this.lastTab = id;
     for (const tid of TAB_IDS) {
       const slot = this.tabs.get(tid)!;
       const on = tid === id;
@@ -340,13 +417,109 @@ export class Hub {
       slot.selected.set(on);
       if (slot.tab) slot.tab.root.classList.toggle('dh-gone', !on);
     }
-    const tab = this.tab(id);
+    const onOrders = id === 'orders';
+    this.orders.root.classList.toggle('dh-gone', !onOrders);
+    this.syncOrdersPressed();
+    const tab = id === 'orders' ? this.orders : this.tab(id);
     tab.root.classList.remove('dh-gone');
     this.pane.scrollTop = 0;
     if (id === 'eggs') this.hooks.ftue.onEggsTab();
+    if (onOrders) this.kit.ctx.state.hints[ORDERS_SEEN_FLAG] = true;
     if (tab.onShow) tab.onShow();
     tab.refresh();
     this.syncDots();
+  }
+
+  // ---- Work Orders (Roadmap Phase 3, lane O) ------------------------------------------------
+
+  /** The header button: open the clipboard, or go back to the tab it replaced. */
+  private toggleOrders(): void {
+    if (this.kit.busy?.() === true) return;
+    this.select(this.current === 'orders' ? this.lastTab : 'orders');
+  }
+
+  private syncOrdersPressed(): void {
+    const on = this.current === 'orders';
+    if (on === this.lastOrdPressed) return;
+    this.lastOrdPressed = on;
+    this.ordBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+
+  /** An order finished while the hub is open (a sale, a purchase, a hatch): the button bumps. */
+  ordersDone(): void {
+    if (!this.isOpen) return;
+    this.lastReady = -1;
+    this.updateOrdersButton();
+    this.ordBump.play();
+  }
+
+  /** The button's visibility, badge (orders ready to claim), glow and "New" tag; writes only on change. */
+  private updateOrdersButton(): void {
+    const ctx = this.kit.ctx;
+    const on = ctx.orders.unlocked();
+    this.ordGone.set(!on);
+    if (!on) return;
+    const views = ctx.orders.list();
+    let ready = 0;
+    for (let i = 0; i < views.length; i++) if (views[i].done && !views[i].claimed) ready++;
+    this.ordNewGone.set(ctx.state.hints[ORDERS_SEEN_FLAG] === true);
+    if (ready === this.lastReady) return;
+    this.lastReady = ready;
+    this.ordReady.set(ready > 0);
+    this.ordBadgeGone.set(ready <= 0);
+    if (ready > 0) this.ordBadge.set(String(ready));
+    this.ordBtn.setAttribute('aria-label', ready > 0 ? t('orders.buttonAriaReady', { n: ready }) : t('orders.buttonAria'));
+  }
+
+  /**
+   * The Inspector on the clipboard, in the strip, at the start of a visit: the introduction once
+   * ever (the first visit after the unlock), else the first visit of a session on a day with none
+   * of its orders claimed yet. Lines are picked here (the strip is the hub's), never repeated
+   * in a session.
+   */
+  private greetOrders(): void {
+    const ctx = this.kit.ctx;
+    if (!ctx.orders.unlocked()) return;
+    const hints = ctx.state.hints;
+    const day = ctx.state.orders.day;
+    if (!hints[ORDERS_INTRO_FLAG]) {
+      hints[ORDERS_INTRO_FLAG] = true;
+      this.greetedDay = day;
+      const k = 'insp.' + SAY_INTRO + '.0';
+      if (has(k)) this.showLine(t(k));
+      return;
+    }
+    if (day === this.greetedDay) return;
+    // Untouched = nothing of today's claimed yet (progress made on the way up still counts as new).
+    const views = ctx.orders.list();
+    for (let i = 0; i < ORDER_DAILY && i < views.length; i++) if (views[i].claimed) return;
+    this.greetedDay = day;
+    const n = variantsOf(SAY_NEW);
+    if (n <= 0) return;
+    // Variant 0 the first time, then by the date (a different line most days, none twice a session).
+    const v = ctx.state.stats.ordersClaimed === 0 ? 0 : day % n;
+    const k = 'insp.' + SAY_NEW + '.' + v;
+    if (has(k)) this.showLine(t(k));
+  }
+
+  /** Say an unused variant of a strip trigger (variant 0 first). */
+  private sayFrom(trigger: string, used: Set<number>): void {
+    const n = variantsOf(trigger);
+    if (n <= 0 || used.size >= n) return;
+    let v = 0;
+    if (used.has(0)) {
+      const start = Math.floor(Math.random() * n);
+      for (let k = 0; k < n; k++) {
+        const c = (start + k) % n;
+        if (!used.has(c)) {
+          v = c;
+          break;
+        }
+      }
+    }
+    used.add(v);
+    const key = 'insp.' + trigger + '.' + v;
+    if (has(key)) this.showLine(t(key));
   }
 
   /** The current Best buy (tests; null: none). */
@@ -411,7 +584,8 @@ export class Hub {
     }
   }
 
-  get currentTab(): TabId {
+  /** What the pane shows: a tab, or 'orders' (the Inspector's clipboard). */
+  get currentTab(): PaneId {
     return this.current;
   }
 
@@ -424,9 +598,11 @@ export class Hub {
     this.vis.set(true);
     this.lastSellValue = -1;
     this.lastOfferMode = '';
+    this.lastReady = -1;
     this.select(tab ?? this.current);
     this.refreshAdvice();
     this.update10();
+    this.greetOrders();
   }
 
   hide(): void {
@@ -621,6 +797,12 @@ export class Hub {
     eggSlot.hint.set(eggHint);
     eggSlot.glow.set(eggHint);
 
+    // Work Orders: the header button's badge, and the clipboard while it shows.
+    this.updateOrdersButton();
+    if (this.current === 'orders') {
+      this.orders.refresh();
+      return;
+    }
     const slot = this.tabs.get(this.current);
     if (slot && slot.tab) slot.tab.refresh();
   }

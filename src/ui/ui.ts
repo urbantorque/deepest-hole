@@ -47,6 +47,7 @@ import { Popups } from './popups';
 import { injectStyles } from './styles';
 import { Banners, Caption, MechHint, RewardBurst, Toasts } from './toasts';
 import { TouchControls } from './touch';
+import { FinaleOverlay } from './panels/finale'; // [P3-G ui] the Gerald finale overlay (mounted below the [P3-G ui] marker)
 
 export interface UiInternals {
   readonly ftue: Ftue;
@@ -801,6 +802,34 @@ export function createUi(ctx: Ctx): UiImpl {
       record.startTrip(ctx.state.recordDepth);
       if (v) v.hud.coinCount.snap(ctx.state.coins);
     });
+
+    // ---- Roadmap Phase 3: each lane adds its listeners below its own marker (Edit only) ----
+    // [P3-O ui]
+    // Work Orders (lane O): a finished order says so. Away from the hub a short toast (the
+    // Inspector may add a line over the walkie-talkie); in the hub the Orders button bumps and its
+    // badge counts it instead. Claiming happens at the surface, in the hub's clipboard.
+    bus.on('order:done', (p) => {
+      if (!v) return;
+      if (panels.isOpen('hub')) {
+        v.hub.ordersDone();
+        return;
+      }
+      const weekly = p.slot === ctx.state.orders.slots.length - 1;
+      kit.toast(weekly ? 'orders.toast.weeklyDone' : 'orders.toast.done', undefined, 'good');
+    });
+    // [P3-P ui]
+    // [P3-G ui]
+    // Lane G: the Gerald finale overlay (src/ui/panels/finale.ts, event-driven: it builds its DOM
+    // once here and only reacts to 'finale:*'), the twist named on arrival in a new field, and
+    // Wendy's twin (secondWendy) announced as she comes.
+    if (v) v.root.appendChild(new FinaleOverlay(kit, v.root).el);
+    // Like 'rebirth:request': whoever started it (the Rebirth tab, __dh.finale()), the hub goes.
+    bus.on('finale:start', () => closeHub());
+    bus.on('rebirth:done', () => {
+      const tw = ctx.state.twist;
+      if (tw && tw !== 'none') kit.toast('twist.toast', { name: t('twist.' + tw + '.name'), desc: t('twist.' + tw + '.desc') }, 'epic');
+    });
+    bus.on('twist:sister', () => kit.toast('twist.sister.toast', undefined, 'good'));
   }
 
   // ---- per-frame + throttled passes --------------------------------------------------------

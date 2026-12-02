@@ -57,6 +57,23 @@ export const PHASE_TINT = 0x6a5cff;
 export const BEDROCK = 0x1c1a1f;
 export const VOID_SPECKS = [0xffffff, 0xbfd0ff, 0xe2c8ff] as const;
 
+// ---- Roadmap Phase 3 (lane V): the Void art pass and the new cell looks ----
+/**
+ * Crystal Temple chime notes, low to high (CellInfo.crystalColor = note 0..3): violet, blue, cyan,
+ * pale ice. Hue climbs and lightness rises with the note, so the scale reads without colour too
+ * (each chime also shows note + 1 pips and a taller crystal for a higher note).
+ */
+export const CHIME_COLORS = [0x8a5cff, 0x4f8dff, 0x3fe0ff, 0xd2fff6] as const;
+/** The Mother Lode geode: a dark rind around Mythic-pink crystals (RARITY_COLORS[Mythic]). */
+export const LODE_RIND = 0x3b2340;
+export const LODE_GLOW = RARITY_COLORS[5];
+/** Faint nebula behind the Void starfield: indigo, deep teal, and a magenta for the densest wisps. */
+export const SKY_NEBULA = [0x2a1f66, 0x0f4a5c, 0x4e2160] as const;
+/** Floating Void debris: rock bits a shade lighter than Void rock so they read against it. */
+export const VOID_DEBRIS_ROCK = 0x5a5478;
+/** Phase block rim (solid: bright edge; phased: faint outline and shimmer). */
+export const PHASE_RIM = 0x9fe6ff;
+
 const tmp = new Color();
 
 /** sRGB hex -> linear rgb into out[o..o+2]. */
@@ -84,6 +101,7 @@ export const LIN_AMBIENT = linTable(LAYER_PALETTES.map((p) => p.ambient));
 export const LIN_CRYSTAL = linTable(CRYSTAL_COLORS);
 export const LIN_RARITY = linTable(RARITY_COLORS);
 export const LIN_VOID_SPECKS = linTable(VOID_SPECKS);
+export const LIN_CHIME = linTable(CHIME_COLORS);
 
 function lin1(hex: number): Float32Array {
   const a = new Float32Array(3);
@@ -102,6 +120,8 @@ export const LIN_GAS_PORE = lin1(GAS_PORE);
 export const LIN_FROST = lin1(FROST_TINT);
 export const LIN_PHASE = lin1(PHASE_TINT);
 export const LIN_BEDROCK = lin1(BEDROCK);
+export const LIN_LODE_RIND = lin1(LODE_RIND);
+export const LIN_LODE_GLOW = lin1(LODE_GLOW);
 
 function mixInto(out: Float32Array | number[], o: number, src: Float32Array, si: number, t: number): void {
   out[o] += (src[si] - out[o]) * t;
@@ -160,6 +180,14 @@ export function blockColor(
       break;
     case SPECIAL.Phase:
       mixInto(out, o, LIN_PHASE, 0, 0.3);
+      break;
+    case SPECIAL.MotherLode:
+      // A dark geode rind with a pink cast: the block itself already reads as "not rock".
+      mixInto(out, o, LIN_LODE_RIND, 0, 0.7);
+      mixInto(out, o, LIN_LODE_GLOW, 0, 0.12);
+      break;
+    case SPECIAL.Chime:
+      if (crystalColor >= 0 && crystalColor < 4) mixInto(out, o, LIN_CHIME, crystalColor * 3, 0.32);
       break;
     case SPECIAL.Fault:
       out[o] *= 0.9;

@@ -10,6 +10,11 @@
  *  - Roadmap Phase 2 (Lane U2): once the overflow opens, the bar gains a hatched, dimmer overflow
  *    part sized to its capacity; the label says "FULL 10/10 · +4 at half value" in a calm colour,
  *    and only a full overflow (ore being lost) turns it urgent and pulses the lift button.
+ *  - Roadmap Phase 3 (lane P): during a Mother Lode race (events.lode()), a compact race plaque on
+ *    top of the bottom-centre column: the time left, an arrow and the distance to the geode (it is
+ *    usually below the screen), and two bars, you vs the nemesis (rivals.nameOf, its crew colour).
+ *    Your bar is how much of the way from where you stood at the start you have closed; theirs
+ *    fills linearly to the end. Built once, 10 Hz writes, quantised values only.
  * DOM writes happen in update10() (<= BALANCE.perf.hudHz) and only for changed values.
  */
 import type { Ctx } from '../core/context';
@@ -23,7 +28,14 @@ import {
 import { t } from './i18n';
 import { CountUp, groupInt } from './logic/core';
 import { oreLosing, packState, type PackState } from './logic/rhythm';
-import { fmtClock, fmtCoins, type Kit } from './kit';
+import { displayName, fmtClock, fmtCoins, type Kit } from './kit';
+import { ICON_RIGHT } from './icons';
+
+/** Roadmap Phase 3: the Mother Lode geode glyph (a Mythic-pink faceted gem), drawn once at build. */
+const ICON_GEODE =
+  '<svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg" focusable="false">' +
+  '<path d="M16 3 L27 11 L23 27 L9 27 L5 11 Z" fill="#ff4fb8" stroke="#1b120c" stroke-width="2.2" stroke-linejoin="round"/>' +
+  '<path d="M5 11 H27 M16 3 L12 11 L16 27 L20 11 Z" fill="none" stroke="#ffd1ec" stroke-width="1.6" stroke-linejoin="round"/></svg>';
 
 /** UI tints for the 4 crystal cluster colours (combo counter). */
 const CRYSTAL_CSS = ['#c86bff', '#5fd3ff', '#7ce37c', '#ff6fb0'];
@@ -138,6 +150,29 @@ export class Hud {
   private readonly comboEl: HTMLElement;
   private readonly rumbleVis: Vis;
   private readonly rumblePromptVis: Vis;
+
+  // Roadmap Phase 3: the Mother Lode race plaque.
+  private readonly lodeEl: HTMLElement;
+  private readonly lodeVis: Vis;
+  private readonly lodeYou: VarSlot;
+  private readonly lodeNem: VarSlot;
+  private readonly lodeAng: VarSlot;
+  private readonly lodeTime: TextSlot;
+  private readonly lodeDist: TextSlot;
+  private readonly lodeNemName: TextSlot;
+  private readonly lodeClose: Flag;
+  private lodeX = -1;
+  private lodeY = -1;
+  private lodeStartD = 1;
+  private lodeSecs = -1;
+  private lodeD = -1;
+  /** Race bars as meters for assistive tech (aria-valuenow 0..100, written on change only). */
+  private readonly lodeYouTrack: HTMLElement;
+  private readonly lodeNemTrack: HTMLElement;
+  private lodeYouPct = -1;
+  private lodeNemPct = -1;
+  /** Last arrow angle (deg), unwrapped so the turn transition takes the short way round. */
+  private lodeAngLast = 90;
 
   constructor(
     private readonly kit: Kit,
@@ -304,7 +339,45 @@ export class Hud {
     this.packBar = bar;
     this.barTick = new Replay(bar, 'dh-tick');
     this.iconTick = new Replay(packIcon, 'dh-tick');
-    add(this.bc, combo, heat, this.packEl);
+    // Roadmap Phase 3: the Mother Lode race (hidden until a race runs).
+    this.lodeEl = testid(h(doc, 'div', 'dh-lode dh-plaque'), 'lode-race');
+    this.lodeEl.setAttribute('role', 'group');
+    const lodeHead = h(doc, 'div', 'dh-lode__head');
+    const lodeDir = h(doc, 'span', 'dh-lode__dir');
+    lodeDir.appendChild(icon(doc, ICON_RIGHT));
+    const lodeDist = h(doc, 'span', 'dh-lode__dist dh-num');
+    const lodeTime = h(doc, 'span', 'dh-lode__time dh-num');
+    add(lodeHead, icon(doc, ICON_GEODE), h(doc, 'span', 'dh-lode__title', t('lode.race.title')), lodeDir, lodeDist, lodeTime);
+    const youRow = h(doc, 'div', 'dh-lode__row is-you');
+    const youTrack = h(doc, 'span', 'dh-lode__track');
+    youTrack.appendChild(h(doc, 'i', 'dh-lode__fill'));
+    add(youRow, h(doc, 'span', 'dh-lode__who', t('lode.race.you')), youTrack);
+    const nemRow = h(doc, 'div', 'dh-lode__row is-nem');
+    const nemName = h(doc, 'span', 'dh-lode__who');
+    const nemTrack = h(doc, 'span', 'dh-lode__track');
+    nemTrack.appendChild(h(doc, 'i', 'dh-lode__fill'));
+    add(nemRow, nemName, nemTrack);
+    add(this.lodeEl, lodeHead, youRow, nemRow);
+    for (const tr of [youTrack, nemTrack]) {
+      tr.setAttribute('role', 'meter');
+      tr.setAttribute('aria-valuemin', '0');
+      tr.setAttribute('aria-valuemax', '100');
+      tr.setAttribute('aria-valuenow', '0');
+    }
+    youTrack.setAttribute('aria-label', t('lode.race.you'));
+    this.lodeYouTrack = youTrack;
+    this.lodeNemTrack = nemTrack;
+    this.lodeVis = new Vis(this.lodeEl);
+    this.lodeVis.set(false);
+    this.lodeYou = new VarSlot(this.lodeEl, '--you');
+    this.lodeNem = new VarSlot(this.lodeEl, '--nem');
+    this.lodeAng = new VarSlot(lodeDir, '--ang', 'deg');
+    this.lodeTime = new TextSlot(lodeTime);
+    this.lodeDist = new TextSlot(lodeDist);
+    this.lodeNemName = new TextSlot(nemName);
+    this.lodeClose = new Flag(this.lodeEl, 'is-close');
+
+    add(this.bc, this.lodeEl, combo, heat, this.packEl);
     parent.appendChild(this.bc);
   }
 
@@ -537,6 +610,8 @@ export class Hud {
     this.fxHeatVar.set(atSurface ? 0 : heatQ);
     this.fxHeatHot.set(slowed && !atSurface);
 
+    this.updateLode(now);
+
     const combo = ctx.mechanics.combo();
     const comboOn = !atSurface && combo.mult > 1 && combo.timeLeft > 0;
     this.comboVis.set(comboOn);
@@ -548,6 +623,76 @@ export class Hud {
         this.comboColor = combo.color;
         this.comboEl.style.setProperty('--cc', CRYSTAL_CSS[((combo.color % 4) + 4) % 4] ?? CRYSTAL_CSS[0]);
       }
+    }
+  }
+
+  /** Roadmap Phase 3: the Mother Lode race plaque (10 Hz). */
+  private updateLode(now: number): void {
+    const ctx = this.ctx;
+    const lv = ctx.events.lode();
+    this.lodeVis.set(!!lv);
+    if (!lv) {
+      this.lodeX = -1;
+      return;
+    }
+    const p = ctx.player;
+    const px = p.x;
+    const py = p.y < 0 ? -1 : p.y;
+    const dx = lv.x - px;
+    const dy = lv.y - py;
+    const d = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
+    if (lv.x !== this.lodeX || lv.y !== this.lodeY) {
+      // A new race: remember how far away it started, and who we are racing.
+      this.lodeX = lv.x;
+      this.lodeY = lv.y;
+      this.lodeStartD = d > 1 ? d : 1;
+      this.lodeSecs = -1;
+      this.lodeD = -1;
+      const st = ctx.state;
+      const nem = st.rivals ? st.rivals.nemesis : -1;
+      let name = t('ui.someone');
+      let color = 0xff4fb8;
+      if (nem >= 0) {
+        name = displayName(ctx.rivals.nameOf(nem)) || name;
+        const rows = ctx.rivals.rows();
+        for (let i = 0; i < rows.length; i++) if (rows[i].isNemesis) color = rows[i].color;
+      }
+      this.lodeNemName.set(name);
+      this.lodeEl.style.setProperty('--nc', hex(color));
+      this.lodeEl.setAttribute('aria-label', t('lode.race.aria', { crew: name }));
+      this.lodeNemTrack.setAttribute('aria-label', name);
+    }
+    const you = 1 - d / this.lodeStartD;
+    const youQ = Math.round((you < 0 ? 0 : you > 1 ? 1 : you) * 40) / 40;
+    const nemQ = Math.round(lv.nemesisFrac * 40) / 40;
+    this.lodeYou.set(youQ);
+    this.lodeNem.set(nemQ);
+    const youPct = Math.round(youQ * 100);
+    const nemPct = Math.round((nemQ < 0 ? 0 : nemQ > 1 ? 1 : nemQ) * 100);
+    if (youPct !== this.lodeYouPct) {
+      this.lodeYouPct = youPct;
+      this.lodeYouTrack.setAttribute('aria-valuenow', String(youPct));
+    }
+    if (nemPct !== this.lodeNemPct) {
+      this.lodeNemPct = nemPct;
+      this.lodeNemTrack.setAttribute('aria-valuenow', String(nemPct));
+    }
+    this.lodeClose.set(lv.nemesisFrac >= 0.75);
+    const secs = Math.max(0, Math.ceil((lv.endsAt - now) / 1000));
+    if (secs !== this.lodeSecs) {
+      this.lodeSecs = secs;
+      this.lodeTime.set(fmtClock(secs));
+    }
+    if (d !== this.lodeD) {
+      this.lodeD = d;
+      this.lodeDist.set(d <= 1 ? t('lode.race.here') : t('lode.race.dist', { m: groupInt(d) }));
+      // Eight-way arrow toward the geode (screen y grows downward like rows).
+      let a = d <= 1 ? 90 : Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * 45;
+      // Unwrap against the last angle so the CSS turn never spins the long way round.
+      while (a - this.lodeAngLast > 180) a -= 360;
+      while (a - this.lodeAngLast < -180) a += 360;
+      this.lodeAngLast = a;
+      this.lodeAng.set(a);
     }
   }
 

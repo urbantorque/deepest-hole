@@ -138,6 +138,13 @@ describe('A WorldApi: rooms', () => {
     const { world, broken, rooms } = setup();
     const placed = getPlacement(fieldSeed(1)).roomLayouts;
     for (const r of placed) {
+      // Roadmap Phase 3: the Crystal Temple's only loot is its sealed chest, a puzzle reward
+      // (tests/p3-p-rooms.test.ts); the shaft still passes straight through it.
+      if (r.chimes.length > 0) {
+        for (let y = r.y0 - 1; y < r.y0 + r.h; y++) if (world.isSolid(SPAWN_X, y)) expect(world.breakCell(SPAWN_X, y, 'dig')).toBe(true);
+        expect(world.isSolid(SPAWN_X, r.y0 + r.h - 1)).toBe(false);
+        continue;
+      }
       // Dig down x = SPAWN_X through the whole footprint the way the player does: break the cell
       // below while standing, fall through open cells.
       for (let y = r.y0 - 1; y < r.y0 + r.h; y++) if (world.isSolid(SPAWN_X, y)) expect(world.breakCell(SPAWN_X, y, 'dig')).toBe(true);

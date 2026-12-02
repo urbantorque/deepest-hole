@@ -16,6 +16,7 @@ import type {
   InspectorApi,
   MechanicsApi,
   MuseumApi,
+  OrdersApi,
   PetsApi,
   Platform,
   PlayerApi,
@@ -64,6 +65,8 @@ export interface Ctx {
   inspector: InspectorApi;
   characters: CharactersApi;
   museum: MuseumApi;
+  /** Roadmap Phase 3 (lane O). */
+  orders: OrdersApi;
   ui: UiApi;
   audio: AudioApi;
 }

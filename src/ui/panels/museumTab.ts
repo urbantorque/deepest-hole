@@ -3,13 +3,21 @@
  * entry tagged journal-entry-<findKey> with data-found), fossil sets, Buried Rooms, Hole
  * Certificates, and the total collection % from ctx.museum.collectionPercent().
  * Built once; refresh only touches entries when the collection signature changes.
+ *
+ * Roadmap Phase 3 (lane O): two shelves after the certificates. The Inspector's stamp book: one
+ * stamp per Work Order design (src/orders/defs.ts), inked red once that design was claimed
+ * (state.stamps), blank otherwise, with a count. The keepsake shelf: state.keepsakes from the
+ * Gerald finale (lane G writes keepsake.<i>.name / .desc; "???" while a string is missing or the
+ * keepsake is not earned). Neither counts towards collectionPercent().
  */
 import { FINDS } from '../../content/finds';
+import { KEEPSAKE_COUNT } from '../../core/state';
+import { ORDER_DEFS, ORDER_STAMP } from '../../orders/defs';
 import { FOSSIL_SETS } from '../../content/fossils';
 import { ROOM_DEFS } from '../../content/rooms';
 import { Flag, NumSlot, TextSlot, VarSlot, add, h, icon, testid } from '../dom';
-import { ICON_BONE, ICON_CERT, ICON_LOCK, ICON_NOTE, findIcon } from '../icons';
-import { t } from '../i18n';
+import { ICON_BONE, ICON_CERT, ICON_LOCK, ICON_NOTE, ICON_STAR, findIcon } from '../icons';
+import { has, t } from '../i18n';
 import { groupInt } from '../logic/core';
 import { tf, type Kit } from '../kit';
 import type { HubTab } from '../hub';
@@ -33,6 +41,12 @@ export class MuseumTab implements HubTab {
   private readonly fossils: { set: number; el: HTMLElement; done: Flag; pieces: { name: TextSlot; have: Flag }[] }[] = [];
   private readonly rooms: { idx: number; name: TextSlot; note: TextSlot; known: Flag }[] = [];
   private readonly certs: { depth: number; name: TextSlot; have: Flag }[] = [];
+  /** Roadmap Phase 3 (lane O): the stamp book and the keepsake shelf. */
+  private readonly stamps: { def: number; el: HTMLElement; name: TextSlot; inked: Flag }[] = [];
+  private readonly stampCount: TextSlot;
+  private readonly stampHint: Flag;
+  private readonly keeps: { idx: number; name: TextSlot; desc: TextSlot; have: Flag }[] = [];
+  private readonly keepCount: TextSlot;
   private sig = '';
 
   constructor(private readonly kit: Kit) {
@@ -125,7 +139,41 @@ export class MuseumTab implements HubTab {
       this.certs.push({ depth, name: new TextSlot(name), have: new Flag(tile, 'is-owned') });
     }
     void ICON_LOCK;
-    add(this.root, prog, fHead, journal, detail, fsHead, fgrid, rHead, rgrid, cHead, cgrid);
+
+    // ---- Roadmap Phase 3 (lane O): the Inspector's stamp book ----
+    const sHead = h(doc, 'div', 'dh-section__head dh-mshelf');
+    const sCount = h(doc, 'span', 'dh-sub dh-num');
+    add(sHead, h(doc, 'div', 'dh-h2', t('orders.museum.stamps')), sCount);
+    this.stampCount = new TextSlot(sCount);
+    const sHint = h(doc, 'div', 'dh-mstamps__hint', t('orders.museum.stampHint'));
+    this.stampHint = new Flag(sHint, 'dh-gone');
+    const sgrid = h(doc, 'div', 'dh-mstamps');
+    for (let i = 0; i < ORDER_DEFS.length; i++) {
+      const el = h(doc, 'div', 'dh-mstamp');
+      el.setAttribute('role', 'img');
+      const nm = h(doc, 'span', 'dh-mstamp__name');
+      el.appendChild(nm);
+      sgrid.appendChild(el);
+      this.stamps.push({ def: i, el, name: new TextSlot(nm), inked: new Flag(el, 'is-inked') });
+    }
+
+    // ---- the keepsake shelf (lane G grants them at the end of the Gerald finale) ----
+    const kHead = h(doc, 'div', 'dh-section__head dh-mshelf');
+    const kCount = h(doc, 'span', 'dh-sub dh-num');
+    add(kHead, h(doc, 'div', 'dh-h2', t('orders.museum.keepsakes')), kCount);
+    this.keepCount = new TextSlot(kCount);
+    const kgrid = h(doc, 'div', 'dh-grid');
+    for (let i = 0; i < KEEPSAKE_COUNT; i++) {
+      const tile = h(doc, 'div', 'dh-tile dh-keep');
+      const ic = h(doc, 'div', 'dh-tile__icon');
+      ic.appendChild(icon(doc, ICON_STAR));
+      const name = h(doc, 'div', 'dh-tile__name');
+      const desc = h(doc, 'div', 'dh-tile__desc');
+      add(tile, ic, name, desc);
+      kgrid.appendChild(tile);
+      this.keeps.push({ idx: i, name: new TextSlot(name), desc: new TextSlot(desc), have: new Flag(tile, 'is-owned') });
+    }
+    add(this.root, prog, fHead, journal, detail, fsHead, fgrid, rHead, rgrid, cHead, cgrid, sHead, sHint, sgrid, kHead, kgrid);
   }
 
   private pick(id: number): void {
@@ -155,7 +203,11 @@ export class MuseumTab implements HubTab {
     for (const set of st.fossils) for (const x of set) if (x) nfos++;
     let nr = 0;
     for (const r of st.rooms) if (r) nr++;
-    const sig = nf + '/' + nfos + '/' + nr + '/' + st.certificates.length;
+    let ns = 0;
+    for (let i = 0; i < ORDER_DEFS.length; i++) if (st.stamps[i]) ns++;
+    let nk = 0;
+    for (let i = 0; i < KEEPSAKE_COUNT; i++) if (st.keepsakes[i]) nk++;
+    const sig = nf + '/' + nfos + '/' + nr + '/' + st.certificates.length + '/' + ns + '/' + nk;
     if (sig === this.sig) return;
     this.sig = sig;
 
@@ -193,6 +245,25 @@ export class MuseumTab implements HubTab {
       const have = st.certificates.indexOf(c.depth) >= 0;
       c.have.set(have);
       c.name.set(have ? tf('cert.' + c.depth + '.title', 'card.cert.fallbackTitle') : t('museum.certLocked', { depth: groupInt(c.depth) }));
+    }
+    // Roadmap Phase 3 (lane O): stamps and keepsakes.
+    this.stampCount.set(t('orders.museum.count', { n: ns, total: ORDER_DEFS.length }));
+    this.stampHint.set(ns >= ORDER_DEFS.length);
+    for (const sp of this.stamps) {
+      const inked = st.stamps[sp.def] === true;
+      sp.inked.set(inked);
+      const label = inked ? t(ORDER_STAMP[sp.def]) : t('museum.unfound');
+      sp.name.set(label);
+      sp.el.setAttribute('aria-label', inked ? label : t('orders.museum.stampBlank'));
+    }
+    this.keepCount.set(t('orders.museum.count', { n: nk, total: KEEPSAKE_COUNT }));
+    for (const k of this.keeps) {
+      const have = st.keepsakes[k.idx] === true;
+      const nameKey = 'keepsake.' + k.idx + '.name';
+      const descKey = 'keepsake.' + k.idx + '.desc';
+      k.have.set(have);
+      k.name.set(have && has(nameKey) ? t(nameKey) : t('museum.unfound'));
+      k.desc.set(have ? (has(descKey) ? t(descKey) : t('museum.unfound')) : t('orders.museum.keepsakeEmpty'));
     }
     if (this.selected >= 0) this.pick(this.selected);
   }

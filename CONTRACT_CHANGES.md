@@ -166,3 +166,25 @@ Lanes append requests here; the lead applies them (SPEC §0.2 Phase 1). One entr
 - Events: `ore:collected.overflow?`, `overflow:full { capacity }`, `dig:gated { x, y, layer, needTier, mult }`.
 - `BALANCE`: `layers[].minTool`, `dig.underToolHpMult`, `lift.maxRideDownS`, `lift.downSpeedMult`, `economy.overflow { capacityFrac, valueMult, afterTrips }`.
 - `RateInputs.toolTier?`, `RateInputs.overflowOn?`; `AdviceStats.toolTier?`, `AdviceStats.overflowOn?`.
+
+## Roadmap Phase 3 (applied; additive)
+
+Set by the lead before the four lanes started (O: Work Orders, P: P2 rooms, Mother Lode, pet merging, egg tokens, G: Gerald finale and Field twists, V: Void art).
+
+- `GameState`:
+  - `orders: OrdersState` (`day` and `week` as local YYYYMMDD, `slots[ORDER_SLOTS]` of `{ def, target, progress, claimed }`; slots 0..2 daily, 3 weekly).
+  - `eggTokens`, `stamps[STAMP_COUNT = 32]`, `snacks`, `twist`, `twistPick` (`TwistId`), `keepsakes[KEEPSAKE_COUNT = 8]`, `templeSolved`.
+  - `stats.ordersClaimed`, `stats.merges`, `stats.lodesWon`, `stats.finales`.
+  - All saved; saves from before Phase 3 load with the defaults (`tests/p3-contract.test.ts`).
+- `ids.ts`: `SPECIAL.MotherLode` (14), `SPECIAL.Chime` (15), `EventKind` gains `'motherLode'` (the rotation list `EVENT_KINDS` is lane P's call), `TwistId` / `TWIST_IDS`.
+- Events: `cell:changed`, `orders:rolled`, `order:progress`, `order:done`, `order:claimed`, `temple:chime`, `temple:solved`, `snack:found`, `lode:spawned`, `lode:ended`, `pet:merged`, `finale:start`, `finale:beat`, `finale:done`, `twist:picked`; `egg:bought.token?`; `CoinSource` gains `'order'`, `'lode'`, `'finale'`.
+- APIs:
+  - New `OrdersApi` (`ctx.orders`: `init`, `update`, `unlocked`, `list`, `claim`, `debugAdvanceDays`) with `OrderView`. Created in `src/game.ts` after the museum; `update` runs every sim step.
+  - `PetsApi.mergePartners`, `PetsApi.merge`, `PetsApi.buyEggWithToken`.
+  - `EventsApi.lode()`, `WorldApi.setLode` / `lodeCell`, `CharactersApi.finale`.
+- Added during the phase:
+  - `GameState.tokenEggs` (lead): eggs paid with a token per `EGG_KINDS` index, saved; replaces lane P's stopgap key in `cooldowns`.
+  - Events `finale:request` (the Rebirth tab's Wake Gerald; `rebirth:request` still runs the bare cinematic) and `twist:sister { y }` (lane G). The Gerald finale and the twin Wendy (Wanda) also emit `wendy:start` / `wendy:end`.
+  - `CharactersApi.cinematic` is true during the finale too (so a tab hide skips it and Wendy waits); `finale` is true for the finale alone.
+  - `BALANCE` sections `orders` (lane O), `p2` (lane P; the lead added `p2.lode.spawnWindowS`), `ladder` (lane G), `voidArt` (lane V).
+- Shared files carry one marker per lane (`// [P3-O ui]` and so on) in `ui.ts`, `audio.ts`, `content/inspector.ts`, `main.ts` (debug hooks), `core/events.ts` and `config/balance.ts`. Strings live in per-lane tables (`src/ui/i18n/en.p3o.ts`, `en.p3p.ts`, `en.p3g.ts`) spread into `enContent` and `en`; styles in `src/ui/styles.p3o.ts`, `styles.p3p.ts`, `styles.p3g.ts`, appended after the main sheet.

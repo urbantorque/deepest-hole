@@ -94,6 +94,12 @@ export interface WorldApi {
   breakCell(x: number, y: number, cause: BreakCause): boolean;
   /** Pull ore out of a solid cell without breaking it (Void drift, Magnet). Returns rarity or -1. Emits 'ore:pulled'. */
   pullOre(x: number, y: number, cause: 'void' | 'magnet'): number;
+  /**
+   * Roadmap Phase 3 (lane P): place the Mother Lode geode (SPECIAL.MotherLode) at a solid wall cell,
+   * or clear it (null; the cell reads as generated again). Emits 'cell:changed' for each cell touched.
+   */
+  setLode(cell: { x: number; y: number } | null): void;
+  lodeCell(): { x: number; y: number } | null;
   /** Cells of a fault line as flat [x0, y0, x1, y1, ...] into `out` (cleared first). Returns cell count. */
   faultLineCells(faultId: number, out: number[]): number;
   /**
@@ -410,6 +416,12 @@ export interface PetsApi {
   unequip(slot: number): void;
   /** Coins per second all equipped pets earn offline at the current layer. */
   offlineRatePerS(): number;
+  /** Roadmap Phase 3 merging: ids of the other pets that can merge with petId (same species, rarity and stars, under the star cap). */
+  mergePartners(petId: number): number[];
+  /** Merge petId with two partners into one pet with stars + 1 (keeps petId's equip slot). Null if not possible. */
+  merge(petId: number): PetInstance | null;
+  /** Roadmap Phase 3: spend one egg token on an unlocked egg (no coins). */
+  buyEggWithToken(kind: EggKind): boolean;
 }
 
 export interface SaveApi {
@@ -577,6 +589,8 @@ export interface EventsApi {
   /** Wendy's current pass for rendering: progress 0..1 across the field, or null. */
   /** headX = world x of her head (-6 + t * (FIELD_COLS + 12)); always set by the real implementation. */
   wendy(): { y: number; t: number; durationS: number; headX?: number } | null;
+  /** Roadmap Phase 3 Mother Lode race (lane P), for the HUD: the geode cell, the nemesis's progress 0..1, the end. */
+  lode(): { x: number; y: number; nemesisFrac: number; endsAt: number } | null;
 }
 
 // =====================================================================================
@@ -603,9 +617,44 @@ export interface CharactersApi {
   init(): void;
   /** Per render frame. */
   update(dt: number, alpha: number): void;
-  /** Rebirth cinematic running (skippable). */
+  /** Rebirth cinematic running (skippable); Roadmap Phase 3: also true during the Gerald finale, so a tab hide skips it and Wendy waits. */
   readonly cinematic: boolean;
   skipCinematic(): void;
+  /** Roadmap Phase 3 (lane G): the Gerald finale set piece is running. */
+  readonly finale: boolean;
+}
+
+// =====================================================================================
+// Roadmap Phase 3, lane O: Inspector Work Orders (src/orders)
+// =====================================================================================
+
+export interface OrderView {
+  slot: number;
+  /** ORDER_DEFS index. */
+  def: number;
+  /** i18n key of the order's text (in the Inspector's voice). */
+  key: string;
+  params: Record<string, string | number>;
+  target: number;
+  progress: number;
+  done: boolean;
+  claimed: boolean;
+  weekly: boolean;
+  reward: { coins: number; eggTokens: number; stamp: boolean };
+}
+
+export interface OrdersApi {
+  /** Bus subscriptions happen in the factory; init() is for cross-system setup (may be a no-op). */
+  init(): void;
+  update(dt: number): void;
+  /** Orders are offered once the player has done enough (lane O's rule). */
+  unlocked(): boolean;
+  /** Current orders (rolls a new day / week first if the local date moved on). */
+  list(): readonly OrderView[];
+  /** Claim a finished order's reward. False if not done or already claimed. */
+  claim(slot: number): boolean;
+  /** Debug (__dh): act as if the local date moved on by `days`. */
+  debugAdvanceDays(days: number): void;
 }
 
 export interface MuseumApi {

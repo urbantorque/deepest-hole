@@ -38,6 +38,8 @@ import { SoundBank, defaultOfflineFactory, type OfflineFactory } from './bank';
 import { AudioEngine, defaultContextFactory, type ContextFactory, type Voice } from './engine';
 import { MuteState } from './mute';
 import * as sfx from './sfx';
+import * as sfxP3P from './sfx.p3p'; // [P3-P audio] recipes (hooks below the [P3-P audio] marker)
+import * as sfxP3G from './sfx.p3g'; // [P3-G audio] recipes (hooks below the [P3-G audio] marker)
 import { SingingHole, newCadenceOut, newComboOut, newNoteOut, staggerSlot, type CadenceOut, type ComboOut, type NoteOut } from './singing';
 
 /** Where the one-time unlock listeners go (window in the browser). */
@@ -518,7 +520,8 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
 
   // The Worm Migration sting goes with her banner, when her pass starts (QA R3-05).
   bus.on('event:start', (p) => {
-    if (p.kind !== 'wormMigration') eventSting(p.kind);
+    // Roadmap Phase 3: the Mother Lode race has its own sound (lane P, 'lode:spawned').
+    if (p.kind !== 'wormMigration' && p.kind !== 'motherLode') eventSting(p.kind);
   });
 
   bus.on('layer:entered', (p) => {
@@ -712,6 +715,81 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
   bus.on('world:reset', () => {
     singing.reset();
   });
+
+  // ---- Roadmap Phase 3: each lane adds its bus hooks below its own marker (Edit only) ----
+  // [P3-O audio]
+  // Work Orders (lane O): a light chime when an order is done (at most one a second), and the
+  // rubber stamp when one is claimed (the S flourish when it inks a new Museum stamp). The coins
+  // play their own sound through 'coins:changed' (source 'order').
+  let orderDoneAt = -1e9;
+  bus.on('order:done', () => {
+    const now = wallS();
+    if (now - orderDoneAt < 1) return;
+    orderDoneAt = now;
+    if (baked(BAKED.find[1], 0, 1, 1) === undefined) sfx.findChime(engine, true);
+  });
+  bus.on('order:claimed', (p) => {
+    if (baked(BAKED.stamp[p.stampNew ? 1 : 2], 0, 1, 1) === undefined) sfx.stamp(engine, 0, p.stampNew ? 'S' : 'A');
+  });
+  // [P3-P audio]
+  // Lane P (src/audio/sfx.p3p.ts): temple chimes in the Crystal key (a held dig is one strike,
+  // temple.ts), the temple opening, the Mother Lode's sting, win and loss, merges and snacks.
+  bus.on('temple:chime', (p) => {
+    singing.activity(wallS());
+    sfxP3P.templeChime(engine, p.note, p.ok);
+  });
+  bus.on('temple:solved', () => {
+    sfxP3P.templeSolved(engine);
+  });
+  bus.on('lode:spawned', () => {
+    sfxP3P.lodeSpawned(engine);
+  });
+  bus.on('lode:ended', (p) => {
+    sfxP3P.lodeEnded(engine, p.byPlayer);
+  });
+  bus.on('pet:merged', (p) => {
+    sfxP3P.petMerged(engine, p.stars);
+  });
+  bus.on('snack:found', () => {
+    sfxP3P.snackFound(engine);
+  });
+  // [P3-G audio]
+  // Lane G (src/audio/sfx.p3g.ts): the Gerald finale. Munches, snorts, the roll-over and THE ROAR;
+  // the ore rain is a coin shower, each catch a coin chime (at most one per 70 ms), the keepsake
+  // card the reward sparkle. His snore on each breath plays through 'gerald:snore' as ever.
+  let finaleCatchAt = -1e9;
+  bus.on('finale:beat', (p) => {
+    switch (p.beat) {
+      case 'feed':
+        sfxP3G.finaleMunch(engine);
+        break;
+      case 'tickle':
+        sfxP3G.finaleSnort(engine, p.step);
+        break;
+      case 'roll':
+        sfxP3G.finaleRoll(engine);
+        break;
+      case 'roar':
+        sfxP3G.finaleRoar(engine);
+        break;
+      case 'rainStart':
+        shower(5000, false);
+        break;
+      case 'catch': {
+        const now = wallS();
+        if (now - finaleCatchAt < 0.07) break;
+        finaleCatchAt = now;
+        sfx.coinsGained(engine);
+        break;
+      }
+      case 'reward':
+        sfx.reward(engine);
+        break;
+      default:
+        break;
+    }
+  });
+  // [P3-V audio]
 
   // ---- unlock / visibility ----------------------------------------------------------------
 

@@ -26,6 +26,7 @@ import { createEvents } from './events/events';
 import { createInspector } from './characters/inspector';
 import { createCharacters } from './characters/characters';
 import { createMuseum } from './museum/museum';
+import { createOrders } from './orders/orders';
 import { createUi } from './ui/ui';
 import { createAudio } from './audio/audio';
 
@@ -103,6 +104,7 @@ export function createGame(opts: GameOptions): Game {
   ctx.inspector = createInspector(ctx);
   ctx.characters = o.characters ? o.characters(ctx) : createCharacters(ctx);
   ctx.museum = createMuseum(ctx);
+  ctx.orders = createOrders(ctx);
   ctx.audio = o.audio ? o.audio(ctx) : createAudio(ctx);
   ctx.ui = o.ui ? o.ui(ctx) : createUi(ctx);
 
@@ -127,6 +129,7 @@ export function createGame(opts: GameOptions): Game {
       ctx.rivals.update(dt);
       ctx.inspector.update(dt);
       ctx.museum.update(dt);
+      ctx.orders.update(dt);
       ctx.save.update(dt);
     },
     computeOffline() {

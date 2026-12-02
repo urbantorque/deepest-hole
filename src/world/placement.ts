@@ -21,8 +21,12 @@ import { FINDS } from '../content/finds';
 import { FOSSIL_SETS } from '../content/fossils';
 import { ROOM_DEFS, type RoomDef } from '../content/rooms';
 
-/** Codes for cells inside a room footprint (decoded from the template legend in rooms.ts). */
-export const ROOM_CELL = { None: 0, Shell: 1, Air: 2, Chest: 3, Egg: 4, Fossil: 5 } as const;
+/**
+ * Codes for cells inside a room footprint (decoded from the template legend in rooms.ts).
+ * Roadmap Phase 3: Chime ('H', a temple chime that never breaks) and Sealed ('S', a chest that opens
+ * only once the temple is solved).
+ */
+export const ROOM_CELL = { None: 0, Shell: 1, Air: 2, Chest: 3, Egg: 4, Fossil: 5, Chime: 6, Sealed: 7 } as const;
 export type RoomCellCode = (typeof ROOM_CELL)[keyof typeof ROOM_CELL];
 
 /** Fossil eggs are placed one per band down to this row (the Void is endless; nobody gets here). */
@@ -52,7 +56,24 @@ export interface RoomLayout {
   cells: Uint8Array;
   fossilSet: number;
   fossilPiece: number;
+  /** Roadmap Phase 3: w*h chime notes (0..CHIME_NOTES-1, low to high) for Chime cells, else -1. Dealt per field. */
+  notes: Int8Array;
+  /** Roadmap Phase 3: the chimes, sorted by note (low to high). Empty for rooms without a puzzle. */
+  chimes: readonly ChimePlacement[];
+  /** Roadmap Phase 3: the sealed chest ('S') cell, or null. */
+  sealed: CellPos | null;
 }
+
+/** Roadmap Phase 3: one Crystal Temple chime. */
+export interface ChimePlacement {
+  x: number;
+  y: number;
+  /** 0..CHIME_NOTES-1, low to high (the order they must be rung in). */
+  note: number;
+}
+
+/** Roadmap Phase 3: notes in a temple's scale (one per chime cell; the template holds exactly this many). */
+export const CHIME_NOTES = 4;
 
 /** Fault-line cache for one seed (filled lazily, per band, by faults.ts). */
 export interface FaultCache {
@@ -95,6 +116,7 @@ const SALT_FIND = 0xf1d0;
 const SALT_FOSSIL = 0xf055;
 const SALT_EGG = 0xe660;
 const SALT_FROST = 0xf205;
+const SALT_CHIMES = 0xc41e;
 const ATTEMPTS = 64;
 
 /** Map key of a cell (x < 64). */
@@ -140,12 +162,57 @@ function charToRoomCell(ch: string | undefined, hasFossil: boolean): RoomCellCod
       return ROOM_CELL.Egg;
     case 'F':
       return hasFossil ? ROOM_CELL.Fossil : ROOM_CELL.Shell;
+    case 'H':
+      return ROOM_CELL.Chime;
+    case 'S':
+      return ROOM_CELL.Sealed;
     default:
       return ROOM_CELL.Shell;
   }
 }
 
-function buildRooms(): RoomLayout[] {
+/**
+ * Roadmap Phase 3: the per-field note of each chime slot (slots in template row-major order).
+ * Every permutation of the notes whose order by x is neither rising nor falling (so "low to high"
+ * is never just "left to right" or "right to left"), picked by a hash of the seed. Chimes sharing
+ * an x keep that rule over their x order (ties by slot).
+ */
+export function chimeNotes(seed: number, xs: readonly number[]): number[] {
+  const n = xs.length;
+  const byX: number[] = [];
+  for (let i = 0; i < n; i++) byX.push(i);
+  byX.sort((a, b) => xs[a] - xs[b] || a - b);
+  const perms: number[][] = [];
+  const cur: number[] = [];
+  const used: boolean[] = new Array<boolean>(n).fill(false);
+  const walk = (): void => {
+    if (cur.length === n) {
+      let up = true;
+      let down = true;
+      for (let k = 1; k < n; k++) {
+        const a = cur[byX[k - 1]];
+        const b = cur[byX[k]];
+        if (b < a) up = false;
+        if (b > a) down = false;
+      }
+      if (n < 3 || (!up && !down)) perms.push(cur.slice());
+      return;
+    }
+    for (let v = 0; v < n; v++) {
+      if (used[v]) continue;
+      used[v] = true;
+      cur.push(v);
+      walk();
+      cur.pop();
+      used[v] = false;
+    }
+  };
+  walk();
+  if (perms.length === 0) return byX.map((_, i) => i);
+  return perms[hash4(seed, n, 0, SALT_CHIMES) % perms.length];
+}
+
+function buildRooms(seed: number): RoomLayout[] {
   const out: RoomLayout[] = [];
   for (let i = 0; i < ROOM_DEFS.length; i++) {
     const def = ROOM_DEFS[i];
@@ -153,7 +220,8 @@ function buildRooms(): RoomLayout[] {
     const w = Math.min(def.w, DIG_COLS);
     const h = def.h;
     if (w <= 0 || h <= 0) continue;
-    // Centred in the 9-column diggable area: x0 = DIG_MIN_X + 1 for the 7-wide rooms (SPEC §10.3).
+    // Centred in the 9-column diggable area: x0 = DIG_MIN_X + 1 for the 7-wide rooms (SPEC §10.3),
+    // DIG_MIN_X for the 9-wide Crystal Temple (Roadmap Phase 3).
     const x0 = DIG_MIN_X + Math.max(0, (DIG_COLS - w) >> 1);
     const y0 = Math.max(0, Math.floor(def.depth));
     // Never inside Gerald's cavern, never on top of another room.
@@ -165,9 +233,31 @@ function buildRooms(): RoomLayout[] {
     const roomId = keyIdx >= 0 ? keyIdx : i;
     const hasFossil = !!def.fossil;
     const cells = new Uint8Array(w * h);
+    const notes = new Int8Array(w * h).fill(-1);
+    const slots: number[] = [];
+    let sealed: CellPos | null = null;
     for (let ry = 0; ry < h; ry++) {
       const row = def.template[ry] ?? '';
-      for (let rx = 0; rx < w; rx++) cells[ry * w + rx] = charToRoomCell(row[rx], hasFossil);
+      for (let rx = 0; rx < w; rx++) {
+        const code = charToRoomCell(row[rx], hasFossil);
+        cells[ry * w + rx] = code;
+        if (code === ROOM_CELL.Chime) slots.push(ry * w + rx);
+        else if (code === ROOM_CELL.Sealed && !sealed) sealed = { x: x0 + rx, y: y0 + ry };
+      }
+    }
+    // Roadmap Phase 3: deal the chime notes for this field (at most CHIME_NOTES chimes count).
+    const chimes: ChimePlacement[] = [];
+    if (slots.length > 0) {
+      const xs = slots.map((i) => x0 + (i % w));
+      const dealt = chimeNotes(seed, xs);
+      for (let k = 0; k < slots.length; k++) {
+        const i = slots[k];
+        const note = dealt[k] < CHIME_NOTES ? dealt[k] : -1;
+        if (note < 0) continue;
+        notes[i] = note;
+        chimes.push({ x: x0 + (i % w), y: y0 + Math.floor(i / w), note });
+      }
+      chimes.sort((a, b) => a.note - b.note);
     }
     out.push({
       roomId,
@@ -179,6 +269,9 @@ function buildRooms(): RoomLayout[] {
       cells,
       fossilSet: def.fossil ? def.fossil.set : -1,
       fossilPiece: def.fossil ? def.fossil.piece : -1,
+      notes,
+      chimes,
+      sealed,
     });
   }
   return out;
@@ -302,7 +395,7 @@ class Placer {
 
 /** Compute (uncached) the placement for a seed. Prefer getPlacement(). */
 export function computePlacement(seed: number): WorldPlacement {
-  const layouts = buildRooms();
+  const layouts = buildRooms(seed);
   const rooms: RoomPlacement[] = layouts.map((r) => ({ roomId: r.roomId, x0: r.x0, y0: r.y0, w: r.w, h: r.h }));
   let roomMinY = Infinity;
   let roomMaxY = -Infinity;

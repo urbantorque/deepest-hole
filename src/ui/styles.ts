@@ -20,6 +20,10 @@
  */
 import { FONT_CSS } from './font';
 
+import { P3G_CSS } from './styles.p3g';
+import { P3O_CSS } from './styles.p3o';
+import { P3P_CSS } from './styles.p3p';
+
 export const CSS = `
 /* Display font: Nunito (SIL Open Font License 1.1), shipped inline as "DH Nunito" (src/ui/font.ts). */
 .dh-ui{--fs:clamp(13px,calc(min(1.6vh,0.9vw) + 6px),18px);font-size:var(--fs);line-height:1.2;
@@ -690,6 +694,6 @@ export function injectStyles(doc: Document): void {
   const el = doc.createElement('style');
   el.setAttribute('id', id);
   // The @font-face rule (the inline Nunito woff2) goes first, then the UI sheet.
-  el.textContent = FONT_CSS + CSS;
+  el.textContent = FONT_CSS + CSS + P3O_CSS + P3P_CSS + P3G_CSS;
   head.appendChild(el);
 }

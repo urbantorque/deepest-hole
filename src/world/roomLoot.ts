@@ -10,6 +10,10 @@
  * the Museum awards the fossil piece ('fossil:found'), and the renderer drops the cell (the loot
  * visibly goes). The cells end up in state.dug, so nothing is granted twice, across saves too.
  *
+ * Roadmap Phase 3: the Crystal Temple's sealed chest is a Chest too, but world.breakCell refuses it
+ * until the temple is solved (its reward; src/mechanics/temple.ts opens it), so entering the temple
+ * takes nothing and the chest stays for later. Temple chimes are not loot.
+ *
  * Uses only the WorldApi surface (getCell / rooms / isSolid / breakCell), so any WorldApi works.
  * Zero allocation: the caller passes a scratch CellInfo.
  */

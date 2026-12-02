@@ -21,6 +21,10 @@
  *  - Curly quotes and apostrophes, no em/en dashes. Only `{crew}` (overtaken/overtook) as a param.
  *  - CONTENT.md is generated from this section: node tools/run-ts.mjs src/content/writeDoc.ts
  */
+import { p3gContent, p3gUi } from './en.p3g';
+import { p3oContent, p3oUi } from './en.p3o';
+import { p3pContent, p3pUi } from './en.p3p';
+
 export const enContent: Record<string, string> = {
   // =========================================================================================
   // Hole Inspector (SPEC §11). Variant 0 of each trigger is the canonical first line.
@@ -519,6 +523,11 @@ export const enContent: Record<string, string> = {
   'room.snackCupboard.note': 'G’s. Do not touch.',
   'room.alienPod.name': 'Abandoned Alien Pod',
   'room.alienPod.note': 'Wrong turn at the Moon. Walked home.',
+
+  // Roadmap Phase 3 lanes (their own files).
+  ...p3oContent,
+  ...p3pContent,
+  ...p3gContent,
 };
 
 export const en: Record<string, string> = {
@@ -927,6 +936,11 @@ export const en: Record<string, string> = {
   'touch.left': 'Move left',
   'touch.right': 'Move right',
   'touch.float': 'Float up',
+
+  // Roadmap Phase 3 lanes (their own files).
+  ...p3oUi,
+  ...p3pUi,
+  ...p3gUi,
 
   ...enContent,
 };

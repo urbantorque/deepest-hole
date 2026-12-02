@@ -8,7 +8,11 @@
  *    the laser scorch) or normal (dust, puffs, poofs) through premultiplied blending, one draw call.
  * Kinds: debris (block colour, gravity, bounce), sparkle (rare ore, twinkle), poof (gas blast), trail
  * (worm boost), dust (rumble), gold / crystal shards (events), flash (fault-line chain ripple), coin
- * (pots), drift (pulled ore), spark (drill hits), ember (laser hits), puff (dig dust), gem (ore pop).
+ * (pots), drift (pulled ore), spark (drill hits), ember (laser hits), puff (dig dust), gem (ore pop),
+ * ring (Roadmap Phase 3: temple chimes, the Mother Lode).
+ * Extras (Roadmap Phase 3, lane V): persistent instances that are not pool particles (Void debris,
+ * the Mother Lode beacon, voidfx.ts) are appended after the pool in the same two draw calls, into
+ * capacity reserved for them at construction (`extraChunks`, `extraQuads`).
  */
 import {
   AddEquation,
@@ -39,29 +43,36 @@ export const P_SPARK = 10;
 export const P_EMBER = 11;
 export const P_PUFF = 12;
 export const P_GEM = 13;
-export const KIND_COUNT = 14;
+export const P_RING = 14;
+export const KIND_COUNT = 15;
+
+/** Quad shapes in the glow shader (aFx.y). */
+export const SHAPE_DOT = 0;
+export const SHAPE_STAR = 1;
+export const SHAPE_STREAK = 2;
+export const SHAPE_RING = 3;
 
 export type AmbientKind = 'gold' | 'crystal' | 'dust' | 'none';
 
 // ---- per-kind tables (index = kind) ----------------------------------------------------------
-//                                 DEB  SPK  POOF TRL  DUST GOLD SHRD FLSH COIN DRFT SPRK EMBR PUFF GEM
-const GRAVITY = new Float32Array([-22, 0.6, 0.3, 0, -1.6, -0.3, -5.5, 0, -18, 0, -14, 0.9, 0.5, -9]);
-const DRAG = new Float32Array([0.6, 1.8, 3.2, 2, 0.4, 0.5, 0.2, 0, 0.5, 0, 1.2, 1.6, 4, 1.5]);
+//                                 DEB  SPK  POOF TRL  DUST GOLD SHRD FLSH COIN DRFT SPRK EMBR PUFF GEM  RING
+const GRAVITY = new Float32Array([-22, 0.6, 0.3, 0, -1.6, -0.3, -5.5, 0, -18, 0, -14, 0.9, 0.5, -9, 0]);
+const DRAG = new Float32Array([0.6, 1.8, 3.2, 2, 0.4, 0.5, 0.2, 0, 0.5, 0, 1.2, 1.6, 4, 1.5, 0]);
 /** 1 = faceted lit chunk (`mesh`), 0 = soft quad (`glow`). */
-const CHUNK = new Uint8Array([1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1]);
+const CHUNK = new Uint8Array([1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0]);
 /** Quads: 1 = additive glow, 0 = normal (alpha) blend. */
-const ADDITIVE = new Uint8Array([0, 1, 0, 1, 0, 1, 1, 1, 0, 0, 1, 1, 0, 0]);
-/** Quad shape: 0 soft dot, 1 four-point star, 2 streak along the velocity. */
-const SHAPE = new Uint8Array([0, 1, 0, 0, 0, 1, 2, 0, 0, 0, 2, 0, 0, 0]);
+const ADDITIVE = new Uint8Array([0, 1, 0, 1, 0, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1]);
+/** Quad shape: 0 soft dot, 1 four-point star, 2 streak along the velocity, 3 ring. */
+const SHAPE = new Uint8Array([0, 1, 0, 0, 0, 1, 2, 0, 0, 0, 2, 0, 0, 0, 3]);
 /** Quad size factor (a soft dot needs more room than a solid cube of the same nominal size). */
-const QUAD_SCALE = new Float32Array([1, 2.4, 1.6, 1.8, 1.9, 2.1, 1, 1.3, 1, 1, 1, 1.7, 1, 1]);
+const QUAD_SCALE = new Float32Array([1, 2.4, 1.6, 1.8, 1.9, 2.1, 1, 1.3, 1, 1, 1, 1.7, 1, 1, 1]);
 /** Chunks: brightness floor / facet glint (0 = plain lit rock, 1 = glowing gem). */
-const CHUNK_GLOW = new Float32Array([0, 0, 0, 0, 0, 0, 0, 0, 0.45, 0.6, 0, 0, 0, 0.7]);
+const CHUNK_GLOW = new Float32Array([0, 0, 0, 0, 0, 0, 0, 0, 0.45, 0.6, 0, 0, 0, 0.7, 0]);
 /** Floor bounces allowed (0 = no floor) and restitution. */
-const MAX_BOUNCES = new Uint8Array([2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0]);
-const RESTITUTION = new Float32Array([0.38, 0, 0, 0, 0, 0, 0, 0, 0.45, 0, 0.3, 0, 0, 0]);
+const MAX_BOUNCES = new Uint8Array([2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0, 0]);
+const RESTITUTION = new Float32Array([0.38, 0, 0, 0, 0, 0, 0, 0, 0.45, 0, 0.3, 0, 0, 0, 0]);
 /** Kinds that give way first when the pool is nearly full (keeps room for gems and sparkles). */
-const FILLER = new Uint8Array([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0]);
+const FILLER = new Uint8Array([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0]);
 /** Pool slots only non-filler kinds may use. */
 export const POOL_RESERVE = 16;
 /** Gem pop: seconds of flying out of the face before homing to the miner. */
@@ -91,6 +102,14 @@ export interface ViewRect {
 }
 
 export type SolidFn = (x: number, y: number) => boolean;
+
+/**
+ * Persistent instances drawn with the pool (Roadmap Phase 3: Void debris, the Mother Lode beacon).
+ * writeExtras runs once per update(), after the pooled particles, and appends with addChunk/addQuad.
+ */
+export interface ParticleExtras {
+  writeExtras(p: Particles): void;
+}
 
 /**
  * Floor under world point (wx, wy): checks the cell containing the point (a point on a top face
@@ -153,6 +172,8 @@ export function particleAlpha(kind: number, t: number, seed: number): number {
       return tt;
     case P_EMBER:
       return Math.min(1, u * 5) * tt * (0.72 + 0.28 * Math.sin(seed * 7 + tt * 40));
+    case P_RING:
+      return Math.min(1, u * 10 + 0.25) * Math.pow(tt, 0.8);
     default:
       return tt;
   }
@@ -235,12 +256,16 @@ function createGlowMaterial(): ShaderMaterial {
           core = exp(-d2 * 9.0);
           float rays = max(exp(-ax * 18.0) * (1.0 - ay), exp(-ay * 18.0) * (1.0 - ax));
           f = clamp(max(core, rays * 0.85), 0.0, 1.0);
-        } else {
+        } else if (vFx.y < 2.5) {
           float ax = abs(q.x);
           float ay = abs(q.y);
           f = max(0.0, 1.0 - ax * ax) * max(0.0, 1.0 - ay * ay);
           f *= f;
           core = f * f;
+        } else {
+          float rd = (sqrt(d2) - 0.7) / 0.13;
+          f = exp(-rd * rd) * (1.0 - smoothstep(0.9, 1.0, sqrt(d2)));
+          core = f * f * 0.5;
         }
         vec3 rgb = mix(vCol.rgb, vec3(1.0), core * 0.55 * vFx.x);
         vec3 c = linearToOutputTexel(vec4(rgb, 1.0)).rgb;
@@ -306,9 +331,19 @@ export class Particles implements ParticlesApi {
   readonly view: ViewRect = { cx: 25.5, cy: -5, halfW: 11, halfH: 6.2 };
   /** Where popped gems fly to (the miner), set by the renderer each frame. */
   readonly homePos = { x: 25.5, y: 0.5 };
+  /** Instance capacity of `mesh` / `glow`: the pool plus the scorch plus room for extras. */
+  readonly chunkCap: number;
+  readonly quadCap: number;
+  /** Extra instance writers (set once by the renderer; iterated per update, never reallocated). */
+  extras: readonly ParticleExtras[] = [];
+  /** Write cursors while extras append (valid inside writeExtras only). */
+  private wc = 0;
+  private wq = 0;
 
-  constructor(max = 200) {
+  constructor(max = 200, extraChunks = 0, extraQuads = 0) {
     this.max = max;
+    this.chunkCap = max + Math.max(0, extraChunks | 0);
+    this.quadCap = max + 1 + Math.max(0, extraQuads | 0);
     this.ambientMax = Math.floor(max * 0.35);
     this.px = new Float32Array(max);
     this.py = new Float32Array(max);
@@ -334,13 +369,13 @@ export class Particles implements ParticlesApi {
     this.bounces = new Uint8Array(max);
 
     const chunkGeo = new IcosahedronGeometry(0.6, 0);
-    this.chunkCol = new InstancedBufferAttribute(new Float32Array(max * 4), 4);
-    this.chunkGlow = new InstancedBufferAttribute(new Float32Array(max), 1);
+    this.chunkCol = new InstancedBufferAttribute(new Float32Array(this.chunkCap * 4), 4);
+    this.chunkGlow = new InstancedBufferAttribute(new Float32Array(this.chunkCap), 1);
     chunkGeo.setAttribute('aCol', this.chunkCol);
     chunkGeo.setAttribute('aGlow', this.chunkGlow);
-    this.mesh = new InstancedMesh(chunkGeo, createChunkMaterial(), max);
+    this.mesh = new InstancedMesh(chunkGeo, createChunkMaterial(), this.chunkCap);
 
-    const cap = max + 1; // + the laser scorch
+    const cap = this.quadCap; // pool + the laser scorch + extras
     const quadGeo = new PlaneGeometry(1, 1);
     this.glowCol = new InstancedBufferAttribute(new Float32Array(cap * 4), 4);
     this.glowFx = new InstancedBufferAttribute(new Float32Array(cap * 2), 2);
@@ -666,6 +701,40 @@ export class Particles implements ParticlesApi {
     this.spawn(P_FLASH, wx, wy, 0.58, 0, 0, 0, 0.22, 0.9, color);
   }
 
+  /**
+   * Expanding ring (Roadmap Phase 3: temple chimes, the Mother Lode): grows from a quarter of `size`
+   * to 1.25 x `size` (world units, diameter) over `life` seconds while it fades.
+   */
+  ring(wx: number, wy: number, color: number, size = 1.2, life = 0.5): void {
+    this.spawn(P_RING, wx, wy, 0.6, 0, 0, 0, life, size, color);
+  }
+
+  /**
+   * Extras only (inside ParticleExtras.writeExtras): one lit faceted chunk, rotation rot about z then
+   * rot2 about x, scale (s * sx, s * sy, s). Returns false when the reserved capacity is full.
+   */
+  addChunk(x: number, y: number, z: number, rot: number, rot2: number, sx: number, sy: number, s: number, r: number, g: number, b: number, a: number, glow: number): boolean {
+    if (this.wc >= this.chunkCap) return false;
+    this.putChunk(this.wc++, x, y, z, rot, rot2, s * sx, s * sy, s, r, g, b, a, glow);
+    return true;
+  }
+
+  /**
+   * Extras only: one soft quad (rotation c/sn about z, size lx by ly, linear colour, `add` 1 =
+   * additive, `shape` SHAPE_*). Returns false when the reserved capacity is full.
+   */
+  addQuad(x: number, y: number, z: number, c: number, sn: number, lx: number, ly: number, r: number, g: number, b: number, a: number, add: number, shape: number): boolean {
+    if (this.wq >= this.quadCap) return false;
+    this.wq = this.writeQuad(
+      this.glow.instanceMatrix.array as Float32Array,
+      this.glowCol.array as Float32Array,
+      this.glowFx.array as Float32Array,
+      this.wq,
+      x, y, z, c, sn, lx, ly, r, g, b, a, add, shape,
+    );
+    return true;
+  }
+
   /** Ore floating from a block to the miner (Void drift, Magnet pets): arrives in ~0.55 s. */
   drift(wx: number, wy: number, tx: number, ty: number, color: number, count = 3): void {
     const r = this.rnd;
@@ -771,9 +840,6 @@ export class Particles implements ParticlesApi {
   }
 
   private writeInstances(n: number, dt: number): void {
-    const mm = this.mesh.instanceMatrix.array as Float32Array;
-    const mc = this.chunkCol.array as Float32Array;
-    const mg = this.chunkGlow.array as Float32Array;
     const gm = this.glow.instanceMatrix.array as Float32Array;
     const gc = this.glowCol.array as Float32Array;
     const gf = this.glowFx.array as Float32Array;
@@ -795,36 +861,7 @@ export class Particles implements ParticlesApi {
           const d2 = dx * dx + dy * dy;
           if (age > GEM_POP_S && d2 < 0.36) s *= 0.4 + d2 * 1.66;
         } else if (k !== P_DRIFT) s *= 0.7 + 0.3 * Math.min(1, t / 0.2);
-        const ct = Math.cos(this.rot[i]);
-        const st = Math.sin(this.rot[i]);
-        const cp = Math.cos(this.rot2[i]);
-        const sp = Math.sin(this.rot2[i]);
-        const sx = s * this.sxA[i];
-        const sy = s * this.syA[i];
-        const o = nc * 16;
-        // Rz(rot) * Rx(rot2) * scale(sx, sy, s), column-major.
-        mm[o] = ct * sx;
-        mm[o + 1] = st * sx;
-        mm[o + 2] = 0;
-        mm[o + 3] = 0;
-        mm[o + 4] = -st * cp * sy;
-        mm[o + 5] = ct * cp * sy;
-        mm[o + 6] = sp * sy;
-        mm[o + 7] = 0;
-        mm[o + 8] = st * sp * s;
-        mm[o + 9] = -ct * sp * s;
-        mm[o + 10] = cp * s;
-        mm[o + 11] = 0;
-        mm[o + 12] = this.px[i];
-        mm[o + 13] = this.py[i];
-        mm[o + 14] = this.pz[i];
-        mm[o + 15] = 1;
-        const co = nc * 4;
-        mc[co] = this.cr[i];
-        mc[co + 1] = this.cg[i];
-        mc[co + 2] = this.cb[i];
-        mc[co + 3] = a;
-        mg[nc] = CHUNK_GLOW[k];
+        this.putChunk(nc, this.px[i], this.py[i], this.pz[i], this.rot[i], this.rot2[i], s * this.sxA[i], s * this.syA[i], s, this.cr[i], this.cg[i], this.cb[i], a, CHUNK_GLOW[k]);
         nc++;
         continue;
       }
@@ -833,6 +870,7 @@ export class Particles implements ParticlesApi {
       else if (k === P_PUFF) s *= 0.5 + (1 - t) * 1.5;
       else if (k === P_FLASH) s *= 0.3 + (1 - t) * 1.1;
       else if (k === P_EMBER) s *= 0.6 + 0.4 * t;
+      else if (k === P_RING) s *= 0.25 + (1 - t);
       let c: number;
       let sn: number;
       let lx = s;
@@ -872,6 +910,14 @@ export class Particles implements ParticlesApi {
       const rgb = this.scorchRgb;
       nq = this.writeQuad(gm, gc, gf, nq, this.scorchX, this.scorchY, 0.53, 1, 0, sz, sz, rgb[0] * b, rgb[1] * b, rgb[2] * b, Math.min(1, 0.35 + 0.75 * sa), 1, 0);
     }
+    // Extras (Void debris, Mother Lode beacon) go after the pool, in their reserved capacity.
+    if (this.extras.length > 0) {
+      this.wc = nc;
+      this.wq = nq;
+      for (let e = 0; e < this.extras.length; e++) this.extras[e].writeExtras(this);
+      nc = this.wc;
+      nq = this.wq;
+    }
     this.mesh.count = nc;
     this.mesh.visible = nc > 0;
     if (nc > 0) {
@@ -886,6 +932,39 @@ export class Particles implements ParticlesApi {
       this.glowCol.needsUpdate = true;
       this.glowFx.needsUpdate = true;
     }
+  }
+
+  /** One chunk instance at slot j: Rz(rot) * Rx(rot2) * scale(sx, sy, sz), column-major. */
+  private putChunk(j: number, x: number, y: number, z: number, rot: number, rot2: number, sx: number, sy: number, sz: number, r: number, g: number, b: number, a: number, glow: number): void {
+    const mm = this.mesh.instanceMatrix.array as Float32Array;
+    const ct = Math.cos(rot);
+    const st = Math.sin(rot);
+    const cp = Math.cos(rot2);
+    const sp = Math.sin(rot2);
+    const o = j * 16;
+    mm[o] = ct * sx;
+    mm[o + 1] = st * sx;
+    mm[o + 2] = 0;
+    mm[o + 3] = 0;
+    mm[o + 4] = -st * cp * sy;
+    mm[o + 5] = ct * cp * sy;
+    mm[o + 6] = sp * sy;
+    mm[o + 7] = 0;
+    mm[o + 8] = st * sp * sz;
+    mm[o + 9] = -ct * sp * sz;
+    mm[o + 10] = cp * sz;
+    mm[o + 11] = 0;
+    mm[o + 12] = x;
+    mm[o + 13] = y;
+    mm[o + 14] = z;
+    mm[o + 15] = 1;
+    const mc = this.chunkCol.array as Float32Array;
+    const co = j * 4;
+    mc[co] = r;
+    mc[co + 1] = g;
+    mc[co + 2] = b;
+    mc[co + 3] = a;
+    (this.chunkGlow.array as Float32Array)[j] = glow;
   }
 
   /** One quad instance (rotation about z, scale lx/ly). Returns the next slot. */

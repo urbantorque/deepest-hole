@@ -8,7 +8,7 @@
  */
 import { BALANCE } from '../config/balance';
 import { GRADES } from '../core/ids';
-import { ROOM_IDS } from '../core/state';
+import { KEEPSAKE_COUNT, ROOM_IDS } from '../core/state';
 import { enContent } from '../ui/i18n/en.content';
 import { FINDS } from './finds';
 import { FOSSIL_SETS } from './fossils';
@@ -82,6 +82,7 @@ export function buildContentMarkdown(): string {
     '5. [Weird Finds](#5-weird-finds)',
     '6. [Fossil sets](#6-fossil-sets)',
     '7. [Buried Rooms](#7-buried-rooms)',
+    '8. [Gerald’s keepsakes](#8-geralds-keepsakes)',
     '',
   );
 
@@ -174,6 +175,18 @@ export function buildContentMarkdown(): string {
     const ships = r.p1 ? 'P1' : r.enabled ? 'P2 (on)' : 'P2 (off)';
     push(`| ${cell(str(`room.${key}.name`))} | ${r.depth} m | ${LAYER_NAMES[r.layer]} | ${ships} | ${cell(str(`room.${key}.note`))} |`);
   }
+  push('');
+
+  // ---- 8. Keepsakes (Roadmap Phase 3, lane G) -----------------------------------------------------
+  push(
+    '## 8. Gerald’s keepsakes',
+    '',
+    'Keys: `keepsake.<i>.name` / `.desc`. One per Gerald finale, in this order (the reward card, then the Museum shelf).',
+    '',
+    '| # | Name | Description |',
+    '|---|---|---|',
+  );
+  for (let i = 0; i < KEEPSAKE_COUNT; i++) push(`| ${i} | ${cell(str(`keepsake.${i}.name`))} | ${cell(str(`keepsake.${i}.desc`))} |`);
   push('');
 
   return out.join('\n');

@@ -345,6 +345,17 @@ export function createRivals(ctx: Ctx, opts: { render?: boolean } = {}): RivalsI
     if (r && r.seed !== fieldSeed(p.fieldNumber)) api.newField();
   });
 
+  // Roadmap Phase 3 Mother Lode: the nemesis that takes the geode goes a few metres deeper on the
+  // board. Its step never makes a hole shallower, so the lead holds until you catch up.
+  ctx.bus.on('lode:ended', (p) => {
+    if (p.byPlayer) return;
+    const r = ensure();
+    const nem = r.nemesis;
+    if (nem < 0 || nem >= r.depths.length) return;
+    const bonus = ctx.balance.p2.lode.nemesisBonusM;
+    if (bonus > 0) r.depths[nem] += bonus;
+  });
+
   const api: RivalsImpl = {
     update(dt: number): void {
       const r = ensure();

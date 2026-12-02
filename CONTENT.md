@@ -8,7 +8,7 @@ Every Inspector line, Weird Find, fossil set, room note, certificate and Hole Gr
 - **Rules:** Inspector lines and grade verdicts at most 14 words; find descriptions at most 12. PEGI 12, no brands, no real people, no mean jokes, never a word about ads. Curly quotes, no em dashes. The only placeholder is `{crew}` (overtakes).
 - **Variant 0** of each trigger is the canonical line, said the first time the trigger fires (all SPEC seed lines are variant 0). After that the Inspector picks unused variants: no line repeats within a session.
 
-**Counts:** 224 Inspector lines (184 across 48 triggers, plus 40 one-off find lines), 40 Weird Finds, 4 fossil sets of 5 pieces, 6 Buried Rooms, 4 certificates, 50 grade verdicts.
+**Counts:** 293 Inspector lines (253 across 69 triggers, plus 40 one-off find lines), 40 Weird Finds, 4 fossil sets of 5 pieces, 6 Buried Rooms, 4 certificates, 50 grade verdicts.
 
 ## Contents
 
@@ -19,6 +19,7 @@ Every Inspector line, Weird Find, fossil set, room note, certificate and Hole Gr
 5. [Weird Finds](#5-weird-finds)
 6. [Fossil sets](#6-fossil-sets)
 7. [Buried Rooms](#7-buried-rooms)
+8. [Gerald’s keepsakes](#8-geralds-keepsakes)
 
 ## 1. The Hole Inspector
 
@@ -544,6 +545,222 @@ When: 60 s without input while underground (variant 7 is the pet-free twin of th
 | 6 | Hello? Hole Inspector to digger. Over. |
 | 7 | Holes don’t dig themselves. I’ve watched. For hours. |
 
+### `orders.intro` (milestone)
+
+When: the first hub visit after Work Orders unlock (once ever, hub strip).
+
+| # | Line |
+|---|---|
+| 0 | I’ve started a clipboard for you. Three jobs a day. Do them neatly. |
+| 1 | You’re a regular now. Regulars get work orders. Don’t make it weird. |
+| 2 | Work orders, three a day and one a week. Paperwork pays, apparently. |
+
+### `orders.new`
+
+When: the first hub visit of a session on a day with none of its orders claimed yet (hub strip).
+
+| # | Line |
+|---|---|
+| 0 | Fresh orders today. Same clipboard. New coffee ring. |
+| 1 | New day, new orders. I’ve underlined the important bits. |
+| 2 | Today’s orders are in. I wrote them in my neatest handwriting. |
+| 3 | Three new jobs on the clipboard. Try to look surprised. |
+| 4 | Orders for today. Read them twice. I did. |
+
+### `orders.allDaily`
+
+When: the last of the day’s three daily orders claimed (hub strip).
+
+| # | Line |
+|---|---|
+| 0 | All three signed off. I may need to invent harder jobs. |
+| 1 | That’s today’s clipboard done. I’m almost impressed. |
+| 2 | Three for three. I’ll tell my boss it was my idea. |
+| 3 | Clean sheet. Same time tomorrow? I’ll bring fresh paperwork. |
+
+### `orders.done`
+
+When: `order:done` underground: the first in a session, and every weekly (the toast always shows).
+
+| # | Line |
+|---|---|
+| 0 | That’s one off my clipboard. Collect your reward up top. |
+| 1 | Order done. I’ve put a little tick next to it. |
+| 2 | Finished already? Come up and get it signed off. |
+| 3 | Job done. I’ll have the stamp ready when you surface. |
+| 4 | That ticks a box. Literally. I have the box right here. |
+| 5 | Order complete. Don’t let it go to your head. |
+
+### `temple.chime`
+
+When: first `temple:chime` of a session (src/mechanics/temple.ts; the room card already said ‘low to high’).
+
+| # | Line |
+|---|---|
+| 0 | That rang. Lowest note first, I’m told. Then upwards. |
+| 1 | Lovely tone. Find the lowest one and work your way up. |
+| 2 | A singing rock. I’ve seen everything now. Nearly everything. |
+
+### `temple.solved` (milestone)
+
+When: `temple:solved` (the sealed chest opens and a Crystal Egg is given).
+
+| # | Line |
+|---|---|
+| 0 | Low to high. The temple approves. So do I, quietly. |
+| 1 | It opened. Somewhere a very old choir is politely clapping. |
+| 2 | Perfect pitch. I’ll put that in your file. In ink. |
+
+### `temple.sealed`
+
+When: a dig on the Crystal Temple’s chest while it is still sealed (at most every 8 s).
+
+| # | Line |
+|---|---|
+| 0 | Sealed. Ring the chimes, low to high. Then we’ll talk. |
+| 1 | That chest won’t open for a shovel. Try music. |
+| 2 | Locked by crystal. The chimes first, in order. |
+
+### `snack.found`
+
+When: `snack:found` (the Snack Cupboard chest; the snacks are for Gerald’s finale).
+
+| # | Line |
+|---|---|
+| 0 | Three snacks, each the size of a sofa. Someone’s been saving. |
+| 1 | Gerald’s snacks. Carry them carefully. He can smell crumbs. |
+| 2 | Keep those snacks. They might come in useful further down. |
+
+### `event.motherLode`
+
+When: `event:start` motherLode: a Mother Lode race starts (fired by the Inspector without params).
+
+| # | Line |
+|---|---|
+| 0 | A Mother Lode in the wall. Your nemesis has seen it too. |
+| 1 | Big gem in the wall below. Someone next door is already digging. |
+| 2 | Race you to it. Not me. Them. Dig. |
+
+### `lode.won` (milestone; params: `{crew}`)
+
+When: `lode:ended` byPlayer true ({crew} = the nemesis).
+
+| # | Line |
+|---|---|
+| 0 | {crew} can keep digging. The Mother Lode is yours. |
+| 1 | Beat {crew} to it. I’ll pretend I wasn’t cheering. |
+| 2 | Mother Lode collected. {crew} will be furious. Very quietly. |
+
+### `lode.lost` (params: `{crew}`)
+
+When: `lode:ended` byPlayer false: the nemesis took the geode ({crew}).
+
+| # | Line |
+|---|---|
+| 0 | {crew} got there first. They waved. Uncalled for. |
+| 1 | Gone. {crew} took the Mother Lode. There’ll be another one. |
+| 2 | That’s {crew} with your Mother Lode. Noted, without enthusiasm. |
+
+### `merge.first` (milestone)
+
+When: the first `pet:merged` ever (stats.merges = 1).
+
+| # | Line |
+|---|---|
+| 0 | Three of a kind, now one. My paperwork has never been more confused. |
+| 1 | Merged. Stronger, shinier and slightly smug about it. |
+| 2 | Three into one. I won’t ask how. I’ll just file it. |
+
+### `finale.feed` (milestone)
+
+When: `finale:beat` feed, the first snack Gerald munches in the finale (never waits behind the line gap).
+
+| # | Line |
+|---|---|
+| 0 | He’s eating. Nobody make any sudden movements. |
+| 1 | Snack accepted. Gerald has a sweet tooth. Several hundred, actually. |
+| 2 | Crumbs everywhere. I’m not filling in a form for crumbs. |
+
+### `finale.roll` (milestone)
+
+When: `finale:beat` roll: Gerald rolls over, belly up, after his last snack.
+
+| # | Line |
+|---|---|
+| 0 | He’s rolled over. That’s either trust or indigestion. |
+| 1 | Belly up. Apparently that means he likes you. Apparently. |
+| 2 | A tummy the size of a car park. Don’t poke it. |
+
+### `finale.roar` (milestone)
+
+When: `finale:beat` roar: the third tickle wakes him for one roar, and ore rains down.
+
+| # | Line |
+|---|---|
+| 0 | That was a roar. Every crew in the field dropped their sandwiches. |
+| 1 | I felt that in my clipboard. Catch what falls, quickly. |
+| 2 | He’s awake enough to roar, anyway. Ore incoming. Catch it! |
+
+### `twist.crystalRich` (milestone)
+
+When: `rebirth:done` into a crystalRich field (Crystal ore everywhere, stronger combos).
+
+| # | Line |
+|---|---|
+| 0 | This field sparkles. Crystal in everything. I’ve brought sunglasses. |
+| 1 | Crystal all over the place. Try not to look smug about it. |
+| 2 | Shiny field. Crystal combos count for more here. Don’t get giddy. |
+
+### `twist.goldVeins` (milestone)
+
+When: `rebirth:done` into a goldVeins field (Golden ore four times as often, worth more).
+
+| # | Line |
+|---|---|
+| 0 | Gold in the veins here. I’d polish my shovel if I were you. |
+| 1 | Everything’s gilded in this field. I’d complain, but it suits you. |
+| 2 | Gold veins. Fancy. I’ve switched to my good clipboard. |
+
+### `twist.doubleWorms` (milestone)
+
+When: `rebirth:done` into a doubleWorms field (longer worm boosts, worm castings, Wendy casts more).
+
+| # | Line |
+|---|---|
+| 0 | The worms here are keen. They leave little gifts. Say thank you. |
+| 1 | Wormy field. Longer boosts, extra castings. Wipe your feet anyway. |
+| 2 | Twice the wriggle in this field. I’ve signed the worms in. |
+
+### `twist.secondWendy` (milestone)
+
+When: `rebirth:done` into a secondWendy field (Wendy’s twin, Wanda, passes on Gold Rush and Crystal Rain).
+
+| # | Line |
+|---|---|
+| 0 | Wendy’s twin lives under this field. Wanda. Twice the tunnels. |
+| 1 | Two giant worms now. I’ve updated the risk form. It’s a smiley face. |
+| 2 | Wanda comes through when the gold or crystals do. Wave politely. |
+
+### `twist.fossilBeds` (milestone)
+
+When: `rebirth:done` into a fossilBeds field (Fossil eggs turn up as you dig).
+
+| # | Line |
+|---|---|
+| 0 | This field’s full of old eggs. Very old. Don’t sit on them. |
+| 1 | Fossil beds. Dig long enough and the rock coughs up an egg. |
+| 2 | Prehistoric eggs everywhere. I’ve requested a bigger egg form. |
+
+### `twist.potLuck` (milestone)
+
+When: `rebirth:done` into a potLuck field (pots pay triple, stray pots deeper down).
+
+| # | Line |
+|---|---|
+| 0 | Pots here pay triple. Someone buried their savings. Several someones. |
+| 1 | Pot luck field. Break every pot you see. For science. |
+| 2 | Stray pots turn up deeper down here too. Keep your eyes peeled. |
+
 ## 2. One-off Weird Find lines
 
 Keys: `insp.find.<findKey>`. Said once, the first time that find is dug up, inside the find’s card (the Inspector’s reaction, shown with the card, never in the speech bubble). The card’s name and joke sit right above the line, so it never repeats either: no line opens on the find’s name (only the Rubber Duck’s SPEC line, the Stone Duck and the boss’s clipboard name theirs, on purpose). Duplicates use the generic `find` trigger above, and room cards use their `room.*` trigger.
@@ -767,6 +984,21 @@ Keys: `room.<key>.name` / `.note`. The note is the scrawled note found inside.
 | Miner’s Camp | 40 m | Clay | P1 | Gone for lunch. Back soon. 1962. |
 | Dino Nest | 120 m | Stone | P1 | Do not disturb. Hatching any millennium now. |
 | Sunken Rowboat | 250 m | Basalt | P1 | How? |
-| Crystal Temple | 450 m | Crystal Caverns | P2 (off) | Low to high, please. The last lot played it backwards. |
-| Gerald’s Snack Cupboard | 850 m | Magma | P2 (off) | G’s. Do not touch. |
-| Abandoned Alien Pod | 1080 m | The Void | P2 (off) | Wrong turn at the Moon. Walked home. |
+| Crystal Temple | 455 m | Crystal Caverns | P2 (on) | Low to high, please. The last lot played it backwards. |
+| Gerald’s Snack Cupboard | 850 m | Magma | P2 (on) | G’s. Do not touch. |
+| Abandoned Alien Pod | 1080 m | The Void | P2 (on) | Wrong turn at the Moon. Walked home. |
+
+## 8. Gerald’s keepsakes
+
+Keys: `keepsake.<i>.name` / `.desc`. One per Gerald finale, in this order (the reward card, then the Museum shelf).
+
+| # | Name | Description |
+|---|---|---|
+| 0 | Gerald’s Snore, Bottled | Uncork carefully. It still rattles the lid. |
+| 1 | One Whisker | Longer than a ladder. Bends politely when touched. |
+| 2 | Sleepy Tear | From the big yawn. Smells faintly of toast. |
+| 3 | Nose Print | Pressed in clay the moment he sneezed. Still damp. |
+| 4 | Belly Fluff | Lavender, surprisingly warm and impossible to brush off. |
+| 5 | Snack Wrapper | Licked clean and folded neatly. He’s tidier than he looks. |
+| 6 | Dream Diary | Every page just says ‘dirt’. Lovely handwriting, though. |
+| 7 | The Lost Pillow | Found under him. He’s been looking for it for centuries. |

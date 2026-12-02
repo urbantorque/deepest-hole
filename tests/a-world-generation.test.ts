@@ -473,6 +473,8 @@ describe('A world generation: densities roughly match balance', () => {
     for (let y = layerStartRow(LAYER.Crystal); y < layerStartRow(LAYER.Magma); y++)
       for (const x of cols()) {
         generateCell(S1, x, y, c);
+        // Roadmap Phase 3: a Crystal Temple chime carries its note (0..3) in crystalColor.
+        if (c.special === SPECIAL.Chime) continue;
         if (c.special !== SPECIAL.Crystal) {
           expect(c.crystalColor).toBe(-1);
           continue;

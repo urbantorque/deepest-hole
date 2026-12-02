@@ -25,7 +25,7 @@ import {
 import type { Ctx } from '../core/context';
 import type { CellInfo, DamagedCellView, ParticlesApi, RenderApi, RoomPlacement } from '../core/contracts';
 import { DIG_MAX_X, DIG_MIN_X, FIELD_COLS, PLAYER_LANE, RIVAL_LANES, SPAWN_X, isWallX, layerOfRow } from '../core/field';
-import { LAYER, MUTATION, RARITY_COLORS, SPECIAL, type EventKind } from '../core/ids';
+import { LAYER, MUTATION, RARITY_COLORS, SPECIAL, type EventKind, type SpecialId } from '../core/ids';
 import { geraldRoot } from '../characters/gerald';
 import { GERALD_BODY } from '../characters/geraldModel';
 import { CREWS } from '../rivals/crews';
@@ -33,14 +33,16 @@ import { CameraRig } from './camera';
 import { buildCavernGeometry, type CavernKeepOut } from './cavern';
 import { ChunkManager } from './chunks';
 import { Blobs, CRACK_SLOTS, CrackOverlay, LiftCage } from './fx';
-import { ContentLayer } from './gems';
+import { CHIME_ALL_LIT, ContentLayer } from './gems';
 import { IdleJobs, browserIdle } from './idle';
 import { HOLD_DT_SCALE, contactPoint, gemCount, hitStyle, impactOf, kickDirection, type Contact, type Impact } from './juice';
-import { createLampUniforms, createLitMaterial, createTerrainMaterial, MAX_LIGHTS } from './materials';
+import { createLampUniforms, createLitMaterial, createTerrainMaterial, createTerrainSkyMaterial, MAX_LIGHTS } from './materials';
 import type { CellSampler } from './mesher';
-import { CRYSTAL_COLORS, FAULT_GLOW, LIN_AMBIENT, LIN_BG, LAYER_PALETTES, blockColorHex } from './palette';
+import { CHIME_COLORS, CRYSTAL_COLORS, FAULT_GLOW, LIN_AMBIENT, LIN_BG, LAYER_PALETTES, LODE_GLOW, blockColorHex } from './palette';
 import { Particles, type AmbientKind } from './particles';
 import { Surface } from './surface';
+import { createVoidDebug, type VoidDebugApi, type VoidDebugTarget } from './voiddebug';
+import { BEACON_QUADS, CellFx, LodeBeacon, VoidDebris } from './voidfx';
 
 const EMPTY: readonly never[] = [];
 const SKY_CLEAR = new Color(0xd8f1ff);
@@ -67,6 +69,10 @@ const CAPTURE_STAGE_ROWS = 24;
 const CHUNK_IDLE_TIMEOUT_MS = 250;
 /** block:hit effects at most this often (block:hit fires every BALANCE.dig.hitIntervalS while digging). */
 export const HIT_FX_GATE_S = 0.12;
+/** Debug cell previews (Roadmap Phase 3, lane V: __dh.voidPreview) held at once. */
+export const PREVIEW_CAP = 8;
+/** Debris fades in once the camera centre is this many rows above the cavern floor (or deeper). */
+const DEBRIS_FROM_ROWS_ABOVE_FLOOR = 2;
 /** Drill spark colours, tiers 2-5 (Iron, Steel, Diamond, Plasma). */
 const SPARK_COLORS = [0xffc861, 0xfff1b8, 0xa8f4ff, 0xff7ae0] as const;
 /** Laser and Void Laser: ember and scorch colours. */
@@ -89,6 +95,23 @@ export interface RenderInternals {
   crack: CrackOverlay;
   /** Seconds left of the render-only impact hold (hit-stop); 0 = none. */
   holdLeft(): number;
+  // ---- Roadmap Phase 3 (lane V) ----
+  /** Floating Void debris (drawn in the particle meshes' extras capacity). */
+  voidDebris: VoidDebris;
+  /** The Mother Lode beacon. */
+  lodeBeacon: LodeBeacon;
+  /** One-shot effects for temple:* and lode:* (debug hooks call them directly, no game events). */
+  cellFx: CellFx;
+  /** Debug: lamp radius override in cells (0 = the normal lamp). */
+  debugLamp(radius: number): void;
+  /** Debug: draw a solid cell as `special` (aux = chime note) without touching the world. */
+  previewCell(x: number, y: number, special: number, aux?: number): void;
+  /** Debug: drop every cell preview. */
+  clearPreview(): void;
+  /** prefers-reduced-motion (read at init and on change; tests call it). */
+  setReducedMotion(on: boolean): void;
+  /** __dh.void / voidPreview / voidFx (src/main.ts). */
+  voidDebug: VoidDebugApi;
 }
 
 /** Rows kept free between Gerald's head and any stalactite (breathing and yawn stretch him ~0.8). */
@@ -113,6 +136,25 @@ function warmGeometry(): BufferGeometry {
   return g;
 }
 
+/**
+ * Is this WebGL context rendered in software? RENDERER first (Firefox reports a sanitised real
+ * name there and deprecates the debug extension); Chrome reports "WebKit WebGL" there, so then the
+ * unmasked name from WEBGL_debug_renderer_info.
+ */
+function isSoftwareGl(r: WebGLRenderer): boolean {
+  const SOFT = /swiftshader|llvmpipe|softpipe|software|basic render/i;
+  try {
+    const c = r.getContext();
+    const name = String(c.getParameter(c.RENDERER) ?? '');
+    if (SOFT.test(name)) return true;
+    if (!/webkit webgl|^webgl/i.test(name)) return false;
+    const ext = c.getExtension('WEBGL_debug_renderer_info');
+    return !!ext && SOFT.test(String(c.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? ''));
+  } catch {
+    return false;
+  }
+}
+
 export function createRender(ctx: Ctx): RenderApi & { readonly internals: RenderInternals } {
   const B = ctx.balance;
   const G = B.gerald;
@@ -121,9 +163,29 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
   const rig = new CameraRig();
   const uniforms = createLampUniforms();
   const terrainMat = createTerrainMaterial(uniforms);
+  /** The starfield variant, for chunks that reach the Void's sky rows (Roadmap Phase 3 perf). */
+  const terrainSkyMat = createTerrainSkyMaterial(uniforms);
   const propsMat = createLitMaterial(uniforms);
 
-  const sampler: CellSampler = (x: number, y: number, out: CellInfo) => ctx.world.getCell(x, y, out);
+  const VA = B.voidArt;
+  /** Rows from here down show the starfield and the floating debris (below Gerald's cavern). */
+  const voidSkyRow = G.cavernTopRow + G.cavernRows;
+  // Debug cell previews (Roadmap Phase 3: see a geode or chimes before lane P places any). Render
+  // only: the world never changes; one branch per sample while none is set.
+  const pv = { n: 0, x: new Int32Array(PREVIEW_CAP), y: new Int32Array(PREVIEW_CAP), sp: new Int8Array(PREVIEW_CAP), aux: new Int8Array(PREVIEW_CAP) };
+  const sampler: CellSampler = (x: number, y: number, out: CellInfo) => {
+    ctx.world.getCell(x, y, out);
+    if (pv.n > 0 && out.solid) {
+      for (let k = 0; k < pv.n; k++) {
+        if (pv.x[k] !== x || pv.y[k] !== y) continue;
+        out.special = pv.sp[k] as SpecialId;
+        out.crystalColor = pv.aux[k];
+        out.ore = -1;
+        break;
+      }
+    }
+    return out;
+  };
   const terrain = new Group();
   terrain.name = 'terrain';
   scene.add(terrain);
@@ -132,12 +194,19 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     screens: B.perf.chunkScreensAround,
     maxBuildsPerFrame: B.perf.maxChunkRebuildsPerFrame,
     mesh: { seed: 1, cavernTop: G.cavernTopRow, cavernRows: G.cavernRows, decor: true },
+    skyMaterial: terrainSkyMat,
+    skyFromRow: G.cavernTopRow + G.cavernRows,
     // QA R2-16: far chunks (and the first sampling of each new band of the world) in idle time.
     idle: browserIdle(CHUNK_IDLE_TIMEOUT_MS),
   });
   const contents = new ContentLayer(uniforms);
   scene.add(contents.group);
-  const particles = new Particles(B.perf.maxParticles);
+  // Roadmap Phase 3 (lane V): Void debris and the Mother Lode beacon draw in the particle meshes'
+  // reserved extras capacity (no extra draw calls); chime and geode effects use the pool.
+  const voidDebris = new VoidDebris(VA.debris.rocks, VA.debris.motes, VA.debris.fadeS);
+  const lodeBeacon = new LodeBeacon(VA.lode.pulseS, VA.lode.urgentPulseS, VA.lode.sparkleS);
+  const particles = new Particles(B.perf.maxParticles, voidDebris.rocks, voidDebris.motes + BEACON_QUADS);
+  particles.extras = [voidDebris, lodeBeacon];
   scene.add(particles.mesh, particles.glow);
   // Debris floors: one closure for the session (no per-frame allocation).
   particles.setSolid((x: number, y: number) => ctx.world.isSolid(x, y));
@@ -149,6 +218,10 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
   scene.add(blobs.pickups, blobs.fuses);
   const surface = new Surface(propsMat);
   scene.add(surface.group);
+  const cellFx = new CellFx(particles, rig, lodeBeacon);
+  let debugLampR = 0;
+  /** A debug geode preview keeps the beacon on although the world reports no lode. */
+  let previewLode = false;
   let cavern: Mesh | null = null;
   let cavernGeo: BufferGeometry | null = null;
   let cavernQueued = false;
@@ -169,6 +242,8 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
   let cssH = 720;
   let dpr = 1;
   let dprDropped = false;
+  /** Software WebGL (SwiftShader and the like): no starfield in the Void (see init). */
+  let softwareGl = false;
   let emaFrame = 16.7;
   let slowS = 0;
   let resizePending = false;
@@ -240,6 +315,35 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     }
     const seen = ctx.state.rooms;
     for (let i = 0; i < roomLight.length; i++) roomLight[i] = seen && seen[i] ? 1 : 0;
+  }
+
+  /** prefers-reduced-motion: no debris, no twinkle or drifting shimmer, a steady beacon, no fx shake. */
+  function setReducedMotion(on: boolean): void {
+    uniforms.uMotion.value = on ? 0 : 1;
+    voidDebris.enabled = !on;
+    lodeBeacon.calm = on;
+    cellFx.calm = on;
+  }
+
+  /** Temple chime lighting: notes < `step` lit, every note once state.templeSolved. */
+  function syncChimes(step: number): void {
+    contents.setChimeLit(ctx.state.templeSolved ? CHIME_ALL_LIT : step);
+  }
+
+  /**
+   * Keep the beacon on the geode the world reports (a lode restored from a save, or events missed);
+   * 1 Hz from updateAmbientAndTint, so a lodeCell() that allocates costs nothing per frame.
+   */
+  function syncLode(): void {
+    let c: { x: number; y: number } | null = null;
+    try {
+      c = ctx.world.lodeCell();
+    } catch {
+      c = null;
+    }
+    if (c) {
+      if (!lodeBeacon.active || lodeBeacon.x !== c.x || lodeBeacon.y !== c.y) lodeBeacon.start(c.x, c.y, 0, ctx.clock.now());
+    } else if (lodeBeacon.active && !previewLode) lodeBeacon.stop();
   }
 
   function roomById(id: number): RoomPlacement | null {
@@ -338,6 +442,8 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     }
     if (p.ore >= 0 && p.ore <= 6) particles.burst(wx, wy, RARITY_COLORS[p.ore], 2, 0.8);
     if (p.special === SPECIAL.Crystal && p.crystalColor >= 0 && p.crystalColor < 4) particles.sparkle(wx, wy, CRYSTAL_COLORS[p.crystalColor], 6);
+    else if (p.special === SPECIAL.MotherLode) particles.sparkle(wx, wy, LODE_GLOW, 10);
+    else if (p.special === SPECIAL.Chime && p.crystalColor >= 0 && p.crystalColor < 4) particles.sparkle(wx, wy, CHIME_COLORS[p.crystalColor], 6);
     if (p.cause === 'chain') rig.shake(0.05, 0.12);
     else if (p.cause === 'blast') rig.shake(0.2, 0.35);
   });
@@ -395,6 +501,31 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     holdLeft = 0;
     rig.snap();
     refreshCrewColors();
+    // Roadmap Phase 3: a new field or a load drops a running race without 'lode:ended', so the
+    // beacon goes at once (no fade; the pools were just cleared); no debug previews; the temple's
+    // chimes start dark unless it is solved in the state now in place.
+    pv.n = 0;
+    previewLode = false;
+    lodeBeacon.stop();
+    lodeBeacon.vis = 0;
+    syncChimes(0);
+  });
+  // ---- Roadmap Phase 3 (lane V): lane P's cells and events ----
+  // A cell changed without breaking (the geode placed or cleared): re-mesh it like a break.
+  bus.on('cell:changed', (p) => chunks.cellChanged(p.x, p.y));
+  bus.on('temple:chime', (p) => {
+    // Lit chimes: note < step after a good strike; a wrong one darkens them all.
+    syncChimes(p.ok ? p.step : 0);
+    if (!capture) cellFx.chime(p.x, p.y, p.note, p.ok);
+  });
+  bus.on('temple:solved', (p) => {
+    contents.setChimeLit(CHIME_ALL_LIT);
+    if (!capture) cellFx.solved(p.x, p.y);
+  });
+  bus.on('lode:spawned', (p) => cellFx.lodeSpawned(p.x, p.y, p.endsAt, ctx.clock.now()));
+  bus.on('lode:ended', (p) => {
+    previewLode = false;
+    cellFx.lodeEnded(p.byPlayer, p.x, p.y);
   });
   bus.on('room:discovered', (p) => {
     if (p.roomId >= 0 && p.roomId < roomLight.length) roomLight[p.roomId] = 0;
@@ -522,6 +653,8 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
       eventKind = a ? a.kind : null;
       refreshCrewColors();
       checkRivalSeams();
+      syncLode();
+      if (ctx.state.templeSolved) contents.setChimeLit(CHIME_ALL_LIT);
     }
     const warning = ctx.hazard.state === 'warning';
     let mode: AmbientKind = 'none';
@@ -548,6 +681,7 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     // Hero shot (QA R1-20): a lamp pool around the miner so the ore and crystals around it glint
     // in the dimmer rock (glints only show outside the lamp); Gerald is lit by his cavern light.
     if (capture) target = CAPTURE_LAMP_RADIUS;
+    else if (debugLampR > 0) target = debugLampR; // __dh.void(): look around the Void
     lamp.radius += (target - lamp.radius) * (1 - Math.exp(-5 * dt));
     // Hero shot: light the framed cutaway, not wherever the miner happens to stand.
     lamp.x = p.renderX;
@@ -618,6 +752,9 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
       warmGroup.name = 'program-warmup';
       warmGroup.visible = false;
       warmGroup.add(im, imc);
+      // Roadmap Phase 3 perf: the Void's starfield terrain program (its chunks appear only past
+      // 1,014 m), unless software WebGL leaves the Void on the plain terrain program.
+      if (!softwareGl) warmGroup.add(new Mesh(geo, terrainSkyMat));
     }
     scene.add(warmGroup);
     try {
@@ -630,13 +767,20 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
 
   function updateDpr(frameMs: number, dt: number): void {
     emaFrame += (frameMs - emaFrame) * 0.1;
-    if (dprDropped || dpr <= 1) return;
+    if (dprDropped) return;
     if (emaFrame > B.perf.dprDropFrameMs) slowS += dt;
     else slowS = 0;
     if (slowS >= B.perf.dprDropAfterS) {
       dprDropped = true;
-      dpr = 1;
-      applySize();
+      if (dpr > 1) {
+        dpr = 1;
+        applySize();
+      }
+      // Slow frames: the starfield drops its far layer and a nebula octave, the debris thins out.
+      // Lead (Phase 3 perf): also at DPR 1 already (software WebGL, small screens), where there
+      // is no resolution left to drop.
+      uniforms.uSkyLod.value = 0;
+      voidDebris.share = VA.debris.lowDprShare;
     }
   }
 
@@ -690,7 +834,20 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     if (capture) crack.hide();
     else {
       const nd = typeof p.damaged === 'function' ? p.damaged(damagedCells) : 0;
-      crack.update(p.digTarget, damagedCells, nd);
+      // Temple chimes never break (their HP only paces the digger's retries), so their remembered
+      // damage would cycle through crack stages: no cracks on them. Compacts in place, zero alloc.
+      let nk = 0;
+      for (let i = 0; i < nd && i < damagedCells.length; i++) {
+        const c = damagedCells[i];
+        if (chunks.specialAt(c.x, c.y) === SPECIAL.Chime) continue;
+        if (nk !== i) {
+          damagedCells[i] = damagedCells[nk];
+          damagedCells[nk] = c;
+        }
+        nk++;
+      }
+      const dt0 = p.digTarget;
+      crack.update(dt0 && chunks.specialAt(dt0.x, dt0.y) === SPECIAL.Chime ? null : dt0, damagedCells, nk);
       // Laser tiers: a glowing scorch on the face being cut, brightening with dig progress.
       const tgt = p.digTarget;
       const tier = ctx.state.tool.tier;
@@ -719,12 +876,44 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     v.halfH = rig.viewRows * 0.5;
     particles.home(p.renderX, p.renderY + 0.1);
     const p0 = now();
+    // Roadmap Phase 3: debris drifts below Gerald's cavern; the beacon follows the geode. Both are
+    // written into the particle meshes by particles.update (extras).
+    voidDebris.update(fxDt, v, lamp.x, lamp.y, lamp.radius, !capture && centerRow >= voidSkyRow - DEBRIS_FROM_ROWS_ABOVE_FLOOR);
+    lodeBeacon.update(dt, ctx.clock.now(), v, capture ? null : particles);
     particles.update(fxDt);
     timings.particlesMs = now() - p0;
 
     uniforms.uTime.value = ctx.clock.gameS;
     uniforms.uRealTime.value = realTime;
   }
+
+  // ---- Roadmap Phase 3 (lane V) debug: __dh.void / voidPreview / voidFx (voiddebug.ts) ----
+  const voidTarget: VoidDebugTarget = {
+    cellFx,
+    lodeBeacon,
+    debugLamp(radius: number): void {
+      debugLampR = Number.isFinite(radius) && radius > 0 ? radius : 0;
+    },
+    previewCell(x: number, y: number, special: number, aux = -1): void {
+      let k = 0;
+      while (k < pv.n && (pv.x[k] !== x || pv.y[k] !== y)) k++;
+      if (k >= PREVIEW_CAP) return;
+      if (k === pv.n) pv.n++;
+      pv.x[k] = x;
+      pv.y[k] = y;
+      pv.sp[k] = special;
+      pv.aux[k] = aux;
+      if (special === SPECIAL.MotherLode) previewLode = true;
+      chunks.cellChanged(x, y);
+    },
+    clearPreview(): void {
+      const n = pv.n;
+      pv.n = 0;
+      previewLode = false;
+      for (let k = 0; k < n; k++) chunks.cellChanged(pv.x[k], pv.y[k]);
+    },
+  };
+  const voidDebug = createVoidDebug(ctx, voidTarget);
 
   const api: RenderApi & { readonly internals: RenderInternals } = {
     scene,
@@ -741,6 +930,14 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
       programs: () => (gl ? gl.info.programs?.length ?? 0 : 0),
       crack,
       holdLeft: () => holdLeft,
+      voidDebris,
+      lodeBeacon,
+      cellFx,
+      debugLamp: voidTarget.debugLamp,
+      previewCell: voidTarget.previewCell,
+      clearPreview: voidTarget.clearPreview,
+      setReducedMotion,
+      voidDebug,
     },
 
     init(canvas: HTMLCanvasElement): void {
@@ -759,6 +956,16 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
         });
         gl.shadowMap.enabled = false;
         gl.setClearColor(bg, 1);
+        // Lead (Roadmap Phase 3 perf): software WebGL (SwiftShader and the like; Chrome falls back
+        // to it on blocklisted GPUs, and headless test browsers use it) runs the starfield on the
+        // CPU: the Void fell from ~9 to ~5 fps there, even at the starfield's low detail. On software
+        // WebGL the Void's chunks keep the plain terrain material (a dark back wall), and the debris
+        // thins as on slow frames.
+        if (isSoftwareGl(gl)) {
+          softwareGl = true;
+          chunks.opts.skyMaterial = undefined;
+          voidDebris.share = VA.debris.lowDprShare;
+        }
         canvas.addEventListener('webglcontextlost', (e) => e.preventDefault(), false);
       } catch (err) {
         console.error('[render] WebGL unavailable', err);
@@ -768,8 +975,19 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
         addEventListener('resize', onResize);
         addEventListener('orientationchange', onResize);
       }
+      // Roadmap Phase 3: the Void's ambient motion follows the OS reduced-motion setting, live.
+      if (typeof matchMedia === 'function') {
+        try {
+          const mq = matchMedia('(prefers-reduced-motion: reduce)');
+          setReducedMotion(!!mq.matches);
+          if (typeof mq.addEventListener === 'function') mq.addEventListener('change', (e) => setReducedMotion(e.matches));
+        } catch {
+          setReducedMotion(false);
+        }
+      }
       reloadRooms();
       refreshCrewColors();
+      syncChimes(0);
       applySize();
       rig.snap();
     },
@@ -834,12 +1052,16 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
       capture = on;
       rig.capture = on;
       rig.snap();
+      // Roadmap Phase 3: no floating debris or geode beacon in the hero shot either (at once, no fade).
+      lodeBeacon.hidden = on;
       if (on) {
         // No juice in the hero shot: empty pools, no cracks, kick or hold.
         particles.clear();
         crack.hide();
         rig.calm();
         holdLeft = 0;
+        voidDebris.level = 0;
+        lodeBeacon.vis = 0;
       }
     },
 

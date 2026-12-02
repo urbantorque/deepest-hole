@@ -15,19 +15,29 @@
  *  - Hauler: wiggles its sack when you carry more than your base capacity.
  *  - Cooler: frosty breath every few seconds while Magma heat is building.
  *  - Glow / Hauler / Lucky / Cooler stat effects are read by the economy through strength().
+ * Roadmap Phase 3 (lane P):
+ *  - Merging (SPEC §7 P2): mergePartners(id) lists the other pets of the same species, rarity and
+ *    stars (unequipped first) while the pet is under p2.merge.maxStars; merge(id) consumes
+ *    p2.merge.partners of them into id with one more star (+pets.starBonus strength each). The kept
+ *    pet keeps its equip slot (or takes a consumed partner's, so the lineup never loses a pet);
+ *    consumed pets leave their slots. 'pet:merged', stats.merges, an immediate save.
+ *  - Egg tokens (Work Order rewards, lane O): buyEggWithToken(kind) spends one on an unlocked egg
+ *    ('egg:bought' {token: true}); it never raises that egg's coin price (eggs.ts).
+ *  - Diggers skip cells that never break (temple chimes, the sealed temple chest).
  * Allocation-free per step: slot caches, timers and payloads are preallocated.
  */
 import { emptyCell, type PetsApi, type SpeciesView } from '../core/contracts';
 import type { Ctx } from '../core/context';
 import type { GameEvents } from '../core/events';
 import { isDiggable } from '../core/field';
-import { ABILITIES, RARITY, SPECIAL, type AbilityId, type EggKind } from '../core/ids';
+import { isSealedChest } from '../world/world';
+import { ABILITIES, EGG_KINDS, RARITY, SPECIAL, type AbilityId, type EggKind } from '../core/ids';
 import { COOLDOWN, type GameState, type PetInstance } from '../core/state';
 import { petOfflineRatePerS } from '../economy/offline';
 import { permanentMultOf } from '../economy/rebirth';
 import { upgradeValue } from '../economy/upgrades';
 import { diggerIntervalS, diggerWorkS, magnetCooldownS, petStrengthOf, snifferRadius } from './abilities';
-import { eggPrice, eggUnlocked, rollHatch, type HatchRoll } from './eggs';
+import { eggPrice, eggUnlocked, rollHatch, tokenEggsOf, type HatchRoll } from './eggs';
 import { SPECIES } from './species';
 
 /**
@@ -147,7 +157,8 @@ export function createPets(ctx: Ctx): PetsApi {
   function breakable(x: number, y: number): boolean {
     if (!isDiggable(x, y)) return false;
     ctx.world.getCell(x, y, cell);
-    if (!cell.solid || cell.special === SPECIAL.Bedrock) return false;
+    if (!cell.solid || cell.special === SPECIAL.Bedrock || cell.special === SPECIAL.Chime) return false;
+    if (cell.special === SPECIAL.Chest && isSealedChest(ctx.world.seed, x, y, ctx.state.templeSolved)) return false;
     const m = ctx.mechanics;
     return !(m && m.isPhased(x, y));
   }
@@ -362,6 +373,71 @@ export function createPets(ctx: Ctx): PetsApi {
       let rate = 0;
       for (let i = 0; i < MAX; i++) if (slotPet[i]) rate += petOfflineRatePerS(b, slotStrength[i], s.fieldMaxDepth, perm);
       return rate;
+    },
+
+    // ---- Roadmap Phase 3 (lane P): merging and egg tokens ----
+    mergePartners(petId: number): number[] {
+      const s = ctx.state;
+      const pet = findPet(s, petId);
+      const out: number[] = [];
+      if (!pet || (pet.stars | 0) >= b.p2.merge.maxStars) return out;
+      // Unequipped partners first: a merge should not empty a slot when a spare twin will do.
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 0; i < s.pets.length; i++) {
+          const q = s.pets[i];
+          if (q.id === pet.id || q.species !== pet.species || q.rarity !== pet.rarity || (q.stars | 0) !== (pet.stars | 0)) continue;
+          if ((s.equipped.indexOf(q.id) >= 0) === (pass === 0)) continue;
+          out.push(q.id);
+        }
+      }
+      return out;
+    },
+
+    merge(petId: number): PetInstance | null {
+      const s = ctx.state;
+      const pet = findPet(s, petId);
+      if (!pet) return null;
+      const need = Math.max(1, b.p2.merge.partners | 0);
+      const partners = api.mergePartners(petId);
+      if (partners.length < need) return null;
+      const consumed = partners.slice(0, need);
+      refresh();
+      // Slots: the kept pet keeps its own, or takes the first consumed partner's; the others empty.
+      let keptSlot = s.equipped.indexOf(pet.id);
+      for (let k = 0; k < consumed.length; k++) {
+        const slot = s.equipped.indexOf(consumed[k]);
+        if (slot < 0) continue;
+        if (keptSlot < 0) {
+          keptSlot = slot;
+          s.equipped[slot] = pet.id;
+          equippedEv.petId = pet.id;
+        } else {
+          s.equipped[slot] = -1;
+          equippedEv.petId = -1;
+        }
+        equippedEv.slot = slot;
+        ctx.bus.emit('pet:equipped', equippedEv);
+      }
+      for (let i = s.pets.length - 1; i >= 0; i--) if (consumed.indexOf(s.pets[i].id) >= 0) s.pets.splice(i, 1);
+      pet.stars = (pet.stars | 0) + 1;
+      s.stats.merges = (s.stats.merges | 0) + 1;
+      forceRefresh = true;
+      refresh();
+      ctx.bus.emit('pet:merged', { petId: pet.id, species: pet.species, rarity: pet.rarity, stars: pet.stars, consumed });
+      ctx.bus.emit('save:request', { reason: 'merge', immediate: true });
+      if (s.stats.merges === 1) ctx.inspector.trigger('merge.first', { priority: true });
+      return pet;
+    },
+
+    buyEggWithToken(kind: EggKind): boolean {
+      const s = ctx.state;
+      if (kind === 'fossil' || !eggUnlocked(b, kind, s.recordDepth) || !(s.eggTokens > 0)) return false;
+      s.eggTokens = Math.floor(s.eggTokens) - 1;
+      s.tokenEggs[EGG_KINDS.indexOf(kind)] = tokenEggsOf(s, kind) + 1;
+      s.eggs.push({ id: s.nextId++, kind });
+      ctx.bus.emit('egg:bought', { kind, token: true });
+      ctx.bus.emit('save:request', { reason: 'eggToken', immediate: true });
+      return true;
     },
   };
 

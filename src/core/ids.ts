@@ -38,6 +38,8 @@ export const SPECIAL = {
   Chest: 11, // §10.3 room loot chest (roomId set)
   RoomWall: 12, // §10.3 room shell (roomId set)
   Bedrock: 13, // unbreakable (outside the diggable area it is never asked; used for safety)
+  MotherLode: 14, // Roadmap Phase 3: the Mother Lode geode (SPEC §9 P2), a dynamic wall cell (lane P)
+  Chime: 15, // Roadmap Phase 3: a Crystal Temple chime (SPEC §10.3 P2), rung by dig hits (lane P)
 } as const;
 export type SpecialId = (typeof SPECIAL)[keyof typeof SPECIAL];
 
@@ -56,8 +58,16 @@ export const ABILITIES: readonly AbilityId[] = ['digger', 'sniffer', 'glow', 'ma
 /** Pet rarity 0..4 = Common..Legendary (pets have no Mythic/Secret). */
 export type PetRarity = 0 | 1 | 2 | 3 | 4;
 
-export type EventKind = 'goldRush' | 'crystalRain' | 'wormMigration';
+/** 'motherLode' (Roadmap Phase 3, SPEC §9 P2): lane P decides how it joins the EVENT_KINDS rotation. */
+export type EventKind = 'goldRush' | 'crystalRain' | 'wormMigration' | 'motherLode';
 export const EVENT_KINDS: readonly EventKind[] = ['goldRush', 'crystalRain', 'wormMigration'];
+
+/**
+ * Roadmap Phase 3: a Field's twist (lane G, src/content/twists.ts). Field #1 is always 'none';
+ * from Field #2 on, the player picks one of two offered twists before waking Gerald.
+ */
+export type TwistId = 'none' | 'crystalRich' | 'doubleWorms' | 'secondWendy' | 'goldVeins' | 'fossilBeds' | 'potLuck';
+export const TWIST_IDS: readonly TwistId[] = ['none', 'crystalRich', 'doubleWorms', 'secondWendy', 'goldVeins', 'fossilBeds', 'potLuck'];
 
 /** Signature mechanics, for first-appearance hints/inspector lines. */
 export type MechanicId = 'worm' | 'pot' | 'fault' | 'gas' | 'crystal' | 'heat' | 'void';

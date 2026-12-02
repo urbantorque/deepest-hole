@@ -8,6 +8,9 @@
  *  - Worms (wiggle in the vertex shader), clay pots, 4-colour crystal clusters with glow,
  *    blue frost geodes, amber fossil eggs, glowing Weird Finds, fossil bones, room chests,
  *    green vapour puffs leaking from gas blocks (animated entirely on the GPU).
+ *  - Roadmap Phase 3 (lane V): the Mother Lode geode (a dark rind bursting with Mythic-pink
+ *    crystals, bigger than its block, glinting in the dark; voidfx.ts adds its pulsing beacon) and
+ *    Crystal Temple chimes (a crystal pillar in the note colour, taller for a higher note).
  */
 import {
   BoxGeometry,
@@ -37,9 +40,18 @@ import type { Chunk } from './chunks';
 import { GeoBuilder, xform } from './geo';
 import { createContentMaterial, createVapourMaterial, type LampUniforms } from './materials';
 import { CONTENT, CONTENT_KINDS } from './mesher';
-import { GAS_PORE, LIN_CRYSTAL, LIN_RARITY, hexToLinear } from './palette';
+import { GAS_PORE, LIN_CHIME, LIN_CRYSTAL, LIN_LODE_GLOW, LIN_RARITY, hexToLinear } from './palette';
 
-const CAPS = [1024, 64, 64, 384, 32, 32, 48, 48, 16, 192];
+/** Instances per content kind (index = CONTENT kind). One Mother Lode at a time; a temple's chimes. */
+const CAPS = [1024, 64, 64, 384, 32, 32, 48, 48, 16, 192, 4, 32];
+/** Mother Lode geode scale (bigger than its block, so it bulges out of the wall). */
+export const LODE_SCALE = 1.22;
+/** Chime pillar height scale for notes 0..3 (low to high: a higher note stands taller). */
+export const CHIME_HEIGHT = [0.75, 0.9, 1.05, 1.2] as const;
+/** Chime glow (content aFx.x) lit vs dark; CHIME_ALL_LIT lights every note (state.templeSolved). */
+export const CHIME_LIT_GLOW = 1;
+export const CHIME_DARK_GLOW = 0.3;
+export const CHIME_ALL_LIT = 99;
 
 /** Flag the first `instances` items of an instanced attribute for upload (QA R3-02). */
 function uploadFirst(a: { itemSize: number; clearUpdateRanges(): void; addUpdateRange(start: number, count: number): void; needsUpdate: boolean }, instances: number): void {
@@ -140,6 +152,38 @@ function chestGeometry(): BufferGeometry {
   return b.build();
 }
 
+/** Crystal facets: lighter on top and toward the camera. */
+const facet = (_x: number, _y: number, _z: number, nx: number, ny: number, nz: number): number => 0.72 + 0.22 * ny + 0.16 * nz + 0.06 * nx;
+
+/**
+ * The Mother Lode geode (unit scale, origin on the face): a squashed dark rind cracked open on a
+ * dark cavity, a three-crystal heart pointing at the camera and a ring of crystals spraying outward.
+ * Crystals are white so the instance colour (Mythic pink) shows pure; the rind stays dark.
+ */
+function lodeGeometry(): BufferGeometry {
+  const b = new GeoBuilder();
+  b.add(new IcosahedronGeometry(0.42, 1), xform(0, 0, -0.04, 0, 0, 0, 1, 1, 0.42), 0x6a4a70, 0, (_x, _y, z) => 0.45 + 0.9 * Math.max(0, z));
+  b.add(new CircleGeometry(0.3, 10), xform(0, 0, 0.13), 0x2a1430);
+  b.add(new OctahedronGeometry(0.15, 0), xform(0, 0.03, 0.18, 0.5, 0, 0.1, 0.8, 1.7, 0.8), 0xffffff, 0, facet);
+  b.add(new OctahedronGeometry(0.11, 0), xform(-0.11, -0.06, 0.16, 0.4, 0, 0.6, 0.75, 1.5, 0.75), 0xffffff, 0, facet);
+  b.add(new OctahedronGeometry(0.1, 0), xform(0.11, -0.05, 0.16, 0.4, 0, -0.65, 0.75, 1.5, 0.75), 0xffffff, 0, facet);
+  for (let k = 0; k < 6; k++) {
+    const a = (k / 6) * TAU + 0.3;
+    b.add(new OctahedronGeometry(0.07, 0), xform(Math.cos(a) * 0.25, Math.sin(a) * 0.25, 0.1, 0, 0, a - Math.PI / 2, 0.7, 1.6, 0.7), 0xffffff, 0, facet);
+  }
+  return b.build();
+}
+
+/** A Crystal Temple chime (origin at the pillar's foot): a hexagonal crystal pillar, point and rings. */
+function chimeGeometry(): BufferGeometry {
+  const b = new GeoBuilder();
+  b.add(new CylinderGeometry(0.1, 0.12, 0.48, 6), xform(0, 0.24, 0), 0xffffff, 0, facet);
+  b.add(new CylinderGeometry(0.0, 0.1, 0.16, 6), xform(0, 0.56, 0), 0xffffff, 0, facet);
+  b.add(new TorusGeometry(0.15, 0.022, 3, 8), xform(0, 0.04, 0, Math.PI / 2, 0, 0), 0xd8d8e8);
+  b.add(new TorusGeometry(0.115, 0.016, 3, 8), xform(0, 0.36, 0, Math.PI / 2, 0, 0), 0xffffff);
+  return b.build();
+}
+
 function vapourGeometry(cap: number): BufferGeometry {
   const g = new CircleGeometry(0.11, 7);
   g.setAttribute('aSeed', new InstancedBufferAttribute(new Float32Array(cap), 1));
@@ -155,6 +199,8 @@ export class ContentLayer {
   private version = -1;
   /** Total instances placed in the last refresh (stats/tests). */
   instances = 0;
+  /** Roadmap Phase 3: temple chimes with note < chimeLit are lit (CHIME_ALL_LIT once solved). */
+  private chimeLit = 0;
   readonly materials: Material[] = [];
 
   constructor(uniforms: LampUniforms) {
@@ -177,6 +223,8 @@ export class ContentLayer {
       boneGeometry(),
       chestGeometry(),
       vapourGeometry(CAPS[CONTENT.Vapour]),
+      lodeGeometry(),
+      chimeGeometry(),
     ];
     for (let k = 0; k < CONTENT_KINDS; k++) {
       const cap = CAPS[k];
@@ -199,6 +247,17 @@ export class ContentLayer {
       this.fx.push(fx);
       this.group.add(m);
     }
+  }
+
+  /**
+   * Light the temple chimes with note < `n` (a temple:chime strike; 0 = all dark, CHIME_ALL_LIT once
+   * solved). Only a change costs anything: the next refresh re-fills the instances, like a break.
+   */
+  setChimeLit(n: number): void {
+    const v = n > 0 ? n : 0;
+    if (v === this.chimeLit) return;
+    this.chimeLit = v;
+    this.version = -1;
   }
 
   /** Re-fill all instances from the chunks' content records if anything changed. */
@@ -334,6 +393,21 @@ export class ContentLayer {
           this.put(kind, cx + (hj - 0.5) * 0.5, cy + 0.15, 0.56 + j * 0.01, 0, 0, 0, 1, 1, W, 0, hj, 0);
         }
         return;
+      case CONTENT.Lode:
+        // Strong glow (reads inside the lamp) and a glint (twinkles outside it, a few rows away).
+        this.put(kind, cx, cy, 0.5, 0, 0, (h0 - 0.5) * 0.5, LODE_SCALE, LODE_SCALE, LIN_LODE_GLOW, 0, 0.8, 1.3);
+        return;
+      case CONTENT.Chime: {
+        const note = a >= 0 && a < 4 ? a : 0;
+        const s = CHIME_HEIGHT[note];
+        // Lit (rung in order, or the temple solved): washed toward white and fully glowing. Dark:
+        // the note colour dimmed, a faint glow, so the scale still reads.
+        const o = note * 3;
+        const lit = note < this.chimeLit;
+        for (let k = 0; k < 3; k++) _find[k] = lit ? LIN_CHIME[o + k] * 0.65 + 0.35 : LIN_CHIME[o + k] * 0.55;
+        this.put(kind, cx + (h0 - 0.5) * 0.06, cy - 0.33, 0.47, 0.2, h1 * TAU, 0, 1, s, _find, 0, lit ? CHIME_LIT_GLOW : CHIME_DARK_GLOW, lit ? 1 : 0.5);
+        return;
+      }
       default:
         return;
     }

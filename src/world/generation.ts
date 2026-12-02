@@ -9,7 +9,8 @@
  *   1. y < 0 -> air (sky/surface); x outside the 58 columns -> solid Bedrock
  *   2. Gerald's cavern rows -> air across the whole field width (edge columns included)
  *   3. edge columns -> solid Bedrock scenery (never diggable, no ore)
- *   4. room footprint (diggable area) -> template cell (shell / air / chest / egg / fossil)
+ *   4. room footprint (diggable area) -> template cell (shell / air / chest / egg / fossil; Roadmap
+ *      Phase 3: temple chime / sealed chest)
  *   5. placed point (diggable area): Weird Find, fossil piece, fossil egg, frost geode
  *   6. FTUE spawn column rows 0..ftueLastRow: exactly the guaranteed content (SPEC §13)
  *   7. the layer's signature mechanic block (§3.1), only in its layer, never in rows 0..1
@@ -203,6 +204,19 @@ function fillRoomCell(p: WorldPlacement, rc: number, layer: LayerId, y: number, 
     case ROOM_CELL.Chest:
       out.special = SPECIAL.Chest;
       out.hp = 1;
+      break;
+    case ROOM_CELL.Chime:
+      // Roadmap Phase 3: a temple chime (never breaks: world.breakCell refuses it). Its note is in
+      // crystalColor, and its HP only paces the digger's retries while a dig is held on it.
+      out.special = SPECIAL.Chime;
+      out.crystalColor = room.notes[(y - room.y0) * room.w + (out.x - room.x0)];
+      out.hp = blockHp(layer, false, y) * BALANCE.p2.temple.chimeHpMult;
+      break;
+    case ROOM_CELL.Sealed:
+      // Roadmap Phase 3: the temple's sealed chest. It refuses breaks until the temple is solved
+      // (world.ts), and solving opens it at once; it keeps the shell's HP, not a chest's 1, so a
+      // dig held on it while sealed retries at the shell's pace instead of every few frames.
+      out.special = SPECIAL.Chest;
       break;
     case ROOM_CELL.Egg:
       out.special = SPECIAL.FossilEgg;

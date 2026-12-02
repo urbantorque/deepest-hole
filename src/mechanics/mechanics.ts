@@ -1,7 +1,8 @@
 /**
  * Lane B. MechanicsApi: the seven signature layer mechanics (SPEC §3.1), one file each:
  *   worms.ts (Topsoil), pots.ts (Clay), faults.ts (Stone), gas.ts (Basalt),
- *   resonance.ts (Crystal), heat.ts (Magma), void.ts (Void), plus firsts.ts (first-seen hints).
+ *   resonance.ts (Crystal), heat.ts (Magma), void.ts (Void), plus firsts.ts (first-seen hints) and
+ *   (Roadmap Phase 3, lane P) temple.ts: the Crystal Temple chimes and the Snack Cupboard's snacks.
  *
  * Listens to 'block:broken' (ignores causes 'wendy' and 'debug'). The economy calls
  * onCrystalBroken(color) once per crystal break and applies the returned multiplier.
@@ -20,6 +21,7 @@ import { GasPockets, type Fuse } from './gas';
 import { Heat } from './heat';
 import { Pots } from './pots';
 import { CrystalGlow, Resonance } from './resonance';
+import { Temple } from './temple';
 import { OreDrift, phasedAt } from './void';
 import { WormBoost } from './worms';
 
@@ -33,6 +35,7 @@ export interface MechanicsInternals {
   heat: Heat;
   drift: OreDrift;
   firsts: MechanicFirsts;
+  temple: Temple;
 }
 
 export type MechanicsImpl = MechanicsApi & { readonly internals: MechanicsInternals };
@@ -51,6 +54,7 @@ export function createMechanics(ctx: Ctx): MechanicsImpl {
   const glow = new CrystalGlow(ctx);
   const heat = new Heat(ctx, () => firsts.mark('heat'));
   const drift = new OreDrift(ctx);
+  const temple = new Temple(ctx);
 
   let proximityTimer = 0;
   let nearFrost = false;
@@ -65,6 +69,7 @@ export function createMechanics(ctx: Ctx): MechanicsImpl {
     heat.reset();
     drift.reset();
     firsts.reset();
+    temple.reset();
     nearFrost = false;
     proximityTimer = 0;
   }
@@ -125,7 +130,7 @@ export function createMechanics(ctx: Ctx): MechanicsImpl {
   });
 
   const api: MechanicsImpl = {
-    internals: { worms, pots, faults, gas, resonance, glow, heat, drift, firsts },
+    internals: { worms, pots, faults, gas, resonance, glow, heat, drift, firsts, temple },
 
     update(dt: number): void {
       if (ctx.state !== lastState) {

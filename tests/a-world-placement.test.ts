@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { emptyCell } from '../src/core/contracts';
-import { DIG_MIN_X, FIELD_COLS, SPAWN_X, fieldSeed, isDiggable, layerOfRow, layerStartRow } from '../src/core/field';
+import { DIG_COLS, DIG_MIN_X, FIELD_COLS, SPAWN_X, fieldSeed, isDiggable, layerOfRow, layerStartRow } from '../src/core/field';
 import { LAYER, SPECIAL } from '../src/core/ids';
 import { FIND_COUNT, FOSSIL_PIECES, FOSSIL_SET_COUNT, ROOM_IDS } from '../src/core/state';
 import { BALANCE } from '../src/config/balance';
@@ -17,7 +17,8 @@ function inRoom(p: WorldPlacement, x: number, y: number): boolean {
 }
 
 describe('A world placement: rooms (SPEC §10.3)', () => {
-  it('places every enabled room at x0 = DIG_MIN_X + 1, y0 = def.depth, with its roomId', () => {
+  // Roadmap Phase 3 (lane P): centred for any width, so the 9-wide Crystal Temple sits at DIG_MIN_X.
+  it('places every enabled room centred in the diggable area (7-wide: x0 = DIG_MIN_X + 1), y0 = def.depth, with its roomId', () => {
     const p = getPlacement(fieldSeed(1));
     const enabled = ROOM_DEFS.filter((d) => d.enabled);
     expect(p.rooms.length).toBe(enabled.length);
@@ -25,7 +26,8 @@ describe('A world placement: rooms (SPEC §10.3)', () => {
       const r = p.rooms.find((q) => q.roomId === ROOM_IDS.indexOf(def.key as (typeof ROOM_IDS)[number]));
       expect(r, def.key).toBeDefined();
       if (!r) continue;
-      expect(r.x0).toBe(DIG_MIN_X + 1);
+      expect(r.x0).toBe(DIG_MIN_X + ((DIG_COLS - def.w) >> 1));
+      if (def.w === 7) expect(r.x0).toBe(DIG_MIN_X + 1);
       expect(r.y0).toBe(def.depth);
       expect(r.w).toBe(def.w);
       expect(r.h).toBe(def.h);

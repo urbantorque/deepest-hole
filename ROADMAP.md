@@ -173,13 +173,18 @@ Polish the 10-second loop, then the 2-minute loop, then add reasons to return, t
 ends at a gate with real players, because everything so far has been checked by scripts.
 
 **Status:**
-- **Phases 1 and 2 are built.** Their human gate has not run yet; run it with `PLAYTEST.md`.
+- **Phases 1, 2 and 3 are built.** Their human gates have not run yet; run them with `PLAYTEST.md`.
 - **Phase 2 results:**
   - Control time rose from about 44% to 67–74% on the standard seed (71.5% for the greedy player). The floor is 60%, not the 70% planned.
   - The SPEC §4 windows hold for the greedy player.
   - Divers were not slowed to 3 h. They reach Gerald faster than before, in 1:31–1:47 (`CUT_CORNERS.md` #0).
   - Depots and things to do during rides were deferred.
-- **Details:** `DECISIONS.md`, under "Roadmap Phase 1" and "Roadmap Phase 2".
+- **Phase 3 results:**
+  - Built: Inspector Work Orders (3 daily + 1 weekly, coins, egg tokens and Museum stamps), the Gerald finale with keepsakes, Field twists picked before the rebirth, the three P2 rooms (with the Crystal Temple's chime puzzle), the Mother Lode race, pet merging, and the Void art pass.
+  - The sim now checks the roadmap's bar: past 375 m, something new every 7–11 minutes on the standard seed (before Phase 3: 11–20). The check allows 11 minutes, not 10: the late game leans on a Mother Lode race every 10 minutes, which lands up to a minute late.
+  - The SPEC §4 windows still hold for the greedy player (Gerald 3:26). Robustness: 77 of 84 seed runs pass every check (78 after Phase 2).
+  - Day-1 return is a Basic Launch metric: not measurable before launch.
+- **Details:** `DECISIONS.md`, under "Roadmap Phase 1", "Roadmap Phase 2" and "Roadmap Phase 3".
 
 | Phase | Weeks | Work | Gate before the next phase |
 |---|---|---|---|

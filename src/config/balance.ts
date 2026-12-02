@@ -417,6 +417,254 @@ export const BALANCE = {
      */
     overflow: { capacityFrac: 0.4, valueMult: 0.5, afterTrips: 1 },
   },
+
+  // ---- Roadmap Phase 3: each lane adds its own top-level section below its marker (Edit only) ----
+  // [P3-O balance]
+  /**
+   * Roadmap Phase 3, lane O: Inspector Work Orders (src/orders). Three daily orders and one weekly,
+   * rolled by the player's local calendar date (the weekly on Monday).
+   */
+  orders: {
+    /**
+     * Unlock (after the FTUE): the first surface return once the player has made `afterTrips` trips,
+     * or `afterTripsWithPet` with a pet hatched (the first egg ends the FTUE arc), or, in a later
+     * session, `returningTrips`. Any rebirth or claimed order also counts.
+     */
+    unlock: { afterTrips: 8, afterTripsWithPet: 4, returningTrips: 3 },
+    /** Game seconds between unlock checks while locked (the date check itself is allocation-free every step). */
+    checkEveryS: 1,
+    /** 'order:progress' at most this often per slot (game seconds); completion always emits at once. */
+    progressEmitS: 0.25,
+    /**
+     * Coin rewards: minutes of the current earning rate (economy.earningRatePerS), never more than
+     * capFrac of everything earned so far and never less than the floor. The cap binds in the first
+     * session (3 min of income at minute 15 is ~30% of all coins earned; three claims in a row
+     * compound) and briefly on entering the Crystal Caverns; later the minutes decide. Daily slot
+     * ORDER_DAILY-1 pays tokenMinutes plus an egg token; the weekly pays weeklyMinutes plus
+     * weeklyTokens egg tokens.
+     */
+    reward: {
+      dailyMinutes: 3,
+      tokenMinutes: 2,
+      weeklyMinutes: 20,
+      dailyCapFrac: 0.15,
+      weeklyCapFrac: 0.3,
+      dailyMin: 50,
+      weeklyMin: 400,
+      dailyTokens: 1,
+      weeklyTokens: 2,
+    },
+    /** A layer-bound order (pots in Clay, fault lines in Stone...) is offered only with this many metres of the layer left. */
+    layerRoomM: 30,
+    /** The weekly finds order counts Weird Finds whose band ends at least this far below the field's deepest metre. */
+    findsAheadMarginM: 40,
+    /**
+     * Targets by order key (src/orders/defs.ts). A number, or one per working layer (the layer of the
+     * field's deepest metre, Topsoil..Void). sellCoins and weekCoins are minutes of the earning rate.
+     */
+    targets: {
+      blocks: [80, 100, 100, 100, 100, 90, 70],
+      walls: [20, 25, 25, 25, 25, 20, 15],
+      metres: [30, 35, 30, 25, 25, 20, 12],
+      fullPacks: 3,
+      gradeB: 3,
+      sellCoinsMinutes: 6,
+      upgrades: 2,
+      hatch: 1,
+      overtakes: 3,
+      rumble: 1,
+      goldRush: [6, 6, 6, 8, 8, 8, 8],
+      petDigs: 15,
+      rareClay: 3,
+      epicDeep: [2, 2, 2, 2, 3, 3, 4],
+      legendary: [1, 1, 1, 1, 1, 2, 3],
+      pots: 3,
+      faults: 3,
+      gas: 3,
+      combo: 2,
+      comboMult: 3,
+      frost: 2,
+      floats: 8,
+      /** Weekly: daily orders signed off this week (never more than 3 x the days left, minus a day's worth). */
+      signOff: 9,
+      weekMetres: [250, 200, 180, 150, 120, 100, 50],
+      gradeA: 5,
+      finds: 4,
+      golden: 3,
+      mythic: 1,
+      lode: 1,
+    },
+    /** Pick weights by order key (default 1): layer mechanics are the flavourful ones; chance-bound orders are rarer. */
+    weights: { pots: 2, faults: 2, gas: 2, combo: 2, frost: 2, floats: 2, goldRush: 0.6, rumble: 0.5, petDigs: 0.8 },
+  },
+  // [P3-P balance]
+  /**
+   * Roadmap Phase 3, lane P: the P2 content (SPEC §7, §9, §10.3): the Crystal Temple puzzle, Gerald's
+   * Snack Cupboard, the Mother Lode race, pet merging and egg tokens.
+   */
+  p2: {
+    temple: {
+      /** A chime's HP is its layer's HP x this: it never breaks, this only paces the digger's retries while a dig is held on it. */
+      chimeHpMult: 3,
+      /** Hits on the same chime closer together than this (game s) are one held strike (hits come every dig.hitIntervalS). */
+      strikeGapS: 0.4,
+      /** Crystal Eggs the solved temple gives on top of its chest (rooms.ts loot). */
+      rewardEggs: 1,
+      /** Game seconds between "sealed" hints while a dig is held on the closed chest. */
+      sealedHintGapS: 8,
+      /**
+       * Pacing sim (tools/sim.ts, lead): seconds a first-time player spends solving the temple: reading
+       * the note, walking the 7-cell hall 4-6 times and 8-12 strikes with a couple of wrong-note resets.
+       */
+      simSolveS: 25,
+    },
+    /** Snacks the Snack Cupboard's chest holds (once per field): one Gerald finale's worth (lane G). */
+    snacks: { perCupboard: 3 },
+    lode: {
+      /**
+       * Schedule (src/events/schedule.ts): a Mother Lode takes over 1 in `evenSlotOneIn` EVEN slots
+       * (so never two in a row). Until the player qualifies, those slots keep their usual event.
+       * Lead (Roadmap Phase 3 sim): every even slot, a race every ~10 min, at half lane P's payout
+       * (valueMult 0.5; the same lode income as 1 in 4 at 1). The roadmap asks for something new at
+       * least every 10 min past 375 m; 1 in 4 left 10–18 min gaps in the sim, 1 in 2 holds them to
+       * 10:49 at most over 12 seeds x 7 profiles. The other three events take the odd slots.
+       */
+      evenSlotOneIn: 1,
+      /**
+       * Qualify: this much play time (s, all sessions) and this deep in the current field (m).
+       * Lead (Roadmap Phase 3 sim): after the first hour and from 375 m (the Crystal layer), where
+       * the roadmap wants set pieces. From 10 min and 40 m, one Mythic ore of the layer paid ~11 races
+       * before Gerald on the standard seed (375 m at 57:46, Gerald at 2:53), and the detours stretched
+       * the first-hour purchase gaps (SPEC §4) to 4–5 min; from 375 m alone, divers (at 375 m by ~30
+       * min) still raced inside the first hour: 21 of 84 seed runs missed a check, against 8 now.
+       */
+      minPlayS: 3600,
+      minDepthM: 375,
+      /**
+       * A race may start this long into its slot (the first settled step underground), not only in
+       * the slot's 90 s window: a miner on the lawn at the slot's start still gets a race. With
+       * maxRaceS it still ends inside the 300 s slot, before the next slot's event.
+       */
+      spawnWindowS: 210,
+      /** The geode spawns this many rows below the miner (SPEC §9: 8-20 m), in the wall on the nemesis's side. */
+      rowsBelow: [8, 20] as readonly [number, number],
+      /** Geode HP = its cell's HP x this. */
+      hpMult: 2,
+      /** Payout = the value of one Mythic ore of the geode's layer (economy.oreValue, permanent mult and boost included) x this. */
+      valueMult: 0.5,
+      /**
+       * Race length: the time to dig down to it and across at the current tool (break times along the
+       * path, plus walking) x paceMult + slackS, clamped to [minRaceS, maxRaceS]. The nemesis reaches
+       * it at the end, closing in linearly.
+       */
+      paceMult: 1.5,
+      slackS: 8,
+      minRaceS: 20,
+      maxRaceS: 90,
+      /** Seconds between placement tries while the miner is not settled during a Mother Lode slot. */
+      retryS: 0.5,
+      /** Metres the nemesis gains on the board when it takes the geode. */
+      nemesisBonusM: 3,
+    },
+    merge: {
+      /** Merging needs the pet plus this many identical partners (same species, rarity and stars): 3 into 1. */
+      partners: 2,
+      /** Stars cap (each star adds pets.starBonus ability strength). */
+      maxStars: 3,
+    },
+  },
+  // [P3-G balance]
+  /**
+   * Roadmap Phase 3 lane G, the rebirth ladder: the Gerald finale set piece (src/characters/finale.ts)
+   * and the Field twists (src/content/twists.ts, runtime effects only).
+   */
+  ladder: {
+    finale: {
+      /** Quiet snoring before the first prompt (s). */
+      introS: 1.6,
+      /** One breath while feeding / one snore while tickling (s). The beat (his inhale) lands at beatAt of it. */
+      feedCycleS: 1.7,
+      wakeCycleS: 2,
+      beatAt: 0.75,
+      /** A press within this many seconds of the beat lands. One try per breath. */
+      windowS: 0.3,
+      /** Never a fail state: after this many misses on one step, or this many breaths with no press, the step lands by itself. */
+      maxMisses: 3,
+      idleCycles: 2,
+      /** A tossed snack flies this long before he munches it (s). */
+      tossS: 0.3,
+      /** Snacks tossed one by one at most; any more go down in the last gulp. */
+      maxTosses: 3,
+      tickles: 3,
+      /** Gerald's reaction to a landed step (s): no new press counts until it is over. */
+      reactS: 0.6,
+      rollS: 3,
+      roarS: 1.6,
+      /** The ore rain: rainGems over rainS, falling from the cavern roof (+ bellyGems after a roll-over, over a longer time at the same rate). */
+      rainS: 6,
+      rainGems: 24,
+      bellyGems: 12,
+      gemGravity: 9,
+      /** Half-width (cells) of the rain and of the miner's walk around the lane centre. */
+      rainHalfWidth: 5,
+      catchRadius: 0.95,
+      walkCellsPerS: 7,
+      /** Each caught gem is worth gemOreEq ore of layer gemOreLayer (Clay) at the NEW field's permanent multiplier. */
+      gemOreEq: 3,
+      gemOreLayer: 1,
+      /** Skip pays this share of the gems not caught yet (the reward card shows the same keepsake and tokens). */
+      skipCatchFrac: 0.5,
+      /** The reward card continues by itself after this long (s). */
+      rewardAutoS: 10,
+      /** Egg tokens per finale, + the rolled-over belly bonus, + a spare keepsake (all eight already earned). */
+      eggTokens: 1,
+      bellyEggTokens: 1,
+      spareKeepsakeTokens: 1,
+      /** Camera shake (amount, s); reduced motion multiplies the amount. */
+      tickleShake: 0.1,
+      rollShake: 0.25,
+      roarShake: 0.9,
+      roarShakeS: 1.4,
+      reducedMotionShake: 0.2,
+    },
+    twists: {
+      /** Crystal mutation on this share of ore with no other mutation, anywhere; Crystal combo m pays 1 + (m - 1) x comboBoost. */
+      crystalRich: { crystalShare: 0.05, comboBoost: 1.5 },
+      /** Golden ore goldenChanceMult times as often, worth goldenMult (instead of mutations.golden.mult). */
+      goldVeins: { goldenChanceMult: 4, goldenMult: 3 },
+      /** Worm boosts last boostMult times as long; a worm leaves a casting of castingRarity; Wendy casts in every column. */
+      doubleWorms: { boostMult: 2, castingRarity: 1 },
+      /** Wendy's twin passes on Gold Rush and Crystal Rain (once per live event, as Wendy does on Worm Migration). */
+      secondWendy: { onEvents: ['goldRush', 'crystalRain'] as const },
+      /** A plain dig break turns up a Fossil egg with eggChance, at most once per minGapS of play. */
+      fossilBeds: { eggChance: 1 / 350, minGapS: 90 },
+      /** Pots pay potMult; below Clay a plain dig break bursts like a stray pot with strayChance. */
+      potLuck: { potMult: 3, strayChance: 0.0005 },
+    },
+  },
+  // [P3-V balance]
+  /** Roadmap Phase 3 lane V: the Void art pass and the new cell looks (render only, src/render/voidfx.ts). */
+  voidArt: {
+    /**
+     * Starfield seen through dug Void cells below Gerald's cavern: world z of the near, mid and far
+     * star planes and of the nebula (the cut plane is z 0.5, the back wall z -0.5). Farther planes
+     * drift slower as the camera moves (true perspective parallax, computed per pixel).
+     */
+    sky: { nearZ: -6, midZ: -20, farZ: -60, nebulaZ: -120, starBrightness: 1 },
+    /**
+     * Phase blocks (timing stays BALANCE.mechanics.void): seconds the solid/ghost change takes, seconds
+     * of the tell before each change, and the outline width in cells.
+     */
+    phase: { fadeS: 0.15, tellS: 0.5, outline: 0.08 },
+    /**
+     * Floating debris in front of the cut plane below Gerald's cavern: rock bits and pale motes,
+     * fade in/out seconds, and the share kept once the renderer drops to DPR 1 for slow frames.
+     * Off with prefers-reduced-motion.
+     */
+    debris: { rocks: 12, motes: 28, fadeS: 1.2, lowDprShare: 0.5 },
+    /** Mother Lode beacon: pulse period (s) at spawn and as the nemesis arrives, sparkle period (s). */
+    lode: { pulseS: 1.1, urgentPulseS: 0.45, sparkleS: 0.7 },
+  },
 };
 
 export type Balance = typeof BALANCE;

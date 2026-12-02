@@ -9,6 +9,10 @@
  *   breaks, 'room:discovered'. Payloads are pooled per nesting depth, so a listener that breaks
  *   another cell synchronously never corrupts the payload other listeners are still reading.
  * - isSolid never runs the generator: air is only sky, the cavern, dug cells and room interiors.
+ * - Roadmap Phase 3 (lane P): temple chimes never break and the temple's sealed chest refuses every
+ *   break until state.templeSolved (breakCell returns false). setLode() turns one solid wall cell into
+ *   the Mother Lode geode for a race (transient, never saved: getCell reports it as SPECIAL.MotherLode
+ *   with geode HP); breaking it or setLode(null) clears it, and 'cell:changed' tells renderers.
  */
 import type { Ctx } from '../core/context';
 import {
@@ -73,8 +77,19 @@ function wendyProtected(c: CellInfo): boolean {
     c.special === SPECIAL.FossilPiece ||
     c.special === SPECIAL.FossilEgg ||
     c.special === SPECIAL.Chest ||
-    c.special === SPECIAL.RoomWall
+    c.special === SPECIAL.RoomWall ||
+    c.special === SPECIAL.MotherLode
   );
+}
+
+/**
+ * Roadmap Phase 3: is (x, y) the Crystal Temple's sealed chest, still closed? Pure (seed + the
+ * solved flag), for render and UI: getCell reports the chest as a plain SPECIAL.Chest either way.
+ */
+export function isSealedChest(seed: number, x: number, y: number, templeSolved: boolean): boolean {
+  if (templeSolved) return false;
+  const rc = roomCellAt(getPlacement(seed), x, y);
+  return rc >= 0 && (rc & 15) === ROOM_CELL.Sealed;
 }
 
 function makeAir(out: CellInfo): void {
@@ -95,7 +110,8 @@ export type FindNearestFilter = 'rarePlus' | 'ore' | 'crystal';
 function matches(c: CellInfo, filter: FindNearestFilter): boolean {
   if (filter === 'ore') return c.ore >= 0;
   if (filter === 'crystal') return c.special === SPECIAL.Crystal;
-  return c.ore >= 2 || c.special === SPECIAL.Find || c.special === SPECIAL.FossilPiece || c.special === SPECIAL.FossilEgg;
+  // Roadmap Phase 3: a Sniffer points at a Mother Lode geode too.
+  return c.ore >= 2 || c.special === SPECIAL.Find || c.special === SPECIAL.FossilPiece || c.special === SPECIAL.FossilEgg || c.special === SPECIAL.MotherLode;
 }
 
 export function createWorld(ctx: Ctx): WorldApi {
@@ -105,6 +121,23 @@ export function createWorld(ctx: Ctx): WorldApi {
   const roomPool: RoomDiscovered[] = [{ roomId: 0, x: 0, y: 0 }];
   const pulled: OrePulled = { x: 0, y: 0, rarity: 0, cause: 'void' };
   let depth = 0;
+
+  // Roadmap Phase 3: the Mother Lode geode cell (-1 = none). Transient: a reload or a new field clears it.
+  let lodeX = -1;
+  let lodeY = -1;
+  const lodeView = { x: 0, y: 0 };
+  const changedEv: GameEvents['cell:changed'] = { x: 0, y: 0 };
+  function cellChanged(x: number, y: number): void {
+    changedEv.x = x;
+    changedEv.y = y;
+    ctx.bus.emit('cell:changed', changedEv);
+  }
+  /** The temple's sealed chest refuses breaks until the puzzle is solved (callers know c is a Chest). */
+  function sealedNow(x: number, y: number): boolean {
+    if (ctx.state.templeSolved) return false;
+    const rc = roomCellAt(placement(), x, y);
+    return rc >= 0 && (rc & 15) === ROOM_CELL.Sealed;
+  }
 
   // Seed memo (fieldSeed is cheap, but isSolid runs ~1000x per chunk rebuild).
   let memoField = Number.NaN;
@@ -162,6 +195,14 @@ export function createWorld(ctx: Ctx): WorldApi {
       else if (out.ore >= 0 && st.oreTaken.get(x, y)) out.ore = -1;
     }
     if (out.ore >= 0 && out.wall && (out.special === SPECIAL.None || out.special === SPECIAL.Fault) && seamMinedOut(seed, x, y)) out.ore = -1;
+    // Roadmap Phase 3: the Mother Lode geode replaces a plain wall cell while a race runs.
+    if (x === lodeX && y === lodeY && out.solid && out.diggable) {
+      out.special = SPECIAL.MotherLode;
+      out.ore = -1;
+      out.crystalColor = -1;
+      out.faultId = -1;
+      out.hp = Math.round(out.hp * ctx.balance.p2.lode.hpMult * 100) / 100;
+    }
     return out;
   }
 
@@ -198,6 +239,14 @@ export function createWorld(ctx: Ctx): WorldApi {
       const c = getCell(x, y, breakScratch);
       if (!c.solid || c.special === SPECIAL.Bedrock) return false;
       if (cause === 'wendy' && wendyProtected(c)) return false;
+      // Roadmap Phase 3: chimes ring, they never break; the sealed chest waits for the puzzle.
+      if (c.special === SPECIAL.Chime) return false;
+      if (c.special === SPECIAL.Chest && sealedNow(x, y)) return false;
+      // The geode goes with its cell (listeners already see lodeCell() === null).
+      if (x === lodeX && y === lodeY) {
+        lodeX = -1;
+        lodeY = -1;
+      }
 
       const ev = brokenPool[depth] ?? (brokenPool[depth] = newBroken());
       ev.x = x;
@@ -255,6 +304,29 @@ export function createWorld(ctx: Ctx): WorldApi {
 
     faultLineCells(faultId: number, out: number[]): number {
       return faultLineCellsFor(placement(), faultId, out, true);
+    },
+
+    // ---- Roadmap Phase 3 Mother Lode geode (lane P) ----
+    setLode(cell: { x: number; y: number } | null): void {
+      const ox = lodeX;
+      const oy = lodeY;
+      if (cell && isDiggable(cell.x, cell.y)) {
+        if (cell.x === ox && cell.y === oy) return;
+        lodeX = cell.x;
+        lodeY = cell.y;
+      } else {
+        if (ox < 0) return;
+        lodeX = -1;
+        lodeY = -1;
+      }
+      if (ox >= 0) cellChanged(ox, oy);
+      if (lodeX >= 0) cellChanged(lodeX, lodeY);
+    },
+    lodeCell(): { x: number; y: number } | null {
+      if (lodeX < 0) return null;
+      lodeView.x = lodeX;
+      lodeView.y = lodeY;
+      return lodeView;
     },
 
     findNearest(x: number, y: number, radius: number, filter: FindNearestFilter, out: { x: number; y: number }): boolean {
@@ -337,6 +409,9 @@ export function createWorld(ctx: Ctx): WorldApi {
       maskState = st;
       guardState = null;
       announced.length = 0;
+      // A race never survives a new field or a reload (renderers rebuild everything on world:reset).
+      lodeX = -1;
+      lodeY = -1;
       ctx.bus.emit('world:reset', { fieldNumber });
     },
   };

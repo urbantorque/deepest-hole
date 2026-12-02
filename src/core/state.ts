@@ -6,7 +6,7 @@
 import { BALANCE } from '../config/balance';
 import { RowMask } from './dug';
 import { SPAWN_X, SURFACE_Y, fieldSeed } from './field';
-import type { AbilityId, EggKind, PetRarity, RarityId, UpgradeKind } from './ids';
+import type { AbilityId, EggKind, PetRarity, RarityId, TwistId, UpgradeKind } from './ids';
 
 export const SAVE_VERSION = 1;
 export const FIND_COUNT = 40;
@@ -15,6 +15,37 @@ export const FOSSIL_PIECES = 5;
 /** Room order is fixed: index = roomId. P1 rooms first. */
 export const ROOM_IDS = ['minersCamp', 'dinoNest', 'rowboat', 'crystalTemple', 'snackCupboard', 'alienPod'] as const;
 export type RoomKey = (typeof ROOM_IDS)[number];
+
+/** Roadmap Phase 3: Museum stamp slots (one per Work Order design; ORDER_DEFS.length <= this). */
+export const STAMP_COUNT = 32;
+/** EGG_KINDS.length (core/ids.ts), for arrays indexed by egg kind. */
+export const EGG_KIND_COUNT = 5;
+/** Roadmap Phase 3: Gerald finale keepsakes (lane G). */
+export const KEEPSAKE_COUNT = 8;
+/** Roadmap Phase 3: daily Work Orders per day. Slots 0..ORDER_DAILY-1 are daily, the last is weekly. */
+export const ORDER_DAILY = 3;
+export const ORDER_SLOTS = ORDER_DAILY + 1;
+
+export interface OrderSlot {
+  /** Index into ORDER_DEFS (src/orders/defs.ts); -1 = empty (not rolled yet). */
+  def: number;
+  target: number;
+  progress: number;
+  claimed: boolean;
+}
+
+export interface OrdersState {
+  /** Local calendar date of the daily set, as YYYYMMDD (0 = never rolled). */
+  day: number;
+  /** Local date (YYYYMMDD) of the Monday that starts the weekly order's week (0 = never rolled). */
+  week: number;
+  /** ORDER_SLOTS entries: 0..ORDER_DAILY-1 daily, the last one weekly. */
+  slots: OrderSlot[];
+}
+
+export function newOrdersState(): OrdersState {
+  return { day: 0, week: 0, slots: Array.from({ length: ORDER_SLOTS }, () => ({ def: -1, target: 0, progress: 0, claimed: false })) };
+}
 
 export interface PetInstance {
   id: number;
@@ -132,7 +163,41 @@ export interface GameState {
   lastSeen: number;
   trip: TripStats;
   /** Totals for the grade/museum/stats. */
-  stats: { trips: number; blocksBroken: number; oreMined: number; caveIns: number; rumblesEscaped: number };
+  stats: {
+    trips: number;
+    blocksBroken: number;
+    oreMined: number;
+    caveIns: number;
+    rumblesEscaped: number;
+    /** Roadmap Phase 3 lifetime counters. */
+    ordersClaimed: number;
+    merges: number;
+    lodesWon: number;
+    finales: number;
+  };
+
+  // ---- Roadmap Phase 3: reasons to return ---------------------------------------------
+  /** Inspector Work Orders (lane O, src/orders): ORDER_DAILY daily + 1 weekly. Kept on rebirth. */
+  orders: OrdersState;
+  /** Egg tokens (Work Order rewards): one buys any unlocked egg with no coins (lane P spends). Kept on rebirth. */
+  eggTokens: number;
+  /**
+   * Eggs paid with a token so far, per EGG_KINDS index. They do not raise that egg's coin price
+   * (src/pets/eggs.ts eggPrice). Kept on rebirth, like the pets they hatched.
+   */
+  tokenEggs: number[];
+  /** Museum stamps: stamps[i] = Work Order design i claimed at least once (lane O). Kept on rebirth. */
+  stamps: boolean[];
+  /** Snacks from Gerald's Snack Cupboard (lane P grants; lane G's finale feeds them to Gerald). Reset on rebirth. */
+  snacks: number;
+  /** This field's twist (lane G). 'none' on Field #1. */
+  twist: TwistId;
+  /** The twist picked for the NEXT field in the rebirth tab (lane G); applied and cleared by the rebirth. */
+  twistPick: TwistId;
+  /** Gerald finale keepsakes earned (lane G grants; the Museum shows them). Kept on rebirth. */
+  keepsakes: boolean[];
+  /** Crystal Temple solved in this field (lane P). Reset on rebirth. */
+  templeSolved: boolean;
 }
 
 /** Cooldown keys stored in state.cooldowns (wall ms). */
@@ -191,7 +256,16 @@ export function createInitialState(nowMs: number): GameState {
     muted: false,
     lastSeen: nowMs,
     trip: newTrip(0),
-    stats: { trips: 0, blocksBroken: 0, oreMined: 0, caveIns: 0, rumblesEscaped: 0 },
+    stats: { trips: 0, blocksBroken: 0, oreMined: 0, caveIns: 0, rumblesEscaped: 0, ordersClaimed: 0, merges: 0, lodesWon: 0, finales: 0 },
+    orders: newOrdersState(),
+    eggTokens: 0,
+    tokenEggs: new Array(EGG_KIND_COUNT).fill(0),
+    stamps: new Array(STAMP_COUNT).fill(false),
+    snacks: 0,
+    twist: 'none',
+    twistPick: 'none',
+    keepsakes: new Array(KEEPSAKE_COUNT).fill(false),
+    templeSolved: false,
   };
 }
 

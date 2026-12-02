@@ -1,9 +1,15 @@
 /**
- * Lane B. Topsoil: Worms (SPEC §3.1). Breaking a worm block gives "Worm Boost": +50% dig speed
- * for exactly 5 s. Breaking another worm while boosted refreshes the timer (no stacking).
+ * Lane B (Roadmap Phase 3: lane G twist hook). Topsoil: Worms (SPEC §3.1). Breaking a worm block
+ * gives "Worm Boost": +50% dig speed for exactly 5 s. Breaking another worm while boosted refreshes
+ * the timer (no stacking).
+ * doubleWorms field twist (src/content/twists.ts): the boost lasts wormBoostMult times as long, and
+ * the worm leaves a glowing casting (a pickup of rarity wormCasting) in its cell, which the miner
+ * collects as he steps in, like Wendy's.
  */
+import { twistFx } from '../content/twists';
 import type { Ctx } from '../core/context';
 import type { GameEvents } from '../core/events';
+import type { RarityId } from '../core/ids';
 import { EPS } from './common';
 
 export class WormBoost {
@@ -13,8 +19,10 @@ export class WormBoost {
   constructor(private readonly ctx: Ctx) {}
 
   trigger(x: number, y: number): void {
-    const d = this.ctx.balance.mechanics.worm.durationS;
+    const fx = twistFx(this.ctx.state);
+    const d = this.ctx.balance.mechanics.worm.durationS * fx.wormBoostMult;
     this.until = this.ctx.clock.gameS + d;
+    if (fx.wormCasting >= 0) this.ctx.world.addPickup(x, y, fx.wormCasting as RarityId);
     this.ev.x = x;
     this.ev.y = y;
     this.ev.durationS = d;

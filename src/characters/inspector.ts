@@ -445,7 +445,11 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     // Before the session's first dig in a fresh hole, only the first-dig line may open.
     // The Gerald reveal (SPEC §12, said once per save) never waits behind the line gap: queued, the
     // 8 s moment TTL could drop it for good after a knock line (lead review of QA R2-07).
-    const urgent = trigger === 'gerald.reveal';
+    // Roadmap Phase 3 (lane G): nor do the finale's lines. Game time stands still while it blocks
+    // gameplay, so a queued one would never be said; there are at most three, seconds apart. The
+    // rebirth line that opens the new field follows them at the same game second, so it does not
+    // wait either (it would land 20 s into the new field; a twist's line queues 20 s behind it).
+    const urgent = trigger === 'gerald.reveal' || trigger === 'rebirth' || trigger.startsWith('finale.');
     if ((canSpeak() || urgent) && (!openerPending || trigger === 'firstDig') && !heldBack(trigger)) return speak(trigger, milestone, params);
     enqueue(trigger, milestone, isOneOffFind(trigger), params, row);
     return false;

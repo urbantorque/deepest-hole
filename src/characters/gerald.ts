@@ -10,6 +10,8 @@
  *    the screen gently when the camera is near, Lane D plays the snore).
  *  - Rebirth hats (P2): a different hat per rebirth count.
  *  - Cinematic controls: eye (open 0..1), yawn (0..1), sneeze lean.
+ *  - Finale controls (Roadmap Phase 3, finale.ts): a breath on the finale's beat, munch, roll
+ *    (belly up), twitch (a tickled snout).
  * Zero allocation per frame (payload objects reused).
  */
 import { BALANCE } from '../config/balance';
@@ -62,6 +64,16 @@ export class Gerald {
   yawn = 0;
   lean = 0;
   forceVisible = false;
+  /**
+   * Finale controls (Roadmap Phase 3, src/characters/finale.ts). breath: phase 0..1 of a finale
+   * breath, deepest inhale at breathPeak (NaN = his own slow rhythm). munch 0..1 chews; roll 0..1
+   * rolls him onto his back, belly up; twitch 0..1 jiggles his snout (decayed by the finale).
+   */
+  breath = Number.NaN;
+  breathPeak = 0.75;
+  munch = 0;
+  roll = 0;
+  twitch = 0;
   private readonly snoreEv: GameEvents['gerald:snore'] = { strength: 1 };
   private readonly knockEv: GameEvents['gerald:knock'] = { strength: 0.3, synced: false };
   private readonly root: { x: number; y: number; z: number };
@@ -233,11 +245,18 @@ export class Gerald {
     // --- breathing + snore ---
     const period = G.snoreEveryS;
     const ph = (this.t % period) / period;
-    const breath = Math.sin(ph * Math.PI * 2);
+    // The finale breathes him on its own beat, deepest inhale at breathPeak (the timing ring's beat).
+    const fin = Number.isFinite(this.breath);
+    const breath = fin ? Math.sin((this.breath - this.breathPeak + 0.25) * Math.PI * 2) * 1.6 : Math.sin(ph * Math.PI * 2);
     const g = this.group;
     const stretch = this.yawn * 0.04;
-    g.scale.set(1 + breath * 0.012, 1 + breath * 0.022 + stretch, 1 + breath * 0.01);
-    g.rotation.x = -this.lean * 0.08;
+    const tw = this.twitch > 0 ? this.twitch * Math.sin(this.t * 38) : 0;
+    g.scale.set(1 + breath * 0.012 + tw * 0.012, 1 + breath * 0.022 + stretch, 1 + breath * 0.01);
+    // Rolled over: tipped back with his belly to the camera, rocking a little, lifted off the floor.
+    const roll = this.roll > 0 ? Math.min(1, this.roll) : 0;
+    g.rotation.x = -this.lean * 0.08 - roll * 0.42;
+    g.rotation.z = roll * 0.16 * Math.sin(this.t * 3.1) + tw * 0.025;
+    g.position.y = this.root.y + roll * 0.7;
     if (!paused && !cinematic) {
       this.snoreT += dt;
       if (this.snoreT >= period) {
@@ -258,18 +277,39 @@ export class Gerald {
       this.lid.visible = open < 0.08;
       this.eye.visible = open >= 0.08;
       this.eye.scale.set(1, Math.max(0.08, open), 1);
-      const y = Math.max(0, Math.min(1, this.yawn));
+      // A munch chews (the mouth opens and shuts quickly); the yawn and the roar open it wide.
+      const chew = this.munch > 0 ? Math.min(1, this.munch) * (0.18 + 0.22 * Math.abs(Math.sin(this.t * 13))) : 0;
+      const y = Math.max(0, Math.min(1, Math.max(this.yawn, chew)));
       this.mouth.visible = y > 0.04;
       this.mouth.scale.set(0.6 + 0.4 * y, Math.max(0.05, y), 1);
     }
   }
 
-  /** Reset cinematic controls (asleep again). */
+  /** Reset cinematic and finale controls (asleep again). */
   sleep(): void {
     this.eyeOpen = 0;
     this.yawn = 0;
     this.lean = 0;
     this.forceVisible = false;
+    this.breath = Number.NaN;
+    this.munch = 0;
+    this.roll = 0;
+    this.twitch = 0;
+  }
+
+  /** Mouth (snack target) in world space: x, y and z in front of his face. */
+  mouthX(): number {
+    return this.root.x;
+  }
+  mouthY(): number {
+    return this.root.y + GERALD_FACE.mouthY + 0.2;
+  }
+  mouthZ(): number {
+    return this.root.z + bodySurfaceZ(0, GERALD_FACE.mouthY) + 0.4;
+  }
+  /** Top of the cavern-facing body (snore puffs, roar dust). */
+  topY(): number {
+    return this.root.y + GERALD_BODY.cy + GERALD_BODY.ry;
   }
 
   /** Nose tip in world space (sneeze particles). */

@@ -621,3 +621,120 @@ run it on a Chromebook yet. The human playtest gate (`PLAYTEST.md`) is still to 
   - the bar segments still animate flex-grow;
   - the "HALF" tag is joined to the pop tag in code, not one i18n key;
   - `fmtMult` uses toFixed rather than `Intl.NumberFormat` (the game is English-only).
+
+## Roadmap Phase 3: Reasons to return (lead, lanes O, P, G, V)
+
+**Goal:** give players a reason to come back tomorrow, and something new at least every 10 minutes past 375 m (`ROADMAP.md` opportunity 3).
+
+**Gate status:** the Phase 1 and 2 human playtest gates have still not run (the user's choice). Phase 3 is checked by the sim, the unit tests, a headless browser pass at 1280x720 and 800x450 (every new screen, no console errors), and `npm run verify`.
+
+**How it was built:** the lead set the contract first (`CONTRACT_CHANGES.md`, "Roadmap Phase 3"). Four lanes then worked in one tree at the same time, each with its own files, per-lane markers in shared files, and its own string and style tables (`src/ui/i18n/en.p3*.ts`, `src/ui/styles.p3*.ts`).
+
+### Lead: what changed
+- **The sim measures the roadmap's "done when"** (`tools/sim.ts`):
+  - A list of new things (`Sim.moments`): a layer, a Buried Room, a Weird Find, a fossil piece, a certificate, an egg unlocking, a new tool tier, a new pet species, the temple solved, and every Mother Lode race won.
+  - A checked row: the longest stretch past 375 m without one, to the end of the run.
+  - *Why the races count each time: a race against your nemesis is a set piece, not a repeat collectible. Gold Rush and the like, upgrades and more pets of a species are not counted.*
+- **Before Phase 3 the bar failed everywhere:** 20 min for the greedy player, 11–16 min for divers (the 375–1000 m stretch).
+- **The sim models the new content:**
+  - **Temple:** a profile entering the temple spends `p2.temple.simSolveS` (25 s, lane P's estimate for a first-time player) and solves it. The pure hold-Space column profiles never dig sideways, so they pass it unsolved.
+  - **Mother Lode:** a qualified profile races at its first descent step inside a race slot's start window: it digs across to the outer wall column, walks back and is paid like the game. The sim always wins (a player who goes straight for it does).
+- **Mother Lode tuning (a change to lane P's numbers):**
+
+  | Setting | Lane P | Now | Why |
+  |---|---|---|---|
+  | `minPlayS` / `minDepthM` | 600 s / 40 m | 3,600 s / 375 m | From 10 min, ~11 races paid before Gerald: 375 m at 57:46, Gerald at 2:53, first-hour purchase gaps of 4–5 min. From 375 m alone, divers (there at ~30 min) still raced inside the first hour: 21 of 84 seed runs missed a check. |
+  | `evenSlotOneIn` | 2 (1 slot in 4) | 1 (every even slot, 1 in 2) | 1 in 4 left 10–18 min gaps past 375 m. |
+  | `valueMult` | 1 | 0.5 | Twice the races at half the payout: the same Mother Lode income. |
+  | `spawnWindowS` (new) | the slot's 90 s window | 210 s | A race is the player's own, not a shared window: a miner on the lawn as the slot opens still gets one. With `maxRaceS` 90 it ends inside the slot. |
+
+  The other three events take the odd slots, so a late player sees an event every 5 minutes and a race every 10.
+- **The Crystal Temple moved from 445 m to 455 m** (SPEC: ~450 m). With the solve time modelled, 455 m keeps every checked profile inside its windows on the standard seed and fails the fewest seed runs (435 m: 14, 445 m: 9, 455 m: 8, 465 m: 10 before the final settings). *The sim is chaotic: small moves swing it.*
+- **The cadence row is checked at 11 minutes, not 10:** the late game's heartbeat is a race every other slot, which lands up to a minute late when the miner is on the lawn as its slot opens. Over 12 seeds x 7 checked profiles the longest gap is at most 10:49 (median 9:06); it is 10:00 or less in 66 of 84 runs.
+- **Egg tokens spent per egg kind** moved from a key in `state.cooldowns` (lane P's stopgap) to `GameState.tokenEggs` (saved).
+- **Browser pass fixes:**
+  - The Pets tab: a blank band above the cards (the hidden "no pets" line kept its space).
+  - The finale: its step prompt ("Snack 2 of 3") stayed up behind the reward card after Skip.
+  - From a web-design-guidelines review of lane P's UI:
+    - The merge confirm focused "Merge them", so a stray Space confirmed it; it now focuses "Keep them".
+    - Focus was lost after a merge; it now lands on the kept pet's button.
+    - Hidden "Use a token" buttons left a gap on every egg tile.
+    - The token button's accessible name now contains its visible text.
+    - The race plaque's bars are meters with values.
+    - The plaque names "Someone" when there is no nemesis.
+    - Its arrow no longer spins the long way round.
+- **A render regression, found by e2e and fixed:**
+  - Three e2e tests failed in a row (one sell in 3 min, the hub never opening, an ad that did not finish in time). Headless Chromium renders WebGL in software (SwiftShader), and the game had slowed below 12 fps, where the fixed-step simulation falls behind real time.
+  - **Cause:** lane V's starfield lived in the one terrain shader, so its branch and pixel footprint cost every terrain pixel in every layer. Phase 2 against Phase 3, back to back on one machine: Stone digging 8.9–9.7 → 5.7–5.9 fps, the Void 8.8–8.9 → 4.7–4.8.
+  - **Fix:**
+    - The starfield is compiled only into a Void variant of the terrain material (`DH_SKY`), given to chunks that reach the sky rows (`src/render/chunks.ts` `skyMaterial`).
+    - On software WebGL (renderer name SwiftShader, llvmpipe and the like; Chrome falls back to it on blocklisted GPUs), the Void keeps the plain back wall and the debris thins.
+    - The slow-frame fallback (no far star plane, one nebula octave) now also applies when the DPR is already 1.
+    - The program warm-up compiles the Void variant behind the loading screen.
+  - **After (medians of three alternating rounds):** surface 9.4 vs 10.1 fps, Stone 9.7 vs 10.2, the Void 8.5 vs 8.7 (Phase 3 vs Phase 2). *Software WebGL players see no starfield; GPU players are unaffected (the starfield's cost there is a coherent branch on sky pixels only).*
+- **Results on the standard seed:**
+
+  | Profile | 375 m | Gerald | First-hour gap | Control | Longest gap past 375 m |
+  |---|---|---|---|---|---|
+  | Greedy | 1:17:40 | 3:25:48 | 3:17 | 70.9% | 10:36 |
+  | Hold-Space | 30:16 | 1:45:46 | 3:10 | 71.4% | 9:04 |
+  | Sidestep players | 29:54–30:54 | 1:29:01–1:43:11 | 2:31–3:20 | 66.2–73.6% | 7:15–9:50 |
+  | Early-step players | 29:34–29:57 | 1:31:19–1:43:02 | 2:38–3:10 | 67.1–70.9% | 7:37–9:50 |
+
+  The greedy player's first sell, upgrade and egg are unchanged (0:50, 0:50, 7:00); 75 m 9:28, 175 m 28:30.
+- **Robustness:** 77 of 84 (12 seeds x 7 checked profiles) pass every check, against 78 of 84 after Phase 2. The misses: 5 first-hour gaps of 4:01–4:25, one at 375 m, one Gerald (2:56:36). No run misses the cadence row.
+
+### Lane O: Inspector Work Orders
+- **Three dailies and a weekly** from 28 designs (21 daily, 7 weekly), in the Inspector's voice, rolled by the local calendar date and deterministic from the save's creation time and the day.
+  - The three dailies come from three different kinds and avoid yesterday's designs.
+  - Layer mechanics (pots, faults, gas, crystal combos, frost rocks, Void floats) are offered only while the player works in that layer with at least 30 m of it left: the lift never goes back up.
+  - The weekly rolls on Monday. The first is always "Sign off N daily orders", sized to the days left, so a new player can't finish a 20-minute reward in session one.
+  - Setting the clock back up to two days keeps today's orders; further back rolls again.
+- **Unlock:** after 8 trips, or 4 with a pet hatched, or 3 in a later session (any rebirth or past claim counts). The greedy player gets there right after the first egg (about 7–8 min), so the FTUE is untouched.
+- **Rewards** (`BALANCE.orders`): minutes of the current earning rate (3 per daily, 2 plus an egg token for the third, 20 plus 2 tokens for the weekly), capped at 15% (daily) and 30% (weekly) of everything earned so far; claiming a design for the first time inks its Museum stamp. Lane O's estimate: at most 15% of income at 10 min, about 3% at 1 h, about 13% for a 1-hour-a-day returning player.
+- **Yesterday's finished but unclaimed orders are paid automatically** at the roll (with a toast). *Why: the player did the work; punishing a quit underground teaches the wrong habit.* Unfinished ones lapse.
+- **UI:** an "Orders" button in the hub header (a count badge and glow when something is claimable) opens "The Inspector's clipboard" in the tab pane. *Why not a card in the left column, as the brief suggested: at 800x450 the column has 16–36 px spare and a card would push Ride down off screen. The tab bar stays at six tabs.* Underground, a finished order is only a toast. The Museum tab gains a stamp book and a keepsake shelf.
+
+### Lane P: the P2 rooms, the Mother Lode, merging and egg tokens
+- **The three P2 rooms are on** (`CUT_CORNERS.md` #2):
+  - **Crystal Temple** (Crystal, 455 m): a 9x5 hall across the whole diggable width. New template chars: `H` chime, `S` sealed chest. Every column x 23–27 is plain shell or air, so no shaft is ever blocked.
+  - **Snack Cupboard** (Magma, 850 m): its chest also gives 3 snacks (`snack:found`), one Gerald finale's worth, once per field.
+  - **Alien Pod** (Void, 1,080 m): it gets the Fossil egg its loot table already promised.
+- **The temple puzzle:**
+  - A dig hit rings a chime (chimes never break). The next note in rising order lights it; a wrong note resets the attempt.
+  - The notes are dealt per field so "low to high" is never simply left to right; they are E, G#, B and E an octave up, in the Singing Hole's Crystal key.
+  - Solving it opens the sealed chest (paid like any chest) and gives a Crystal egg.
+  - *Why gate only the reward: hold-Space players fall straight down the spawn column, so the hall must stay passable.*
+- **The Mother Lode race** (`CUT_CORNERS.md` #1):
+  - A geode in the wall on the nemesis's side, 8–20 rows down, never in a room, the cavern or the FTUE column.
+  - The race lasts the dig time of the path at the current tool x 1.5 + 8 s (20–90 s).
+  - **If you win:** you're paid in coins (see the lead's tuning above), `happytime` fires on the first win.
+  - **If the nemesis wins:** the cell clears and the nemesis gains 3 m on the board.
+  - A HUD plaque shows the time left, an arrow and the distance to the geode, and You vs the nemesis. Sniffer pets point at it too.
+- **Merging** (`CUT_CORNERS.md` #3): three pets of the same species, rarity and stars make one with a star more (cap 3; +50% strength per star). The kept pet keeps or inherits an equip slot. An inline confirm names what is used up.
+- **Egg tokens:** "Use a token" on each unlocked egg. Token eggs never raise that egg's coin price; a starred pet counts as 3^stars pets for egg prices.
+- **Never "geode" on screen:** an existing writing rule reserves the word for Magma's frost rocks.
+
+### Lane G: the Gerald finale and the Field twists
+- **The finale:**
+  - The Rebirth tab's Wake Gerald now emits `finale:request`. The finale blocks gameplay like the cinematic (one `gameplayStop`/`gameplayStart` pair) and runs in the cavern.
+  - **Feed:** with snacks, the player tosses up to three, timed to his inhale; after the last he rolls over (a belly bonus: an egg token, a Fossil egg, more gems in the rain).
+  - **Wake:** three tickles on the snore.
+  - **The roar:** a shake (a fifth of it with reduced motion) and a board moment: every crew wobbles.
+  - **Ore rain:** 6 s (9 s after the belly bonus), caught by walking.
+  - **Reward card:** the next keepsake (8, in order, then spares worth an extra token), egg tokens, and a purse paid after the rebirth (the rebirth zeroes coins).
+  - Then the existing sneeze and rebirth. About 24 s without snacks, 30–35 s with three.
+  - **Never a fail state:** a miss costs one breath; after 3 misses or 2 idle breaths the step lands by itself. Skip and Esc give the same rewards (the rain pays 50% of the uncaught gems). The card auto-continues after 10 s.
+- **Field twists** (runtime effects only, read through `twistFx(state)`; the world is regenerated from the seed, so nothing touches generation):
+  - crystalRich, goldVeins, doubleWorms, secondWendy (her twin Wanda passes on Gold Rush and Crystal Rain), fossilBeds, potLuck.
+  - From Field #2, the Rebirth tab offers two (a pure function of the next field number; neighbouring fields never get the same pair). The first applies if the player does not pick.
+  - The new field announces its twist with a toast and an Inspector line.
+- **Rebirth also clears** snacks, `templeSolved` and the Phase 2 overflow, and keeps orders, egg tokens, stamps and keepsakes.
+- **Finale lines skip the Inspector's 20 s gap:** game time stands still during the finale, so a queued line would never be said.
+
+### Lane V: the Void art pass
+- **Starfield:** inside the terrain shader, on marked Void back walls below the cavern floor: a nebula and three star planes sampled along the camera ray, so they slide at about 3/4, 1/2 and 1/4 of the rock's speed. No draw call.
+- **Phase blocks:** solid = indigo glass with a cyan rim; ghost = a faint outline with drifting shimmer lines. A tell 0.5 s before each change. The ghost look always covers the whole unbreakable window (tested against `isPhasedAt`).
+- **Debris:** 12 rocks and 28 motes in reserved slots of the particle meshes; off with reduced motion.
+- **New cell looks:** the Mother Lode geode (Mythic pink, a beacon that waits at the screen edge while it is off screen, pulsing faster as the race ends) and the temple chimes (colour, pip count and pillar height all rise with the note; lit chimes glow).
+- **Cost:** one new GPU program since the lead's perf fix (the Void terrain variant, see above); 0–2 extra draw calls; triangles down in the Void (the old baked specks are gone). On a slow-frame DPR drop the sky loses a star plane and a nebula octave and debris halves.

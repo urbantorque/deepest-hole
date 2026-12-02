@@ -108,6 +108,32 @@ export const INSPECTOR_TRIGGERS: readonly InspectorTrigger[] = [
   { id: 'rebirth', variants: 4, milestone: true, when: "'rebirth:done'" },
   // --- downtime ------------------------------------------------------------------------------
   { id: 'idle', variants: 8, milestone: false, petVariants: [0], noPetVariant: 7, when: '60 s without input while underground (variant 7 is the pet-free twin of the seed line)' },
+  // --- Roadmap Phase 3: each lane adds its triggers below its own marker (Edit only) ---------
+  // [P3-O triggers]
+  // Work Orders (src/orders). The hub lines are picked by src/ui/hub.ts and shown in its strip.
+  { id: 'orders.intro', variants: 3, milestone: true, hub: true, when: 'the first hub visit after Work Orders unlock (once ever, hub strip)' },
+  { id: 'orders.new', variants: 5, milestone: false, hub: true, when: 'the first hub visit of a session on a day with none of its orders claimed yet (hub strip)' },
+  { id: 'orders.allDaily', variants: 4, milestone: false, hub: true, when: 'the last of the day’s three daily orders claimed (hub strip)' },
+  { id: 'orders.done', variants: 6, milestone: false, moment: true, when: "'order:done' underground: the first in a session, and every weekly (the toast always shows)" },
+  // [P3-P triggers]
+  { id: 'temple.chime', variants: 3, milestone: false, moment: true, when: "first 'temple:chime' of a session (src/mechanics/temple.ts; the room card already said ‘low to high’)" },
+  { id: 'temple.solved', variants: 3, milestone: true, moment: true, when: "'temple:solved' (the sealed chest opens and a Crystal Egg is given)" },
+  { id: 'temple.sealed', variants: 3, milestone: false, moment: true, when: 'a dig on the Crystal Temple’s chest while it is still sealed (at most every 8 s)' },
+  { id: 'snack.found', variants: 3, milestone: false, moment: true, when: "'snack:found' (the Snack Cupboard chest; the snacks are for Gerald’s finale)" },
+  { id: 'event.motherLode', variants: 3, milestone: false, moment: true, when: "'event:start' motherLode: a Mother Lode race starts (fired by the Inspector without params)" },
+  { id: 'lode.won', variants: 3, milestone: true, moment: true, params: ['crew'], when: "'lode:ended' byPlayer true ({crew} = the nemesis)" },
+  { id: 'lode.lost', variants: 3, milestone: false, moment: true, params: ['crew'], when: "'lode:ended' byPlayer false: the nemesis took the geode ({crew})" },
+  { id: 'merge.first', variants: 3, milestone: true, moment: true, when: "the first 'pet:merged' ever (stats.merges = 1)" },
+  // [P3-G triggers]
+  { id: 'finale.feed', variants: 3, milestone: true, moment: true, when: "'finale:beat' feed, the first snack Gerald munches in the finale (never waits behind the line gap)" },
+  { id: 'finale.roll', variants: 3, milestone: true, moment: true, when: "'finale:beat' roll: Gerald rolls over, belly up, after his last snack" },
+  { id: 'finale.roar', variants: 3, milestone: true, moment: true, when: "'finale:beat' roar: the third tickle wakes him for one roar, and ore rains down" },
+  { id: 'twist.crystalRich', variants: 3, milestone: true, when: "'rebirth:done' into a crystalRich field (Crystal ore everywhere, stronger combos)" },
+  { id: 'twist.goldVeins', variants: 3, milestone: true, when: "'rebirth:done' into a goldVeins field (Golden ore four times as often, worth more)" },
+  { id: 'twist.doubleWorms', variants: 3, milestone: true, when: "'rebirth:done' into a doubleWorms field (longer worm boosts, worm castings, Wendy casts more)" },
+  { id: 'twist.secondWendy', variants: 3, milestone: true, when: "'rebirth:done' into a secondWendy field (Wendy’s twin, Wanda, passes on Gold Rush and Crystal Rain)" },
+  { id: 'twist.fossilBeds', variants: 3, milestone: true, when: "'rebirth:done' into a fossilBeds field (Fossil eggs turn up as you dig)" },
+  { id: 'twist.potLuck', variants: 3, milestone: true, when: "'rebirth:done' into a potLuck field (pots pay triple, stray pots deeper down)" },
 ];
 
 /**

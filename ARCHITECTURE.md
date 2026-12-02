@@ -32,6 +32,8 @@ your lane (e.g. a local helper) and keep the contract compiling.
 | **E** | `src/platform/`, `src/rivals/`, `src/events/` | `createPlatform()` (`platform/platform.ts`), `createAds`, `createGameplay`, `createRivals`, `createEvents` |
 | **F** | `src/content/`, `src/characters/`, `src/museum/`, `src/ui/i18n/en.content.ts`, `CONTENT.md` | `createInspector` (`characters/inspector.ts`), `createCharacters` (`characters/characters.ts`), `createMuseum` (`museum/museum.ts`) |
 
+**Roadmap Phase 3** added `src/orders/` (Work Orders: `createOrders(ctx): OrdersApi`, `ctx.orders`), `src/mechanics/temple.ts` (the Crystal Temple puzzle), `src/characters/finale.ts` (the Gerald finale), `src/content/twists.ts` (Field twists, read through `twistFx(state)`) and `src/render/void*.ts` (the Void art). Per-lane strings and styles live in `src/ui/i18n/en.p3{o,p,g}.ts` and `src/ui/styles.p3{o,p,g}.ts` (see `CONTRACT_CHANGES.md`).
+
 Lanes may add any files inside their own directories. Tests go in `tests/<lane-letter>-*.test.ts`
 (e.g. `tests/a-mesher.test.ts`); each lane writes only its own test files.
 
@@ -104,7 +106,12 @@ Full payload types: `src/core/events.ts`. Emitters may reuse payload objects; li
 | `inspector:say` | F | D (bubble) |
 | `inspector:card` | F (a find or room card claims its Inspector line) | D (the line shows inside the card, never the bubble) |
 | `inspector:hub` | F (first sell, first purchase: once ever) | D (the line shows in the hub's Inspector strip, never the bubble; QA R3-06) |
-| `gerald:*`, `rebirth:*` | F (`rebirth:request` is emitted by D's Rebirth tab) | D, A, E, C |
+| `gerald:*`, `rebirth:*` | F (`rebirth:request`: the bare cinematic, debug and tests) | D, A, E, C |
+| `finale:request`, `finale:*`, `twist:picked` | D's Rebirth tab (`finale:request`, `twist:picked`); F finale (`finale:start`, `finale:beat`, `finale:done`) | D finale overlay, audio, F lines |
+| `orders:rolled`, `order:*` | `src/orders` | D (hub Orders button and clipboard, toasts, Museum stamps), audio |
+| `temple:chime`, `temple:solved`, `snack:found` | B `mechanics/temple.ts` (chimes, solve); F museum (snacks, from the cupboard's chest) | A (ring and flash, lit chimes), audio, F lines |
+| `lode:spawned`, `lode:ended`, `cell:changed` | E events (race); A world (`cell:changed` on `setLode`) | A (geode look, beacon, bursts; re-mesh on `cell:changed`), D (HUD race plaque), audio |
+| `pet:merged` | C pets | D (toast), F (first merge line), C save |
 | `rival:overtake` | E | D (toast), F (line) |
 | `event:start/end`, `wendy:start/end` | E | A (tint, particles, camera pan), D (chip, sting), F (Wendy model, line) |
 | `ui:panel`, `hint:*`, `toast` | D (anyone may emit `toast`) | E gameplay |
@@ -164,10 +171,12 @@ else Guard ready → `pets.consumeGuard()` → `cavein{guard:true}` + `cavein:re
 `cavein{guard:false}`, `player.setFrozen(true)`, D opens the cave-in panel →
 `hazard.resolveCaveIn('ad'|'coins'|'none')`. Player always stays at depth.
 
-**Rebirth** (F): D Rebirth tab → `rebirth:request` → F cinematic (≤ 6 s, skippable, blocks
-`'cinematic'`) → `economy.applyRebirth()` (C resets coins/tools/upgrades/depth, `rebirths++`,
-`fieldNumber++`), `world.reset(fieldNumber)`, `rivals.newField()`, `player.teleport(SPAWN_X, SURFACE_Y)`
-→ `rebirth:done` → `happytime{rebirth}` the first time.
+**Rebirth** (F): D Rebirth tab (the player picks the next field's twist: `twist:picked`) → `finale:request`
+→ F finale (Roadmap Phase 3: feed, tickle, roar, ore rain, the keepsake card; blocks `'cinematic'`, Skip and
+Esc jump to the card) → F cinematic (≤ 6 s, skippable) → `economy.applyRebirth()` (C resets coins/tools/
+upgrades/depth, snacks, the temple and the overflow, applies the twist pick, `rebirths++`, `fieldNumber++`),
+`world.reset(fieldNumber)`, `rivals.newField()`, `player.teleport(SPAWN_X, SURFACE_Y)` → `rebirth:done` (the
+finale's purse is paid now) → `happytime{rebirth}` the first time. `rebirth:request` still runs the bare cinematic.
 
 **Offline** (main + C + E): at boot, `awayS = clamp(now − lastSeen, 0, economy.offlineCapS())`
 (clock rollback → 0) → `coins = economy.offlineEarnings(awayS)`, `passed = rivals.advanceOffline(awayS)`
@@ -229,7 +238,7 @@ fossils, rooms, certificates `cert.<depth>.title/.body`, grade verdicts `grade.<
 When `environment !== 'crazygames'`, main exposes `window.__dh`:
 `setDepth(m)` (B `player.teleport` + `debug` breaks), `grant(coins)` (C `addCoins('grant')`),
 `triggerEvent(name)` (E `events.trigger`), `spawnFind(id)` (F `museum.grantFind`),
-`fillBackpack()` (C `debugFillBackpack`), plus `ctx`, `loop`, `forceAdErrors(on)`, `advance(s)`, the perf probe, `clearNews()` and `audioMix()` (Roadmap Phase 1: renders every sound alone through the mix chain and checks it against `src/audio/dev/measure.ts` targets; loaded on demand as its own chunk).
+`fillBackpack()` (C `debugFillBackpack`), Roadmap Phase 3's `orders.{list,advanceDays,complete,claim,unlock}`, `lode()`, `eggTokens(n)`, `finale(snacks)`, `twist(id)`, `void(m, lamp)`, `voidPreview(kind)`, `voidFx(name, note)`, plus `ctx`, `loop`, `forceAdErrors(on)`, `advance(s)`, the perf probe, `clearNews()` and `audioMix()` (Roadmap Phase 1: renders every sound alone through the mix chain and checks it against `src/audio/dev/measure.ts` targets; loaded on demand as its own chunk).
 
 ## 11. Shared pure helpers (lead-owned, use them; don't re-implement)
 
@@ -266,4 +275,5 @@ When `environment !== 'crazygames'`, main exposes `window.__dh`:
 `lift-button`, `ride-overlay`, `return-card`, `return-collect`, `return-double`, `cavein-panel`,
 `cavein-ad`, `cavein-pay`, `cavein-letgo`, `event-chip`, `board`, `journal-entry-<findKey>` (with
 `data-found="true|false"`), `toast`, `touch-left`, `touch-right`, `touch-lift`, `touch-float`, `ad-busy`, `hub-inspector` (the hub's Inspector strip).
+Roadmap Phase 3: `hub-orders`, `orders-panel`, `order-claim-<slot>`, `pet-merge-<petId>`, `pet-merge-confirm`, `pet-merge-cancel`, `shop-token-egg-<kind>`, `rebirth-twist-<0|1>`, `rebirth-wake`, `lode-race`, `finale`, `finale-action`, `finale-skip`, `finale-left`, `finale-right`, `finale-card`, `finale-continue`.
 Every rewarded button: `data-ad="<placement>"`; its coin/decline twin: `data-ad-alt="<placement>"`.

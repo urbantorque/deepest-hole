@@ -308,6 +308,7 @@ describe('session shell', () => {
       get cinematic() {
         return running;
       },
+      finale: false,
       skipCinematic() {
         running = false;
         r.gp.unblock('cinematic');

@@ -5,10 +5,14 @@
  * from ctx.events.wendy() (row y = top of her 2-row tunnel, progress t, headX when provided).
  * She sits slightly in front of the cut plane so she reads across rival lanes too (their tunnels
  * are visual only). Exists only while she is passing and near the camera. Zero alloc per frame.
+ * Roadmap Phase 3 (lane G, secondWendy twist): the same model also draws her twin, Wanda, from a
+ * second source (src/events/wendy.ts WendyTwists.sisterView) when Wendy herself is not passing,
+ * plus the twin's tunnel through the rival lanes (src/rivals/render.ts only knows Wendy's), kept
+ * until the next twin pass or a new field.
  */
 import { Color, InstancedMesh, Matrix4, Mesh, Quaternion, Vector3, type Material } from 'three';
 import type { Ctx } from '../core/context';
-import { FIELD_COLS } from '../core/field';
+import { DIG_MAX_X, DIG_MIN_X, FIELD_COLS } from '../core/field';
 import { GeoBuilder, xf } from './geo';
 
 const PI = Math.PI;
@@ -64,10 +68,24 @@ export class Wendy {
   private readonly quat = new Quaternion();
   private readonly scl = new Vector3();
 
+  /** The twin's last tunnel (rival lanes): top row, head x reached, -1 = none. */
+  private twinY = -1;
+  private twinHead = -6;
+  private twinL: Mesh | null = null;
+  private twinR: Mesh | null = null;
+
   constructor(
     private readonly ctx: Ctx,
     private readonly mat: Material | null,
-  ) {}
+    /** Roadmap Phase 3: a second pass to draw when Wendy is not passing (her twin), or null. */
+    private readonly second: (() => { y: number; t: number; durationS: number; headX?: number } | null) | null = null,
+  ) {
+    ctx.bus.on('world:reset', () => {
+      this.twinY = -1;
+      if (this.twinL) this.twinL.visible = false;
+      if (this.twinR) this.twinR.visible = false;
+    });
+  }
 
   /** Build her geometry ahead of her first pass (idle time, QA R1-11). */
   prepare(): void {
@@ -100,6 +118,56 @@ export class Wendy {
     return !!this.head && this.head.visible;
   }
 
+  /** The twin is passing at row y with her head at x: remember her tunnel (a new row = a new tunnel). */
+  private trackTwin(y: number, head: number): void {
+    if (y !== this.twinY) {
+      this.twinY = y;
+      this.twinHead = -6;
+    }
+    if (head > this.twinHead) this.twinHead = head;
+  }
+
+  /** The twin's tunnel through the rival lanes left and right of your diggable area. */
+  private drawTwinTunnel(): void {
+    if (this.twinY < 0 || !this.mat) {
+      return;
+    }
+    if (!this.twinL) {
+      const geo = new GeoBuilder().box(1, 1, 0.02, xf(0, 0, 0), TUNNEL_COLOR).build();
+      this.twinL = new Mesh(geo, this.mat);
+      this.twinR = new Mesh(geo, this.mat);
+      this.twinL.name = 'wanda-tunnel';
+      this.twinR.name = 'wanda-tunnel';
+      this.ctx.render.scene.add(this.twinL, this.twinR);
+    }
+    const L = this.twinL;
+    const R = this.twinR as Mesh;
+    const rows = this.ctx.balance.events.wendyTunnelRows;
+    const top = -this.twinY;
+    const cy = top - rows * 0.5;
+    let camY = cy;
+    try {
+      camY = this.ctx.render.camera.position.y;
+    } catch {
+      camY = cy;
+    }
+    const near = Math.abs(camY - cy) < 40;
+    const head = this.twinHead;
+    const l1 = Math.min(DIG_MIN_X, Math.max(0, head));
+    L.visible = near && l1 > 0;
+    if (L.visible) {
+      L.position.set(l1 * 0.5, cy, TUNNEL_Z);
+      L.scale.set(l1, rows, 1);
+    }
+    const r0 = DIG_MAX_X + 1;
+    const r1 = Math.min(FIELD_COLS, head);
+    R.visible = near && r1 > r0;
+    if (R.visible) {
+      R.position.set((r0 + r1) * 0.5, cy, TUNNEL_Z);
+      R.scale.set(r1 - r0, rows, 1);
+    }
+  }
+
   update(dt: number): void {
     const ctx = this.ctx;
     let w: { y: number; t: number; durationS: number; headX?: number } | null = null;
@@ -108,6 +176,11 @@ export class Wendy {
     } catch {
       w = null;
     }
+    if (!w && this.second) {
+      w = this.second();
+      if (w) this.trackTwin(w.y, typeof w.headX === 'number' && Number.isFinite(w.headX) ? w.headX : -6 + w.t * (FIELD_COLS + 12));
+    }
+    this.drawTwinTunnel();
     let show = false;
     let wy = 0;
     if (w) {
@@ -156,3 +229,6 @@ export class Wendy {
 }
 
 const AXIS_Z = new Vector3(0, 0, 1);
+/** Rival-lane tunnel boxes: src/rivals/render.ts's colour and depth, just behind its boxes. */
+const TUNNEL_COLOR = 0x150f0b;
+const TUNNEL_Z = 0.511;

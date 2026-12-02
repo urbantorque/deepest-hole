@@ -20,13 +20,16 @@ import type { Ctx } from './context';
 import type { SaveApi } from './contracts';
 import { RowMask } from './dug';
 import { DIG_MAX_X, DIG_MIN_X, SPAWN_X, SURFACE_Y } from './field';
-import { EGG_KINDS, LAYER_COUNT, UPGRADE_KINDS, type PetRarity, type RarityId } from './ids';
+import { EGG_KINDS, LAYER_COUNT, TWIST_IDS, UPGRADE_KINDS, type PetRarity, type RarityId, type TwistId } from './ids';
 import {
   FIND_COUNT,
   FOSSIL_PIECES,
   FOSSIL_SET_COUNT,
+  KEEPSAKE_COUNT,
+  ORDER_SLOTS,
   ROOM_IDS,
   SAVE_VERSION,
+  STAMP_COUNT,
   createInitialState,
   type EggInstance,
   type GameState,
@@ -124,6 +127,17 @@ const r2 = (v: number): number => Math.round(v * 100) / 100;
 // =====================================================================================
 
 /** GameState -> JSON string (RowMasks RLE-encoded, bitsets packed). Pure. */
+/** Work Orders as [day, week, then per slot: def, target, progress, claimed 0/1]. */
+function ordersOut(s: GameState): number[] {
+  const out = [s.orders.day, s.orders.week];
+  for (const o of s.orders.slots) out.push(o.def, o.target, Math.round(o.progress * 100) / 100, o.claimed ? 1 : 0);
+  return out;
+}
+
+function twistOf(v: unknown): TwistId {
+  return typeof v === 'string' && (TWIST_IDS as readonly string[]).includes(v) ? (v as TwistId) : 'none';
+}
+
 export function serializeState(state: GameState): string {
   const s = state;
   const pets: number[] = [];
@@ -185,6 +199,16 @@ export function serializeState(state: GameState): string {
     lastSeen: s.lastSeen,
     trip: [s.trip.startDepth, s.trip.maxDepth, s.trip.oreValue, s.trip.finds, s.trip.reviveOffered ? 1 : 0, s.trip.rewardedWatched ? 1 : 0],
     stats: { ...s.stats },
+    // Roadmap Phase 3 (older saves read the defaults).
+    orders: ordersOut(s),
+    eggTokens: s.eggTokens,
+    tokenEggs: s.tokenEggs.slice(),
+    stamps: encodeBits(s.stamps),
+    snacks: s.snacks,
+    twist: s.twist,
+    twistPick: s.twistPick,
+    keepsakes: encodeBits(s.keepsakes),
+    templeSolved: s.templeSolved,
   };
   return JSON.stringify(out);
 }
@@ -434,8 +458,37 @@ function readCurrent(raw: Raw, nowMs: number): GameState | null {
       oreMined: int(st.oreMined, 0, 0),
       caveIns: int(st.caveIns, 0, 0),
       rumblesEscaped: int(st.rumblesEscaped, 0, 0),
+      ordersClaimed: int(st.ordersClaimed, 0, 0),
+      merges: int(st.merges, 0, 0),
+      lodesWon: int(st.lodesWon, 0, 0),
+      finales: int(st.finales, 0, 0),
     };
   }
+
+  // Roadmap Phase 3.
+  const ord = numArr(raw.orders);
+  if (ord && ord.length >= 2) {
+    s.orders.day = int(ord[0], 0, 0, 99_999_999);
+    s.orders.week = int(ord[1], 0, 0, 99_999_999);
+    for (let i = 0; i < ORDER_SLOTS; i++) {
+      const o = 2 + i * 4;
+      if (o + 3 >= ord.length) break;
+      const slot = s.orders.slots[i];
+      slot.def = int(ord[o], -1, -1, STAMP_COUNT - 1);
+      slot.target = int(ord[o + 1], 0, 0, 1e12);
+      slot.progress = num(ord[o + 2], 0, 0, 1e300);
+      slot.claimed = ord[o + 3] === 1;
+    }
+  }
+  s.eggTokens = int(raw.eggTokens, 0, 0, 1e6);
+  const te = numArr(raw.tokenEggs) ?? [];
+  for (let i = 0; i < s.tokenEggs.length; i++) s.tokenEggs[i] = int(te[i], 0, 0, 1e6);
+  s.stamps = decodeBits(raw.stamps, STAMP_COUNT);
+  s.snacks = int(raw.snacks, 0, 0, 1e6);
+  s.twist = twistOf(raw.twist);
+  s.twistPick = twistOf(raw.twistPick);
+  s.keepsakes = decodeBits(raw.keepsakes, KEEPSAKE_COUNT);
+  s.templeSolved = bool(raw.templeSolved, false);
   return s;
 }
 

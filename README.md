@@ -3,7 +3,8 @@
 A browser dig simulator for CrazyGames. Eight crews dig side by side into the same field, seen in cutaway like
 an ant farm. Hold to dig, fill your backpack, ride the lift up, sell, upgrade, go deeper. A tiny deadpan
 bureaucrat called the Hole Inspector grades your hole from a clipboard, and something enormous is snoring at
-1,000 metres. His name is Gerald.
+1,000 metres. His name is Gerald. Wake him (feed him, tickle him, survive the roar) and you start a new field
+with a twist of your choosing. The Inspector also hands out daily Work Orders.
 
 Built with Vite + TypeScript (strict) + three.js. No other runtime dependencies, no audio files (every sound is
 synthesised with WebAudio), no textures.
@@ -56,7 +57,7 @@ Debug hooks (only when the SDK environment is not `crazygames`): `window.__dh.se
 |---|---|
 | `npm run typecheck` | `tsc --noEmit`, strict |
 | `npm test` | Vitest unit tests (`vitest run`) |
-| `npm run sim` | Pacing sim on the real world generator: a greedy player against every SPEC §4 target, plus hold-Space, sidestep (one column right, two right, one left after the first sell) and early-step players (one column right or left at 2 m, before the first sell) against the loop targets; prints every milestone table (three more profiles are printed for information). `node tools/run-ts.mjs tools/sim.ts --seeds 1,2,3` sweeps seeds |
+| `npm run sim` | Pacing sim on the real world generator: a greedy player against every SPEC §4 target, plus hold-Space, sidestep (one column right, two right, one left after the first sell) and early-step players (one column right or left at 2 m, before the first sell) against the loop targets, and every checked profile against the Roadmap Phase 3 cadence (something new past 375 m at least every 11 min); prints every milestone table (three more profiles are printed for information). `node tools/run-ts.mjs tools/sim.ts --seeds 1,2,3` sweeps seeds |
 | `npm run build` | Production build to `dist/` |
 | `npm run size` | Fails if `dist/` is over 3 MB or 30 files |
 | `npm run e2e` | Playwright (headless Chromium) against `vite preview` on port 4791, which Playwright starts and stops itself: `e2e/game.spec.ts` (FTUE, hold-Space loop, offline, layers, sizes, touch, capture, perf probe) and `e2e/ads.spec.ts` (Basic Launch, ride Skip, ad blocker, blocking return card); writes `screenshots/`. About 8–9 minutes |

@@ -88,7 +88,7 @@ import { emptyCell, type CellInfo, type EconomyApi, type MechanicsApi, type Pets
 import type { Ctx } from '../src/core/context';
 import { EventBus } from '../src/core/events';
 import { DIG_MAX_X, DIG_MIN_X, PLAYER_X0, PLAYER_X1, SPAWN_X, SURFACE_Y, depthOfRow, layerOfRow } from '../src/core/field';
-import { EVENT_KINDS, LAYER, RARITY, SPECIAL, type BreakCause, type EggKind, type EventKind, type LayerId, type RarityId, type UpgradeKind } from '../src/core/ids';
+import { EVENT_KINDS, LAYER, LAYER_KEYS, RARITY, SPECIAL, type BreakCause, type EggKind, type EventKind, type LayerId, type RarityId, type UpgradeKind } from '../src/core/ids';
 import { Rng, hash01, hash4 } from '../src/core/rng';
 import { createInitialState, newTrip } from '../src/core/state';
 import { TestClock } from '../src/core/time';
@@ -103,6 +103,8 @@ import { BUYABLE_EGGS } from '../src/pets/eggs';
 import { createPets } from '../src/pets/pets';
 import { SPECIES } from '../src/pets/species';
 import { collectRoomLoot } from '../src/world/roomLoot';
+import { isLodeSlot } from '../src/events/schedule';
+import { solveTemple, templeLayout } from '../src/mechanics/temple';
 import { createWorld } from '../src/world/world';
 
 // =====================================================================================
@@ -136,6 +138,15 @@ const WATCH_DEPTHS: readonly number[] = [...new Set([75, 175, 375, 1000, ...BUYA
  * control time but stretch the first-hour purchase gaps). Before Phase 2 every profile sat near 44%.
  */
 const CONTROL_MIN_PCT = 60;
+
+/**
+ * Roadmap Phase 3 "done when": past 375 m, something new (a goal or a set piece, see Sim.moments)
+ * at least every 10 minutes, until the run ends (Gerald plus the Void minutes). Checked at 11: the
+ * late game's heartbeat is a Mother Lode race every other 5-minute slot, which lands up to a minute
+ * late when the miner is on the lawn as its slot opens (p2.lode.spawnWindowS). Over 12 seeds x 7
+ * checked profiles the longest gap is at most 10:49 (DECISIONS "Roadmap Phase 3").
+ */
+const CADENCE_MAX_S = 11 * 60;
 
 /** Rows that are deadlines only for the non-greedy profiles (see targetsFor). */
 const DIVER_DEADLINE_KEYS = [...DEPTH_KEYS, 'firstEgg'];
@@ -384,6 +395,7 @@ class Sim {
       isActive: (k: EventKind) => sim.eventLive(k),
       trigger() {},
       wendy: () => null,
+      lode: () => null,
     };
     const ctx = {
       state: createInitialState(this.clock.now()),
@@ -417,10 +429,17 @@ class Sim {
       this.onBroken(c);
     });
     this.bus.on('ore:pulled', (p) => (this.oreBy[p.cause] = (this.oreBy[p.cause] ?? 0) + 1));
+    // Roadmap Phase 3 cadence: a pet of a species never owned before is a new thing (the hatch reveal).
+    this.bus.on('pet:hatched', (p) => {
+      if (this.speciesSeen.has(p.species)) return;
+      this.speciesSeen.add(p.species);
+      this.moment('new pet species');
+    });
     // Lane F marks the room in the game; the sim spends the discovery moment.
     this.bus.on('room:discovered', (r) => {
       if (this.state.rooms[r.roomId]) return;
       this.state.rooms[r.roomId] = true;
+      this.moment(`room ${ROOM_DEFS[r.roomId]?.key ?? r.roomId}`);
       this.elapse(POLICY.roomS, 'surface');
     });
   }
@@ -446,13 +465,69 @@ class Sim {
       }
     }
     collectRoomLoot(this.world, x, y, this.lootCell);
+    // Roadmap Phase 3: a profile that enters the Crystal Temple stops to ring its four chimes low
+    // to high (lane P's estimate for a first-time player, p2.temple.simSolveS), then the sealed
+    // chest breaks and this sim's Chest branch pays it like the Museum; the Crystal Egg hatches at
+    // the surface like a fossil egg.
+    // The pure hold-Space column players (they mirror the e2e bot) never dig sideways, so they
+    // cannot reach the wall chimes: they pass the temple unsolved.
+    if (!this.state.templeSolved && !this.profile.startsWith('column')) {
+      const t = templeLayout(this.world.seed);
+      if (t && x >= t.x0 && x < t.x0 + t.w && y >= t.y0 && y < t.y0 + t.h) {
+        this.elapse(BALANCE.p2.temple.simSolveS, 'dig');
+        if (solveTemple(this.world, this.state, this.bus)) this.moment('temple solved');
+      }
+    }
   }
+
+  /**
+   * Roadmap Phase 3 Mother Lode (src/events/events.ts, lane P): once the player qualifies
+   * (p2.lode.minPlayS of play, p2.lode.minDepthM deep), 1 slot in 4 is a race. The sim races at the
+   * first descent step inside the live window: the geode sits in the outer wall column on the
+   * nemesis's side, mid-way down p2.lode.rowsBelow; the player digs across to it (the geode has
+   * p2.lode.hpMult x HP), walks back and is paid one Mythic ore of the layer (x p2.lode.valueMult),
+   * the game's payout. The real race lasts the same path x paceMult + slackS, so a player who goes
+   * straight for it wins; the sim always does. Rows down to the geode are dug anyway.
+   */
+  lodeOn(): boolean {
+    const L = this.b.p2.lode;
+    return this.t >= L.minPlayS && this.state.fieldMaxDepth >= L.minDepthM;
+  }
+  lodeRaced = new Set<number>();
+  speciesSeen = new Set<number>();
+  maybeLode(): void {
+    const slot = this.slotOf(this.t);
+    const slotS = this.b.events.slotMs / 1000;
+    const into = (this.t + this.eventOffsetS) % slotS;
+    if (this.player.y < 0 || this.lodeRaced.has(slot) || this.eventKind(slot) !== 'motherLode' || into >= this.b.p2.lode.spawnWindowS) return;
+    this.lodeRaced.add(slot);
+    const L = this.b.p2.lode;
+    const px = this.player.x;
+    const gy = Math.min(WORLD_ROWS - 2, this.player.y + Math.round((L.rowsBelow[0] + L.rowsBelow[1]) / 2));
+    const gx = DIG_MAX_X;
+    let s = 0;
+    for (let x = px + 1; x <= gx; x++) {
+      if (!this.world.isSolid(x, gy)) continue;
+      const hp = this.world.hpAt(x, gy) * (x === gx ? L.hpMult : 1) * this.eco.gateMult(layerOfRow(gy));
+      s += Math.max(this.b.dig.minBreakS, hp / (this.eco.digPower() * this.speedMult()));
+    }
+    this.elapse(s, 'dig');
+    this.elapse((2 * Math.max(0, gx - px)) / this.b.movement.walkCellsPerS, 'move');
+    const coins = Math.max(1, Math.round(this.eco.oreValue(RARITY.Mythic, layerOfRow(gy), 0, false) * L.valueMult));
+    this.eco.addCoins(coins, 'lode', gx, gy);
+    this.state.stats.lodesWon++;
+    this.lodes++;
+    this.moment('mother lode');
+  }
+  lodes = 0;
 
   // ---- events (global clock, SPEC §9: 5-min slots, first 90 s live, rotating) -------------
   slotOf(t: number): number {
     return Math.floor((t + this.eventOffsetS) / (this.b.events.slotMs / 1000));
   }
   eventKind(slot: number): EventKind {
+    // Roadmap Phase 3: a qualified player's Mother Lode slots replace that slot's usual event.
+    if (this.lodeOn() && isLodeSlot(slot)) return 'motherLode';
     return EVENT_KINDS[slot % EVENT_KINDS.length];
   }
   eventLive(k: EventKind): boolean {
@@ -564,6 +639,7 @@ class Sim {
         this.slowed = false;
         break;
       case SPECIAL.FossilPiece:
+        if (c.fossilSet >= 0 && c.fossilPiece >= 0 && !this.state.fossils[c.fossilSet][c.fossilPiece]) this.moment('fossil piece');
         if (c.fossilSet >= 0 && c.fossilPiece >= 0) this.state.fossils[c.fossilSet][c.fossilPiece] = true;
         if (c.roomId >= 0 && !this.roomLoot.has(c.roomId + ':fossil')) this.roomLoot.set(c.roomId + ':fossil', this.t);
         break;
@@ -571,6 +647,7 @@ class Sim {
         if (c.roomId >= 0 && !this.roomLoot.has(c.roomId + ':egg')) this.roomLoot.set(c.roomId + ':egg', this.t);
         break;
       case SPECIAL.Find:
+        this.moment('weird find');
         this.elapse(POLICY.cardS, 'surface');
         break;
       case SPECIAL.Chest: {
@@ -738,9 +815,16 @@ class Sim {
       if (d >= m && !this.depthAt.has(m)) {
         this.depthAt.set(m, this.t);
         this.earnedAtDepth.set(m, s.totalEarned);
+        for (const egg of BUYABLE_EGGS) if (BALANCE.pets.eggs[egg].unlockDepth === m) this.moment(`${egg} egg unlocked`);
+      }
+    for (const m of BALANCE.inspector.certificateDepths)
+      if (d >= m && !s.certificates.includes(m)) {
+        s.certificates.push(m);
+        this.moment(`certificate ${m} m`);
       }
     const L = layerOfRow(Math.max(0, this.player.y));
     if (this.layerEntry[L] === null) {
+      this.moment(`layer ${LAYER_KEYS[L]}`);
       this.layerEntry[L] = this.t;
       this.layerTool[L] = `${BALANCE.tools.tiers[s.tool.tier].id}+${s.tool.level}`;
       this.layerTrip[L] = this.trips;
@@ -751,6 +835,17 @@ class Sim {
   layerTool: string[] = ['shovel+0', '', '', '', '', '', ''];
   layerTrip: number[] = [0, 0, 0, 0, 0, 0, 0];
   layerEarned: number[] = [0, 0, 0, 0, 0, 0, 0];
+
+  /**
+   * Roadmap Phase 3 cadence: new goals and set pieces, in order. "New" means a first: a layer, a
+   * Buried Room, a Weird Find, a fossil piece, a certificate, an egg unlocking, a new tool tier,
+   * a new pet species, a solved temple; plus every Mother Lode race won (a race is a set piece each
+   * time). Other repeats (Gold Rush and the like, upgrades, more pets of a species) are not counted.
+   */
+  moments: { t: number; depth: number; what: string }[] = [];
+  moment(what: string): void {
+    this.moments.push({ t: this.t, depth: this.state.fieldMaxDepth, what });
+  }
 
   /** One trip underground: from the return point until full or rumble. */
   digTrip(stopDepth: number): void {
@@ -785,6 +880,7 @@ class Sim {
       this.rowsFallen += Math.max(0, rows - 1);
       this.elapse(rows / fall, 'move');
       this.noteDepth();
+      this.maybeLode();
     }
   }
 
@@ -1072,7 +1168,9 @@ class Sim {
         if (this.firstEgg === null) this.firstEgg = this.t;
         this.elapse(POLICY.hatchS, 'surface');
       } else {
+        const tierBefore = s.tool.tier;
         if (!this.eco.buy(bestAff.kind as 'tool' | UpgradeKind)) break;
+        if (s.tool.tier > tierBefore) this.moment(`tool ${BALANCE.tools.tiers[s.tool.tier].id}`);
         if (this.firstUpgrade === null) this.firstUpgrade = this.t;
         this.elapse(POLICY.purchaseS, 'surface');
       }
@@ -1217,7 +1315,8 @@ export function runSim(opts: SimOptions = {}): SimResult {
     const def = ROOM_DEFS[room.roomId];
     if (!def) continue;
     const kinds: string[] = [];
-    if (def.template.some((r) => r.includes('C'))) kinds.push('chest');
+    // Roadmap Phase 3: 'S' is the Crystal Temple's sealed chest (opened by the chimes).
+    if (def.template.some((r) => r.includes('C') || r.includes('S'))) kinds.push('chest');
     if (def.template.some((r) => r.includes('E'))) kinds.push('egg');
     if (def.fossil && def.template.some((r) => r.includes('F'))) kinds.push('fossil');
     const passed = s0FieldDepth(sim) >= room.y0 + room.h + 1;
@@ -1253,6 +1352,16 @@ export function runSim(opts: SimOptions = {}): SimResult {
     const floor = CONTROL_MIN_PCT;
     rows.push({ key: 'control', label: 'Control time (share of play)', t: pct, min: floor, max: 100, pass: pct >= floor, valueText: pct.toFixed(1) + '%', targetText: '≥ ' + floor + '%' });
   }
+  // Roadmap Phase 3: the longest stretch past 375 m without a new goal or set piece.
+  const cadence = cadenceOf(sim);
+  rows.push({
+    key: 'cadence',
+    label: 'Longest gap without something new, past 375 m',
+    t: cadence.gap,
+    min: 0,
+    max: CADENCE_MAX_S,
+    pass: cadence.gap === null || cadence.gap <= CADENCE_MAX_S,
+  });
   const ok = !sim.aborted && rows.every((r) => r.pass);
 
   const lines: string[] = [];
@@ -1265,7 +1374,7 @@ export function runSim(opts: SimOptions = {}): SimResult {
   lines.push('');
   const sells3 = sim.sellTimes.filter((t) => t <= 180).length;
   const sells10 = sim.sellTimes.filter((t) => t <= 600).length;
-  lines.push(`Sells by 3:00: ${sells3} · by 10:00: ${sells10}.`);
+  lines.push(`Sells by 3:00: ${sells3} · by 10:00: ${sells10}. Mother Lode races won: ${sim.lodes}.`);
   // QA R1-30: Void-era prices against what this run earns per minute in the Void.
   const v0 = sim.depthAt.get(1000);
   if (v0 !== undefined && sim.t > v0 + 60) {
@@ -1279,7 +1388,12 @@ export function runSim(opts: SimOptions = {}): SimResult {
   }
   const s = sim.state;
   const names = ['Topsoil', 'Clay', 'Stone', 'Basalt', 'Crystal', 'Magma', 'Void'];
-  lines.push(`Longest purchase gap in the first hour starts at ${fmt(maxGapAt)}.`, '');
+  lines.push(`Longest purchase gap in the first hour starts at ${fmt(maxGapAt)}.`);
+  if (cadence.gap !== null) {
+    const past = sim.moments.filter((m) => m.t > (sim.depthAt.get(375) ?? Infinity));
+    lines.push(`Longest gap past 375 m starts at ${fmt(cadence.at)}. New things past 375 m (${past.length}): ${past.map((m) => `${fmt(m.t)} ${m.what}`).join(', ')}.`);
+  }
+  lines.push('');
   lines.push('| Layer | Entered | Time in layer | Trips | Tool at entry | Earned in layer |');
   lines.push('|---|---|---|---|---|---|');
   for (let i = 0; i < names.length; i++) {
@@ -1318,6 +1432,28 @@ export function runSim(opts: SimOptions = {}): SimResult {
     sidestepAt: sim.sidestepAt,
     firstSellAt: sim.firstSell,
   };
+}
+
+/** Longest stretch (s) from reaching 375 m to the end of the run without a new moment, and where it starts. */
+function cadenceOf(sim: Sim): { gap: number | null; at: number } {
+  const t0 = sim.depthAt.get(375);
+  if (t0 === undefined) return { gap: null, at: 0 };
+  let prev = t0;
+  let gap = 0;
+  let at = t0;
+  for (const m of sim.moments) {
+    if (m.t <= t0) continue;
+    if (m.t - prev > gap) {
+      gap = m.t - prev;
+      at = prev;
+    }
+    prev = m.t;
+  }
+  if (sim.t - prev > gap) {
+    gap = sim.t - prev;
+    at = prev;
+  }
+  return { gap, at };
 }
 
 /** Deepest row the run reached (fieldMaxDepth is in metres = row + 1). */
