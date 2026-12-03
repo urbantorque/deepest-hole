@@ -12,16 +12,21 @@
  *    rarity and stars, pets.mergePartners) offers Merge, which opens an inline confirm on its card
  *    that names what is used up (and whether an equip slot empties) before pets.merge runs.
  * Lists rebuild only when their contents change (signature check), never per frame.
+ * Roadmap Phase 4 (lane S): the egg pedestal comes first while no egg waits to hatch (the egg
+ * you can afford is on screen in the short sheet at 800x450); eggs waiting come first otherwise.
+ * Pets show as portraits (ui/portrait.ts petPortrait; lane H renders
+ * them from the 3D models), rebuilt once more when 'portraits:ready' says the renders exist.
  */
 import type { EggKind } from '../../core/ids';
 import { SPECIES } from '../../pets/species';
 import { RARITY_KEYS } from '../../core/ids';
 import { TextSlot, Vis, add, button, clear, h, icon, testid } from '../dom';
-import { ICON_STAR, eggIcon, petIcon } from '../icons';
+import { ICON_STAR, eggIcon } from '../icons';
 import { t } from '../i18n';
 import { groupInt } from '../logic/core';
 import type { Kit } from '../kit';
 import type { HubTab } from '../hub';
+import { petPortrait } from '../portrait';
 import { CostButton } from './shopTabs';
 
 const SHOP_EGGS: readonly Exclude<EggKind, 'fossil'>[] = ['dirt', 'stone', 'crystal', 'void'];
@@ -46,6 +51,8 @@ export class EggsTab implements HubTab {
   private readonly shop: { kind: Exclude<EggKind, 'fossil'>; btn: CostButton; token: Vis }[] = [];
   private readonly owned: HTMLElement;
   private readonly ownedHead: TextSlot;
+  /** The "eggs waiting" section (placed after the pedestal while it is empty). */
+  private readonly ownedSec: HTMLElement;
   private sig = '';
   /** Roadmap Phase 3: the egg token line (shown while you hold tokens). */
   private readonly tokensVis: Vis;
@@ -53,7 +60,7 @@ export class EggsTab implements HubTab {
 
   constructor(private readonly kit: Kit) {
     const doc = kit.doc;
-    this.root = h(doc, 'div');
+    this.root = h(doc, 'div', 'dh-eggs');
     const s1 = h(doc, 'div', 'dh-section');
     s1.appendChild(h(doc, 'div', 'dh-h2', t('eggs.shop')));
     const tokens = h(doc, 'div', 'dh-tokens');
@@ -89,6 +96,7 @@ export class EggsTab implements HubTab {
     this.owned = h(doc, 'div', 'dh-grid');
     add(s2, head, this.owned);
     add(this.root, s2, s1);
+    this.ownedSec = s2;
     this.ownedHead = new TextSlot(head);
   }
 
@@ -165,6 +173,7 @@ export class EggsTab implements HubTab {
     if (sig !== this.sig) {
       this.sig = sig;
       this.ownedHead.set(t('eggs.owned') + (eggs.length ? ' (' + eggs.length + ')' : ''));
+      this.ownedSec.style.setProperty('order', eggs.length > 0 ? '0' : '1');
       this.rebuildOwned();
     }
   }
@@ -200,6 +209,10 @@ export class PetsTab implements HubTab {
     this.slotsHead = new TextSlot(head1);
     this.listHead = new TextSlot(head2);
     this.emptyVis = new Vis(empty);
+    // The rendered portraits arrived: the next refresh rebuilds the list with them.
+    kit.ctx.bus.on('portraits:ready', () => {
+      this.sig = '';
+    });
   }
 
   private equip(petId: number): void {
@@ -278,7 +291,7 @@ export class PetsTab implements HubTab {
       if (pet) {
         used++;
         const sp = SPECIES[pet.species] ?? SPECIES[0];
-        el.appendChild(icon(doc, petIcon(sp.shape, sp.color)));
+        el.appendChild(petPortrait(this.kit, pet.species));
         const stars = pet.stars | 0;
         if (stars > 0) el.appendChild(starRow(doc, stars, 'dh-stars dh-slot__stars'));
         el.setAttribute('aria-label', t('pets.unequip') + ': ' + t('pet.' + sp.key) + (stars > 0 ? ', ' + t('pets.stars', { n: stars }) : ''));
@@ -304,8 +317,8 @@ export class PetsTab implements HubTab {
       const r = Math.max(0, Math.min(4, pet.rarity));
       const stars = pet.stars | 0;
       const tile = h(doc, 'div', 'dh-tile dh-pet dh-r' + r);
-      const ic = h(doc, 'div', 'dh-tile__icon');
-      ic.appendChild(icon(doc, petIcon(sp.shape, sp.color)));
+      const ic = h(doc, 'div', 'dh-tile__icon dh-tile__pic');
+      ic.appendChild(petPortrait(this.kit, pet.species));
       const name = h(doc, 'div', 'dh-tile__name', t('pet.' + sp.key));
       if (stars > 0) name.appendChild(starRow(doc, stars, 'dh-stars'));
       name.appendChild(h(doc, 'small', 'dh-rar', t('rarity.' + RARITY_KEYS[r])));

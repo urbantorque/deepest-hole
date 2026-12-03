@@ -117,6 +117,11 @@ function allEvents(ctx: Ctx): [string, () => void][] {
     ['purchase', () => b.emit('purchase', { item: 'tool', level: 1, cost: 6 })],
     ['hatch:start', () => b.emit('hatch:start', { eggId: 1, kind: 'dirt' })],
     ['pet:hatched', () => b.emit('pet:hatched', { petId: 1, species: 0, rarity: 4 })],
+    // Roadmap Phase 4 (lane H): the hatch sounds follow the overlay's timeline, not the raw hatch events.
+    ['hatch:stage egg', () => b.emit('hatch:stage', { phase: 'egg', kind: 'dirt', species: 0, rarity: 4, step: -1, stage: true })],
+    ['hatch:stage step', () => b.emit('hatch:stage', { phase: 'step', kind: 'dirt', species: 0, rarity: 4, step: 3, stage: true })],
+    ['hatch:stage crack', () => b.emit('hatch:stage', { phase: 'crack', kind: 'dirt', species: 0, rarity: 4, step: 4, stage: true })],
+    ['hatch:reveal', () => b.emit('hatch:reveal', { species: 0, rarity: 4 })],
     ['egg:found', () => b.emit('egg:found', { x: 25, y: 70, kind: 'fossil' })],
     ['rumble:start', () => b.emit('rumble:start', { warnS: 3 })],
     ['rumble:escaped', () => b.emit('rumble:escaped', {})],
@@ -166,8 +171,10 @@ function allEvents(ctx: Ctx): [string, () => void][] {
 /**
  * Events that intentionally make no new sound of their own. The Worm Migration sting plays with
  * her banner on 'wendy:start', when her pass really starts, not at the slot start (QA R3-05).
+ * Roadmap Phase 4 (lane H): a hatch sounds on the overlay's 'hatch:stage' / 'hatch:reveal' instead of
+ * 'hatch:start' / 'pet:hatched' (CUT_CORNERS #8: the fanfare used to play at a fixed time).
  */
-const SILENT = new Set<string>(['event:start wormMigration']);
+const SILENT = new Set<string>(['event:start wormMigration', 'hatch:start', 'pet:hatched']);
 
 describe('Lane D audio: no AudioContext (Node, old browsers)', () => {
   it('never throws, with default options and no window/document', () => {

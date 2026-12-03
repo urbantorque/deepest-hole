@@ -97,6 +97,11 @@ function addEggPedestal(b: GeoBuilder): void {
   b.add(new CylinderGeometry(0.5, 0.58, 0.3, 8), xform(x, 0.15, z), 0x9aa0a8);
   b.add(new CylinderGeometry(0.32, 0.36, 0.5, 8), xform(x, 0.55, z), 0xb4bac2);
   b.add(new CylinderGeometry(0.48, 0.44, 0.12, 8), xform(x, 0.86, z), 0x9aa0a8);
+}
+
+/** The egg resting on the pedestal: added last to the scenery, so a draw range can leave it out (lane H). */
+function addPedestalEgg(b: GeoBuilder): void {
+  const { x, z } = SURFACE_LAYOUT.eggPedestal;
   b.add(new SphereGeometry(0.28, 10, 8), xform(x, 1.26, z, 0, 0, 0.1, 1, 1.3, 1), 0xfff1d0, 0.1);
   const spots = [
     [-0.12, 1.34, 0.2],
@@ -114,6 +119,9 @@ export class Surface {
   private towers: Mesh;
   private readonly clouds: Mesh;
   private readonly lit: Material;
+  /** First vertex of the pedestal's egg in the scenery geometry (lane H). */
+  private readonly eggFrom: number;
+  private eggShown = true;
 
   constructor(lit: Material) {
     this.lit = lit;
@@ -153,6 +161,10 @@ export class Surface {
     addSellStand(b);
     addShopHut(b);
     addEggPedestal(b);
+    // Roadmap Phase 4 (lane H): the pedestal's egg is the scenery's last vertices; setPedestalEgg()
+    // leaves it out while the 3D hatch stage puts its own egg there (no extra draw call).
+    this.eggFrom = b.vertexCount;
+    addPedestalEgg(b);
     this.scenery = new Mesh(b.build(), lit);
     this.scenery.frustumCulled = false;
 
@@ -204,6 +216,13 @@ export class Surface {
     this.group.visible = visible;
     if (!visible) return;
     this.clouds.position.x = Math.sin(realTime * 0.025) * 7;
+  }
+
+  /** Roadmap Phase 4 (lane H): show or leave out the egg on the pedestal (the hatch stage replaces it). */
+  setPedestalEgg(on: boolean): void {
+    if (on === this.eggShown) return;
+    this.eggShown = on;
+    this.scenery.geometry.setDrawRange(0, on ? Infinity : this.eggFrom);
   }
 
   get material(): Material {

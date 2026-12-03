@@ -43,6 +43,7 @@ import { Particles, type AmbientKind } from './particles';
 import { Surface } from './surface';
 import { createVoidDebug, type VoidDebugApi, type VoidDebugTarget } from './voiddebug';
 import { BEACON_QUADS, CellFx, LodeBeacon, VoidDebris } from './voidfx';
+import { Showcase } from './showcase'; // [P4-H setup] the hatch stage and the model portraits
 
 const EMPTY: readonly never[] = [];
 const SKY_CLEAR = new Color(0xd8f1ff);
@@ -204,6 +205,16 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
   // Roadmap Phase 3 (lane V): Void debris and the Mother Lode beacon draw in the particle meshes'
   // reserved extras capacity (no extra draw calls); chime and geode effects use the pool.
   const voidDebris = new VoidDebris(VA.debris.rocks, VA.debris.motes, VA.debris.fadeS);
+  // ---- Roadmap Phase 4: each lane sets up below its own marker (Edit only) ----
+  // [P4-H setup]
+  // Lane H: the 3D hatch reveal on the egg pedestal (driven by the hatch overlay's events; its light
+  // joins the particle extras on the first frame) and the pet / find portraits (baked in idle time).
+  const showcase = new Showcase(ctx, rig, propsMat, uniforms);
+  scene.add(showcase.group);
+  // [P4-F setup]
+  // Lane F: each find's model geometry is built once, in idle time, when its chunk loads (the
+  // finds draw in contents.group on the gems' material). `jobs` is created below; this runs later.
+  contents.finds.idle = (job: () => void): void => jobs.add(job);
   const lodeBeacon = new LodeBeacon(VA.lode.pulseS, VA.lode.urgentPulseS, VA.lode.sparkleS);
   const particles = new Particles(B.perf.maxParticles, voidDebris.rocks, voidDebris.motes + BEACON_QUADS);
   particles.extras = [voidDebris, lodeBeacon];
@@ -320,6 +331,7 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
   /** prefers-reduced-motion: no debris, no twinkle or drifting shimmer, a steady beacon, no fx shake. */
   function setReducedMotion(on: boolean): void {
     uniforms.uMotion.value = on ? 0 : 1;
+    insetSnap = on;
     voidDebris.enabled = !on;
     lodeBeacon.calm = on;
     cellFx.calm = on;
@@ -393,8 +405,29 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     uniforms.uLightStr.value[i] = str;
   }
 
+  // ---- Roadmap Phase 4 (lead): view inset for a UI sheet over the right edge ------------------
+  let insetTarget = 0;
+  let insetNow = 0;
+  /** The inset (px) last applied to the camera; -1 forces a re-apply (resize). */
+  let insetApplied = -1;
+  /** prefers-reduced-motion: the inset snaps instead of easing (lane S request). */
+  let insetSnap = false;
+  function updateViewInset(dt: number): void {
+    const k = insetSnap ? 1 : 1 - Math.exp(-dt * 9);
+    insetNow += (insetTarget - insetNow) * k;
+    if (Math.abs(insetTarget - insetNow) < 0.5) insetNow = insetTarget;
+    const px = Math.round(insetNow);
+    if (px === insetApplied) return;
+    insetApplied = px;
+    const cam = rig.camera;
+    // Half the inset: the uncovered part's centre sits px / 2 left of the screen's centre.
+    if (px <= 0) cam.clearViewOffset();
+    else cam.setViewOffset(cssW, cssH, px / 2, 0, cssW, cssH);
+  }
+
   function applySize(): void {
     resizePending = false;
+    insetApplied = -1;
     if (canvasEl) {
       const w = canvasEl.clientWidth || (typeof innerWidth === 'number' ? innerWidth : 1280);
       const h = canvasEl.clientHeight || (typeof innerHeight === 'number' ? innerHeight : 720);
@@ -814,6 +847,15 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     }
     updateWendyFocus();
     rig.update(camIn);
+    updateViewInset(dt);
+    // [P4-H frame]
+    // Lane H: hatch stage animation and camera hold (applies from the next rig update), the
+    // pedestal's own egg, and the portraits' start. A few dozen number writes; zero alloc.
+    showcase.frame(dt, gl, warmed, particles, surface, uniforms.uMotion.value < 0.5 || capture);
+    // [P4-F frame]
+    // Lane F: finds on screen get a model mesh from the pool (the rest none), and their peek (static
+    // with reduced motion and in the hero shot). A few comparisons and a matrix per find; zero alloc.
+    contents.finds.update(realTime, rig.tx, rig.ty, rig.viewCols * 0.5, rig.viewRows * 0.5, uniforms.uMotion.value > 0.5 && !capture, capture ? null : p.digTarget);
     const centerRow = rig.centerRow;
     const surfaceVisible = centerRow - rig.viewRows * 0.5 < 7;
 
@@ -1046,6 +1088,18 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
       if (fx.heat !== undefined) fxHeat = fx.heat;
       if (fx.rumble !== undefined) fxRumble = fx.rumble;
       if (fx.tint !== undefined) fxTint = fx.tint;
+    },
+
+    setViewInset(right: number): void {
+      insetTarget = right > 0 && Number.isFinite(right) ? right : 0;
+    },
+
+    // Roadmap Phase 4 (lane H): portraits rendered from the models in idle time (showcase.ts).
+    petPortrait(species: number): string | null {
+      return showcase.petPortrait(species);
+    },
+    findPortrait(findId: number): string | null {
+      return showcase.findPortrait(findId);
     },
 
     setCaptureMode(on: boolean): void {

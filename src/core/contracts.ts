@@ -161,6 +161,19 @@ export interface RenderApi {
   /** Heat shimmer 0..1, red rumble vignette 0..1, event tint. */
   setScreenFx(fx: { heat?: number; rumble?: number; tint?: 'none' | 'gold' | 'crystal' }): void;
   setCaptureMode(on: boolean): void;
+  /**
+   * Roadmap Phase 4 (lead): an opaque UI sheet covers `right` CSS px of the screen's right edge
+   * (0 = none). The camera's view shifts (eased) so the scene centres in the uncovered part;
+   * worldToScreen and screenToCell follow it.
+   */
+  setViewInset(right: number): void;
+  /**
+   * Roadmap Phase 4 (lane H): a portrait of a pet species rendered from its 3D model (a data URL,
+   * square), or null until ready (render emits 'portraits:ready') or without WebGL.
+   */
+  petPortrait(species: number): string | null;
+  /** Roadmap Phase 4 (lane H): a portrait of a Weird Find's 3D model (data URL), or null. */
+  findPortrait(findId: number): string | null;
   /** A vertex-colour Lambert material that also darkens outside the lamp radius (characters, props). */
   createLitMaterial(opts?: { emissive?: number; transparent?: boolean }): THREE.Material;
   stats(): { drawCalls: number; triangles: number; dpr: number; chunks: number };

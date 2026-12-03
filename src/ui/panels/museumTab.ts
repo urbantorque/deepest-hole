@@ -9,22 +9,28 @@
  * (state.stamps), blank otherwise, with a count. The keepsake shelf: state.keepsakes from the
  * Gerald finale (lane G writes keepsake.<i>.name / .desc; "???" while a string is missing or the
  * keepsake is not earned). Neither counts towards collectionPercent().
+ *
+ * Roadmap Phase 4 (lane S): Journal entries show each find as its portrait (ui/portrait.ts
+ * findPortrait; lane H renders them from the find models), swapped in once on 'portraits:ready'.
  */
 import { FINDS } from '../../content/finds';
 import { KEEPSAKE_COUNT } from '../../core/state';
 import { ORDER_DEFS, ORDER_STAMP } from '../../orders/defs';
 import { FOSSIL_SETS } from '../../content/fossils';
 import { ROOM_DEFS } from '../../content/rooms';
-import { Flag, NumSlot, TextSlot, VarSlot, add, h, icon, testid } from '../dom';
-import { ICON_BONE, ICON_CERT, ICON_LOCK, ICON_NOTE, ICON_STAR, findIcon } from '../icons';
+import { Flag, NumSlot, TextSlot, VarSlot, add, clear, h, icon, testid } from '../dom';
+import { ICON_BONE, ICON_CERT, ICON_LOCK, ICON_NOTE, ICON_STAR } from '../icons';
 import { has, t } from '../i18n';
 import { groupInt } from '../logic/core';
 import { tf, type Kit } from '../kit';
+import { findPortrait } from '../portrait';
 import type { HubTab } from '../hub';
 
 interface Entry {
   id: number;
   el: HTMLElement;
+  /** Holds the find's portrait (replaced when the rendered portraits arrive). */
+  pic: HTMLElement;
   name: TextSlot;
   unfound: Flag;
   found: boolean | null;
@@ -72,7 +78,10 @@ export class MuseumTab implements HubTab {
       testid(el, 'journal-entry-' + def.key);
       el.setAttribute('data-found', 'false');
       el.setAttribute('aria-pressed', 'false');
-      el.appendChild(icon(doc, findIcon(def.icon)));
+      const pic = h(doc, 'span', 'dh-jentry__pic');
+      pic.setAttribute('aria-hidden', 'true');
+      pic.appendChild(findPortrait(kit, i));
+      el.appendChild(pic);
       const nm = h(doc, 'span', 'dh-jentry__name');
       el.appendChild(nm);
       const id = i;
@@ -82,7 +91,7 @@ export class MuseumTab implements HubTab {
         if ((ev as MouseEvent).detail > 0 && typeof el.blur === 'function') el.blur();
       });
       journal.appendChild(el);
-      this.entries.push({ id: i, el, name: new TextSlot(nm), unfound: new Flag(el, 'is-unfound'), found: null });
+      this.entries.push({ id: i, el, pic, name: new TextSlot(nm), unfound: new Flag(el, 'is-unfound'), found: null });
     }
     const detail = h(doc, 'div', 'dh-jdetail', t('museum.pick'));
     this.detail = new TextSlot(detail);
@@ -174,6 +183,13 @@ export class MuseumTab implements HubTab {
       this.keeps.push({ idx: i, name: new TextSlot(name), desc: new TextSlot(desc), have: new Flag(tile, 'is-owned') });
     }
     add(this.root, prog, fHead, journal, detail, fsHead, fgrid, rHead, rgrid, cHead, cgrid, sHead, sHint, sgrid, kHead, kgrid);
+    // The rendered portraits arrived (lane H): swap them in once (a one-off event).
+    kit.ctx.bus.on('portraits:ready', () => {
+      for (const e of this.entries) {
+        clear(e.pic);
+        e.pic.appendChild(findPortrait(kit, e.id));
+      }
+    });
   }
 
   private pick(id: number): void {

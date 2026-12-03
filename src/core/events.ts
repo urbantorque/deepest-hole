@@ -231,6 +231,26 @@ export interface GameEvents {
   /** secondWendy twist: Wendy's twin starts a pass at row y ('wendy:start' follows at once). */
   'twist:sister': { y: number };
   // [P3-V events]
+
+  // ---- Roadmap Phase 4: presentation ----------------------------------------------------------
+  /** The hatch overlay revealed the pet (the fanfare plays on this, not at a fixed time). */
+  'hatch:reveal': { species: number; rarity: number };
+  /** Render finished the pet and find portraits (RenderApi.petPortrait / findPortrait): UIs refresh. */
+  'portraits:ready': Record<string, never>;
+  // Lanes may add events below their own marker only (Edit, never rewrite the file).
+  // [P4-S events]
+  // [P4-H events]
+  /**
+   * Lane H: the hatch overlay's timeline (src/ui/panels/hatch.ts), for the 3D stage
+   * (src/render/hatchStage.ts) and the sounds. 'egg': a hatch starts (species and rarity are already
+   * rolled); 'step': the rarity build-up reached `step` (0 = Common, up to `rarity`); 'crack': the
+   * shell cracks; 'end': the last queued hatch closed. The reveal itself is 'hatch:reveal'.
+   * stage = the 3D stage shows it (false: the overlay's 2D sticker; no WebGL, or not on the lawn).
+   */
+  'hatch:stage': { phase: 'egg' | 'step' | 'crack' | 'end'; kind: EggKind; species: number; rarity: number; step: number; stage: boolean };
+  /** Debug (__dh.hatch): play a hatch reveal without hatching anything (no pet, save, order or line). */
+  'hatch:preview': { kind: EggKind; species: number; rarity: number; sticker: boolean };
+  // [P4-F events]
   'audio:muted': { muted: boolean };
   'game:paused': { paused: boolean; reason: string };
 }

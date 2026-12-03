@@ -197,6 +197,9 @@ export function noopRender(): RenderApi {
     cut: noop,
     setScreenFx: noop,
     setCaptureMode: noop,
+    setViewInset: noop,
+    petPortrait: () => null,
+    findPortrait: () => null,
     createLitMaterial: () => new THREE.MeshLambertMaterial({ vertexColors: true }),
     stats: () => ({ drawCalls: 0, triangles: 0, dpr: 1, chunks: 0 }),
   };

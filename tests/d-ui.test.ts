@@ -728,7 +728,9 @@ describe('Lane D: frame cost at discovery moments and at the HUD rate (QA R1-11)
 
   it('a dialog takes focus in the frame after it opens, and not at all if it closed first', () => {
     const s = setup();
-    const sheet = s.tid('hub')!;
+    // Roadmap Phase 4: the dialog is the hub layer (the docked sheet and the lawn's signposts).
+    const sheet = s.tid('hub')!.parentElement!;
+    expect(sheet.getAttribute('aria-modal')).toBe('true');
     let focused = 0;
     sheet.focus = () => void focused++;
     s.ctx.bus.emit('surface:ready', {});
@@ -1190,11 +1192,11 @@ describe('Lane U: QA round 3 (R3-06, R3-12, R3-16, R3-22, R3-23, R3-30, R3-31)',
     s.frames(0.15);
     expect(isShown(strip)).toBe(true);
     expect(strip.textContent).toContain(en['insp.firstSell.0']);
-    // Inside the hub sheet, below the tab pane: the side column (Sell, 2x Ore, Ride down) is untouched.
+    // Inside the hub sheet, below the pane: the counter (Sell, 2x Ore, Ride down) is untouched.
     const hub = s.tid('hub')!;
     const inside = (outer: FakeElement, el: FakeElement) => [...outer.walk()].includes(el);
     expect(inside(hub, strip)).toBe(true);
-    expect(inside(find(hub, 'dh-hub__side'), strip)).toBe(false);
+    expect(inside(find(hub, 'dh-hub__foot'), strip)).toBe(false);
     const main = find(hub, 'dh-hub__main');
     const kids = main.children;
     // Below the pane (guideline review: showing it never moves a tile under the pointer), inside an

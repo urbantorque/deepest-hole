@@ -1,6 +1,7 @@
 /**
- * Lane D. Discovery cards (SPEC §10, §11): find card (name, one-line description, code-drawn icon;
- * duplicates show "+coins"), room note card (scrawled note), Hole Certificate card (stamped), and
+ * Lane D. Discovery cards (SPEC §10, §11): find card (name, one-line description, the find's
+ * portrait rendered from its model, Roadmap Phase 4 lane H, or its code-drawn icon until that is
+ * ready; duplicates show "+coins"), room note card (scrawled note), Hole Certificate card (stamped), and
  * fossil-set-complete card. Non-blocking: they slide in on the right, one at a time, and leave on
  * their own (or on tap). Cards never stop gameplay (DECISIONS.md, Lane D).
  * While `hold` is true (a full panel is open, an ad is up, or the camera is on Gerald) no card
@@ -28,6 +29,7 @@ import { ICON_BONE, ICON_CERT, ICON_COIN, ICON_NOTE, PORTRAIT_INSPECTOR, findIco
 import { has, t } from '../i18n';
 import { groupInt } from '../logic/core';
 import { fillLeftovers, fmtCoins, tf, type Kit } from '../kit';
+import { findPortrait } from '../portrait';
 
 type CardKind = 'find' | 'room' | 'cert' | 'fossil';
 
@@ -55,13 +57,19 @@ const SAY_EXTRA_S = 1.6;
  */
 export const ROOM_CUT_S = 2.5;
 
-/** Every icon a card can show (find icons + note, certificate, bone), for idle pre-parsing. */
+/** Key of a find's portrait node in the icon cache (markups start with '<', so never clash). */
+function findKey(id: number): string {
+  return 'find#' + id;
+}
+
+/**
+ * Every icon a card can show, for idle pre-building: the note, certificate and bone markups, and
+ * (Roadmap Phase 4, lane H) each find's portrait node (findPortrait: the model render once render
+ * has it, its icon until then, upgraded in place on 'portraits:ready').
+ */
 function allCardIcons(): string[] {
   const out: string[] = [ICON_NOTE, ICON_CERT, ICON_BONE];
-  for (const f of FINDS) {
-    const m = findIcon(f.icon);
-    if (out.indexOf(m) < 0) out.push(m);
-  }
+  for (let i = 0; i < FINDS.length; i++) out.push(findKey(i));
   return out;
 }
 
@@ -168,11 +176,11 @@ export class Cards {
     this.el.classList.add('dh-park');
   }
 
-  /** The parsed icon node for this markup (parsed once, then reused). */
+  /** The parsed icon node for this markup, or a find's portrait node for findKey(id) (built once, then reused). */
   private iconFor(markup: string): HTMLElement {
     let el = this.icons.get(markup);
     if (!el) {
-      el = icon(this.doc, markup);
+      el = markup.startsWith('find#') ? findPortrait(this.kit, Number(markup.slice(5)) | 0) : icon(this.doc, markup);
       this.icons.set(markup, el);
     }
     return el;
@@ -188,7 +196,7 @@ export class Cards {
     const say = this.claimLine('find', id, duplicate);
     this.push({
       kind: 'find',
-      icon: findIcon(def ? def.icon : 'generic'),
+      icon: def ? findKey(id) : findIcon('generic'),
       kicker: t('card.find'),
       title: tf('find.' + key + '.name', 'card.find.fallbackName'),
       body: tf('find.' + key + '.desc', 'card.find.fallbackDesc'),

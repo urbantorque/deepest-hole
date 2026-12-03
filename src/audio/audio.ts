@@ -40,6 +40,7 @@ import { MuteState } from './mute';
 import * as sfx from './sfx';
 import * as sfxP3P from './sfx.p3p'; // [P3-P audio] recipes (hooks below the [P3-P audio] marker)
 import * as sfxP3G from './sfx.p3g'; // [P3-G audio] recipes (hooks below the [P3-G audio] marker)
+import * as sfxP4H from './sfx.p4h'; // [P4-H audio] hatch recipes (hooks below the [P4-H audio] marker)
 import { SingingHole, newCadenceOut, newComboOut, newNoteOut, staggerSlot, type CadenceOut, type ComboOut, type NoteOut } from './singing';
 
 /** Where the one-time unlock listeners go (window in the browser). */
@@ -165,8 +166,6 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
   let cineSerial = 0;
   let fossilV: Voice | null = null;
   let fossilSerial = 0;
-  let hatchStartS = -1e9;
-  let hatchDelay = 0;
   // Baking (QA R1-11).
   let hitVariant = 0;
   let breakVariant = 0;
@@ -475,20 +474,7 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
     if (baked(BAKED.purchase, 0, 1, 1) === undefined) sfx.purchase(engine);
   });
 
-  bus.on('hatch:start', () => {
-    const now = wallS();
-    // A second hatch queued right behind the first skips the crack build-up.
-    if (now - hatchStartS > sfx.HATCH.revealAt + 0.4) {
-      sfx.eggCrack(engine);
-      hatchDelay = sfx.HATCH.revealAt;
-    } else hatchDelay = 0.25;
-    hatchStartS = now;
-  });
-
-  bus.on('pet:hatched', (p) => {
-    const delay = wallS() - hatchStartS < 0.5 ? hatchDelay : 0;
-    sfx.hatchFanfare(engine, p.rarity, delay);
-  });
+  // Hatching sounds follow the hatch overlay's timeline: see [P4-H audio] below.
 
   bus.on('egg:found', () => {
     if (baked(BAKED.egg, 0, 1, 1) === undefined) sfx.eggFound(engine);
@@ -790,6 +776,19 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
     }
   });
   // [P3-V audio]
+  // [P4-H audio]
+  // Lane H (src/audio/sfx.p4h.ts): the hatch plays on the overlay's own timeline (CUT_CORNERS #8):
+  // taps as the egg settles, one rising note per rarity build-up step, the crack, and at the reveal
+  // the burst with the fanfare, so a skip never shows the pet before its sound.
+  bus.on('hatch:stage', (p) => {
+    if (p.phase === 'egg') sfxP4H.eggWobble(engine);
+    else if (p.phase === 'step') sfxP4H.rarityStep(engine, p.step);
+    else if (p.phase === 'crack') sfxP4H.shellCrack(engine);
+  });
+  bus.on('hatch:reveal', (p) => {
+    sfxP4H.shellBurst(engine);
+    sfx.hatchFanfare(engine, p.rarity, 0);
+  });
 
   // ---- unlock / visibility ----------------------------------------------------------------
 

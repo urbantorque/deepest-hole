@@ -20,6 +20,8 @@ import { applyPageStyle } from './platform/pageStyle';
 import { createPlatform } from './platform/platform';
 import { createSessionShell } from './platform/session';
 import { IDLE_SOURCE_NAMES, idleMeter } from './render/idle';
+import { showcaseDebug } from './render/showcaseDebug'; // [P4-H debug] __dh.hatch, __dh.portraits
+import { FONT_FAMILY } from './ui/font';
 import { setLocale, t } from './ui/i18n';
 
 const PROBE_FRAMES = 4096;
@@ -273,6 +275,9 @@ async function boot(): Promise<void> {
     stageCapture(ctx);
     ctx.render.setCaptureMode(true);
     ctx.ui.setCaptureMode(true);
+    // Roadmap Phase 4 cover art: ?capture=1&title=1 adds the game's title, the only text CrazyGames
+    // allows on a cover. Shoot it at 1920x1080, 800x1200 and 800x800 (README, "Cover art").
+    if (params.get('title') === '1') addCoverTitle(document.body);
   }
 
   // Player identity on the board (SPEC §8, §16: username + avatar when signed in, else "You").
@@ -443,6 +448,37 @@ function stageCapture(ctx: Ctx): void {
   ctx.gameplay.block('capture');
 }
 
+/**
+ * Roadmap Phase 4: the title for the CrazyGames covers (landscape 1920x1080, portrait 800x1200,
+ * square 800x800; their rules allow the game's title and no other text). The shipped font at its
+ * heaviest, in the UI's accent gold with the UI's dark outline, sized to the shorter screen side.
+ */
+function addCoverTitle(root: HTMLElement): void {
+  const el = document.createElement('div');
+  el.className = 'dh-cover-title';
+  el.textContent = t('ui.title');
+  const s = el.style;
+  // Fixed on the body: capture mode hides the UI root.
+  s.position = 'fixed';
+  s.left = '0';
+  s.right = '0';
+  s.top = '4.5vmin';
+  s.textAlign = 'center';
+  s.fontFamily = `"${FONT_FAMILY}", system-ui, sans-serif`;
+  s.fontWeight = '900';
+  s.fontSize = 'min(15vmin, 9.5vw)';
+  s.lineHeight = '1';
+  s.letterSpacing = '0.01em';
+  s.color = '#ffc531';
+  s.webkitTextStroke = '0.06em #120b07';
+  s.paintOrder = 'stroke fill';
+  s.textShadow = '0 0.08em 0 #120b07, 0 0.16em 0.3em rgba(0, 0, 0, 0.45)';
+  s.transform = 'rotate(-3deg)';
+  s.pointerEvents = 'none';
+  s.zIndex = '50';
+  root.appendChild(el);
+}
+
 /** Luminance variance of the WebGL canvas, sampled right after a render (drawing buffer still valid). */
 function canvasVariance(src: HTMLCanvasElement): number {
   const c = document.createElement('canvas');
@@ -596,6 +632,33 @@ function installDebugHooks(ctx: Ctx, loop: FixedLoop, probe: PerfProbe, requestS
       return ctx.state.twist;
     },
     // [P3-V debug]
+    // [P4-S debug]
+    // [P4-H debug]
+    /** Lane H: __dh.hatch(kind?, rarity?, species?, sticker?) previews a hatch; __dh.portraits(show?) (src/render/showcaseDebug.ts). */
+    ...showcaseDebug(ctx),
+    // [P4-F debug]
+    /**
+     * Lane F: render-only preview of find models in the rock around the miner (default: Rubber Duck,
+     * Snow Globe, Pocket Black Hole, three tiers); 'clear' drops them (so does digging the cell).
+     * Returns the cells and the find draw stats (drawn = draw calls).
+     */
+    findsHere(ids: number[] | 'clear' = [0, 12, 37]) {
+      type Finds = { debugHere(ids: number[] | 'clear', px: number, py: number, isSolid: (x: number, y: number) => boolean): unknown };
+      const finds = (ctx.render as unknown as { internals?: { contents?: { finds?: Finds } } }).internals?.contents?.finds;
+      return finds ? finds.debugHere(ids, ctx.player.x, ctx.player.y, (x: number, y: number) => ctx.world.isSolid(x, y)) : null;
+    },
+    /** Lane F: stand on this field's real find `id` (dig down for the card, sound, cracks and particles). */
+    findAt(id = 0) {
+      const f = ctx.world.finds().find((p) => p.findId === id);
+      if (!f) return null;
+      ctx.player.teleport(f.x, Math.max(0, f.y - 1));
+      return { id, x: f.x, y: f.y, depth: depthOfRow(f.y), inRock: ctx.world.isSolid(f.x, f.y), found: !!ctx.state.finds[id] };
+    },
+    /** Lane F: find draw stats now (drawn = draw calls, triangles, records in loaded chunks, pins, geometries built, pool). */
+    findStats() {
+      type Finds = { stats(): unknown };
+      return (ctx.render as unknown as { internals?: { contents?: { finds?: Finds } } }).internals?.contents?.finds?.stats() ?? null;
+    },
     /**
      * Lane V (Void art pass): jump to `m` metres (default 1,050, below Gerald's cavern), carve a 5 x 3
      * viewing pocket (Phase blocks kept) and light it with a lamp of radius `lamp` (0 = normal lamp).

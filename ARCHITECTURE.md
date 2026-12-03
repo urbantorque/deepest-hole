@@ -34,6 +34,8 @@ your lane (e.g. a local helper) and keep the contract compiling.
 
 **Roadmap Phase 3** added `src/orders/` (Work Orders: `createOrders(ctx): OrdersApi`, `ctx.orders`), `src/mechanics/temple.ts` (the Crystal Temple puzzle), `src/characters/finale.ts` (the Gerald finale), `src/content/twists.ts` (Field twists, read through `twistFx(state)`) and `src/render/void*.ts` (the Void art). Per-lane strings and styles live in `src/ui/i18n/en.p3{o,p,g}.ts` and `src/ui/styles.p3{o,p,g}.ts` (see `CONTRACT_CHANGES.md`).
 
+**Roadmap Phase 4** added `src/ui/hubSigns.ts` (lawn signposts), `src/ui/portrait.ts` (portrait elements), `src/render/portraits.ts` (the portrait bake), `src/render/hatchStage.ts` + `src/render/showcase.ts` (the 3D hatch on the egg pedestal), `src/render/findModels.ts` (find models in the rock) and `RenderApi.setViewInset` / `petPortrait` / `findPortrait`.
+
 Lanes may add any files inside their own directories. Tests go in `tests/<lane-letter>-*.test.ts`
 (e.g. `tests/a-mesher.test.ts`); each lane writes only its own test files.
 
@@ -112,6 +114,8 @@ Full payload types: `src/core/events.ts`. Emitters may reuse payload objects; li
 | `temple:chime`, `temple:solved`, `snack:found` | B `mechanics/temple.ts` (chimes, solve); F museum (snacks, from the cupboard's chest) | A (ring and flash, lit chimes), audio, F lines |
 | `lode:spawned`, `lode:ended`, `cell:changed` | E events (race); A world (`cell:changed` on `setLode`) | A (geode look, beacon, bursts; re-mesh on `cell:changed`), D (HUD race plaque), audio |
 | `pet:merged` | C pets | D (toast), F (first merge line), C save |
+| `hatch:stage`, `hatch:reveal` | D hatch overlay (it owns the hatch timeline) | A (the 3D stage on the egg pedestal), audio (the build-up beats and the fanfare on the reveal) |
+| `portraits:ready` | A render (after the pets batch and after the finds) | D (`src/ui/portrait.ts` swaps the 2D icons for the portraits) |
 | `rival:overtake` | E | D (toast), F (line) |
 | `event:start/end`, `wendy:start/end` | E | A (tint, particles, camera pan), D (chip, sting), F (Wendy model, line) |
 | `ui:panel`, `hint:*`, `toast` | D (anyone may emit `toast`) | E gameplay |
@@ -238,7 +242,7 @@ fossils, rooms, certificates `cert.<depth>.title/.body`, grade verdicts `grade.<
 When `environment !== 'crazygames'`, main exposes `window.__dh`:
 `setDepth(m)` (B `player.teleport` + `debug` breaks), `grant(coins)` (C `addCoins('grant')`),
 `triggerEvent(name)` (E `events.trigger`), `spawnFind(id)` (F `museum.grantFind`),
-`fillBackpack()` (C `debugFillBackpack`), Roadmap Phase 3's `orders.{list,advanceDays,complete,claim,unlock}`, `lode()`, `eggTokens(n)`, `finale(snacks)`, `twist(id)`, `void(m, lamp)`, `voidPreview(kind)`, `voidFx(name, note)`, plus `ctx`, `loop`, `forceAdErrors(on)`, `advance(s)`, the perf probe, `clearNews()` and `audioMix()` (Roadmap Phase 1: renders every sound alone through the mix chain and checks it against `src/audio/dev/measure.ts` targets; loaded on demand as its own chunk).
+`fillBackpack()` (C `debugFillBackpack`), Roadmap Phase 3's `orders.{list,advanceDays,complete,claim,unlock}`, `lode()`, `eggTokens(n)`, `finale(snacks)`, `twist(id)`, `void(m, lamp)`, `voidPreview(kind)`, `voidFx(name, note)`, Roadmap Phase 4's `hatch(kind, rarity, species, sticker)`, `portraits(show)`, `findAt(id)`, `findsHere(ids)`, `findStats()`, plus `ctx`, `loop`, `forceAdErrors(on)`, `advance(s)`, the perf probe, `clearNews()` and `audioMix()` (Roadmap Phase 1: renders every sound alone through the mix chain and checks it against `src/audio/dev/measure.ts` targets; loaded on demand as its own chunk).
 
 ## 11. Shared pure helpers (lead-owned, use them; don't re-implement)
 
@@ -275,5 +279,6 @@ When `environment !== 'crazygames'`, main exposes `window.__dh`:
 `lift-button`, `ride-overlay`, `return-card`, `return-collect`, `return-double`, `cavein-panel`,
 `cavein-ad`, `cavein-pay`, `cavein-letgo`, `event-chip`, `board`, `journal-entry-<findKey>` (with
 `data-found="true|false"`), `toast`, `touch-left`, `touch-right`, `touch-lift`, `touch-float`, `ad-busy`, `hub-inspector` (the hub's Inspector strip).
+Roadmap Phase 4: `hub-section-<shop|pets>` (the rail; `shop-tab-museum` and `shop-tab-rebirth` are rail tabs too; `shop-tab-tools|upgrades|eggs|pets` are the two-pill switches), `hub-place-<museum|eggs|ride|sell|shop>` (lawn signposts).
 Roadmap Phase 3: `hub-orders`, `orders-panel`, `order-claim-<slot>`, `pet-merge-<petId>`, `pet-merge-confirm`, `pet-merge-cancel`, `shop-token-egg-<kind>`, `rebirth-twist-<0|1>`, `rebirth-wake`, `lode-race`, `finale`, `finale-action`, `finale-skip`, `finale-left`, `finale-right`, `finale-card`, `finale-continue`.
 Every rewarded button: `data-ad="<placement>"`; its coin/decline twin: `data-ad-alt="<placement>"`.

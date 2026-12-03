@@ -738,3 +738,36 @@ run it on a Chromebook yet. The human playtest gate (`PLAYTEST.md`) is still to 
 - **Debris:** 12 rocks and 28 motes in reserved slots of the particle meshes; off with reduced motion.
 - **New cell looks:** the Mother Lode geode (Mythic pink, a beacon that waits at the screen edge while it is off screen, pulsing faster as the race ends) and the temple chimes (colour, pip count and pillar height all rise with the note; lit chimes glow).
 - **Cost:** one new GPU program since the lead's perf fix (the Void terrain variant, see above); 0–2 extra draw calls; triangles down in the Void (the old baked specks are gone). On a slow-frame DPR drop the sky loses a star plane and a nebula octave and debris halves.
+
+## Roadmap Phase 4: Presentation (lead, lanes S, H, F)
+
+**Goal:** make the surface feel like a place, not a form, and give the collection moments real models (`ROADMAP.md` opportunity 4: "a lighter shop that leaves the lawn visible", "a hatch reveal with the real 3D pet and a rarity build-up", "pet portraits rendered from the models", "small per-find models in the rock"; gate: screenshot parity, new cover art from `?capture=1`).
+
+**Gate status:** the human playtest gates of Phases 1–3 have still not run (the user's choice). Phase 4 is checked by unit tests, the e2e suite, a headless browser pass at 800x450 and 1280x720 on the GPU and on software WebGL (no console errors), a frame-rate A/B against Phase 3, and `npm run verify`.
+
+**How it was built:** the lead set the contract (`CONTRACT_CHANGES.md` "Roadmap Phase 4"); three lanes worked in one tree with per-lane markers, string and style tables. Lane S alone had a browser while the lanes ran.
+
+### Lead
+- **`RenderApi.setViewInset(right)`:** a sheet covering the right edge shifts the camera's view (three.js `setViewOffset`, eased; snapped under reduced motion) so the scene centres in the uncovered part; `worldToScreen` / `screenToCell` follow the projection.
+- **Cover art:** `?capture=1&title=1` puts the title (the shipped font, accent gold, the UI's dark outline) over the hero shot; `tools/covers.mjs` shoots CrazyGames' three covers (landscape 1920x1080, portrait 800x1200, square 800x800) into `art/covers/`. *Why only the title: CrazyGames allows the game's title and no other text on covers.*
+- **Browser pass fixes:**
+  - The portrait bake stalled after one portrait: every bake call waited for an idle slice as long as the average call, the first call (the program compile, ~34 ms) set that average, slices between 60 fps frames are shorter, and each re-kick restarted the browser's idle timeout. Now the first call is not averaged and a starvation guard bakes in the next slice after 400 ms without a call: all 56 portraits in under 6 s on a GPU (8.5 ms each, 596 KB). On software WebGL the idle timeout is 1 s (was 3 s), so the bake finishes in about 2 minutes there; the 2D icons show until then.
+  - The lawn signposts hid nothing while the 3D hatch played over the pedestal; they now hide during it (`:has()`; a browser without it keeps them).
+  - The hatch sounds joined the mix measurement tool (`src/audio/dev/measure.ts`).
+- **Frame rate against Phase 3** (software WebGL as in the e2e browser, medians of three alternating rounds): surface 18.3 vs 17.0 fps, Stone digging 16.2 vs 15.8, the Void 15.7 vs 16.2, with one draw call fewer in Stone (finds off screen no longer draw). *Phase 3 had shown how one shader change can cost every layer; this phase added no per-pixel cost to shared materials.*
+
+### Lane S: the shop and the lawn
+- **A docked sheet** on the right: 44% of the width (at least 32em, at most 60%; 563 px at 1280x720, 422 px at 800x450), full height, no backdrop (a press on the open lawn closes it). While open the root carries `is-hub` and `--dh-sheet-w`, and the view inset keeps the lawn, the miner and the stands centred on the left; the left HUD and the backpack bar step aside, and toasts, banners and cards centre on the open lawn.
+- **Four sections on a vertical rail** (Shop, Pets, Museum, Rebirth, which is a lock until Gerald has been seen); Shop and Pets have two-pill switches (Tools / Upgrades, Eggs / Your pets) that keep the old `shop-tab-*` controls, so no e2e spec changed. *Why a rail: at 800x450 height is the scarce resource and the rail costs no usable width.*
+- **Every visit opens on the view that holds the Best buy, listed first**; the order is fixed while the view shows, so nothing moves under the pointer. A script timed the Best buy fully on screen 0.46 s (800x450), 0.63 s (1280x720) and 0.84 s (1920x1080) after the hub opened (the roadmap asks for about 3 s with first-time testers; not yet run with people).
+- **Lawn signposts:** wooden buttons over the shop hut, the egg pedestal, the Museum, the sell stand (it sells) and the lift (it rides down), projected from `SURFACE_LAYOUT` at 10 Hz with writes only on change; the active one is hard-hat yellow; under the sheet or off screen they hide.
+- **The footer** holds the 2x Ore offer and its coin twin, SELL ALL (with the backpack line under its label) and Ride down.
+
+### Lane H: the 3D hatch and portraits
+- **The hatch plays on the lawn's egg pedestal:** the camera eases in; the egg drops, wobbles and swells with one beat per rarity from Common up to the pet's own (so a Legendary takes four more beats); the light steps through the rarity colours; the shell cracks and bursts; the real pet model turns in a sunburst. A caption card in the uncovered part shows a 5-pip build-up meter, then the rarity, name and ability. The overlay owns the timeline and broadcasts it (`hatch:stage`, `hatch:reveal`), so render, audio and the queue stay in sync; the fanfare plays on the reveal (`CUT_CORNERS.md` "Simplified" #8). Skip after 1 s, a queue of up to 8, auto-continue after 7 s. Without WebGL it falls back to the 2D card (with the pet's portrait).
+- **Portraits:** each of the 16 pets and 40 finds is rendered once from its model (3/4 view, 256 px with 4x MSAA, averaged to 128 px, the UI's dark outline baked in) in idle time after boot, kept as a PNG data URL; `src/ui/portrait.ts` swaps them in place of the 2D icons on `portraits:ready` (Pets tab, Museum journal, find card, hatch fallback) (`CUT_CORNERS.md` "Simplified" #3).
+- **Cost:** +1 draw call while a hatch plays (2 during the swap), no new GPU program for the stage (its light reuses the particle glow mesh), about 1,200 triangles; one extra program while portraits bake, released afterwards.
+
+### Lane F: finds in the rock
+- **Each find shows its own Museum model** (`buildFindModel`), scaled to about half a cell, half buried in a dent of darker rock behind a lip, in a ring of its tier colour; three edge-on models (the sundial, the black hole, the map) turn to face the camera; a gentle rock and breath, a harder rattle while it is dug (off with reduced motion and in the hero shot) (`CUT_CORNERS.md` "Simplified" #2).
+- **Cost:** a pool of 8 count-1 `InstancedMesh` on the shared content material (no new program, no per-pixel cost); only finds on screen get one: 0 draw calls with none on screen (before: 1 whenever a find was in the loaded chunks), 1 per find on screen, 182–394 triangles each; geometry built once per find in idle time. The lawn plinths are byte-identical (a golden checksum test).

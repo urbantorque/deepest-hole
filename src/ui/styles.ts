@@ -23,6 +23,8 @@ import { FONT_CSS } from './font';
 import { P3G_CSS } from './styles.p3g';
 import { P3O_CSS } from './styles.p3o';
 import { P3P_CSS } from './styles.p3p';
+import { P4H_CSS } from './styles.p4h';
+import { P4S_CSS } from './styles.p4s';
 
 export const CSS = `
 /* Display font: Nunito (SIL Open Font License 1.1), shipped inline as "DH Nunito" (src/ui/font.ts). */
@@ -428,7 +430,7 @@ display:flex;flex-direction:column;gap:.5em;transition:transform .35s cubic-bezi
 .dh-pair.dh-off,.dh-pair>.dh-off{display:none}
 .dh-pair>.dh-btn{width:100%;padding:0 .5em;min-width:0}
 .dh-pair.is-single{grid-template-columns:1fr}
-.dh-offer .dh-pair,.dh-return .dh-pair{grid-template-columns:1fr}
+.dh-return .dh-pair{grid-template-columns:1fr}
 .dh-pair>.dh-btn>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dh-notice{font-size:.92em;font-weight:800;color:var(--ink-dim);line-height:1.2}
 .dh-notice.dh-off{display:none}
@@ -471,37 +473,71 @@ padding:calc(var(--pad) + var(--sat)) calc(var(--pad) + var(--sar)) calc(var(--p
 .dh-h2{font-size:1.1em;font-weight:900;margin:0 0 .35em;color:var(--accent)}
 .dh-sub{color:var(--ink-dim);font-weight:700;font-size:.95em}
 
-/* hub */
-.dh-hub{width:min(62em,100%);height:min(37em,100%);display:grid;grid-template-columns:minmax(11.5em,14.5em) 1fr;grid-template-rows:auto 1fr;overflow:hidden}
-.dh-hub__head{grid-column:1/3;display:flex;align-items:center;gap:.7em;padding:.3em .45em .3em .8em;border-bottom:.15em solid var(--edge);background:var(--panel-2)}
+/* hub (Roadmap Phase 4, lane S): the stall counter, a sheet docked on the right (--dh-hub-w, from
+   hub.ts hubSheetSize), full height, sliding in while the lawn shifts left beside it (no backdrop).
+   Header; a rail of four sections; the main column (a two-view switch for Shop and Pets, the pane,
+   the Inspector strip); the counter footer (2x Ore, then SELL ALL and Ride down, bottom-anchored). */
+.dh-modal.dh-hubwrap{display:block;padding:0;background:none}
+.dh-hub{position:absolute;top:calc(var(--pad) + var(--sat));bottom:calc(var(--pad) + var(--sab));right:calc(var(--pad) + var(--sar));width:var(--dh-hub-w,32em);
+display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}
+.dh-modal.dh-hubwrap>.dh-hub{transition:transform .32s cubic-bezier(.2,.9,.3,1)}
+.dh-modal.dh-hubwrap.dh-off{transition:opacity .3s ease-in,visibility 0s .3s}
+.dh-modal.dh-hubwrap.dh-off>.dh-hub{transform:translateX(calc(100% + var(--pad) + var(--sar) + 1em))}
+.dh-hub__head{grid-column:1/3;display:flex;align-items:center;gap:.55em;padding:.3em .4em .3em .8em;border-bottom:.15em solid var(--edge);background:var(--panel-2);border-radius:11px 11px 0 0}
+.dh-hub__title{font-size:1.3em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dh-hub__coins{display:inline-flex;align-items:center;gap:.3em;font-size:1.35em;font-weight:900;margin-left:auto;padding:.1em .7em .1em .35em;border-radius:999px;
 background:#1a110b;border:.13em solid var(--edge)}
 .dh-hub__coins .dh-ico{width:1.2em;height:1.2em}
-.dh-hub__side{display:flex;flex-direction:column;gap:.55em;padding:.6em;border-right:.15em solid var(--edge);background:rgba(0,0,0,.14);overflow-y:auto;min-height:0}
-.dh-sellbox{display:flex;flex-direction:column;gap:.35em;padding:.55em;border-radius:10px;background:var(--panel-2);border:.13em solid var(--edge)}
-.dh-sellbox__row{display:flex;justify-content:space-between;gap:.4em;font-size:.95em;color:var(--ink-dim)}
-.dh-sellbox__row b{color:var(--ink)}
-.dh-sellbox__over{color:#ffe08a;font-weight:800;text-wrap:pretty}
-/* The label wraps inside the button on narrow hub columns (800x450: "Backpack empty", QA R2-22). */
-.dh-sell{width:100%;min-height:calc(var(--tap) + .6em);font-size:1.2em;white-space:normal;text-align:center;line-height:1.05;padding:.2em .5em}
-.dh-sell>span{min-width:0;overflow-wrap:break-word}
-.dh-sell .dh-ico{width:1.2em;height:1.2em}
-.dh-offer{display:flex;flex-direction:column;gap:.4em;padding:.55em;border-radius:10px;background:#3a2c08;border:.13em solid var(--edge)}
-.dh-offer__title{display:flex;align-items:center;gap:.35em;font-weight:900;color:#ffe08a}
-.dh-offer__title .dh-ico{width:1.4em;height:1.4em}
-.dh-offer__status{font-size:.95em;font-weight:800;color:#ffe9b0}
-.dh-hub__side .dh-ridedown{margin-top:auto;width:100%}
-.dh-hub__main{display:flex;flex-direction:column;min-width:0;min-height:0}
-.dh-tabs{display:flex;gap:.3em;padding:.45em .5em 0;border-bottom:.15em solid var(--edge);background:rgba(0,0,0,.1);overflow:visible}
-.dh-tab{all:unset;box-sizing:border-box;position:relative;flex:1 1 0;min-width:0;min-height:var(--tap);display:flex;align-items:center;justify-content:center;gap:.3em;
-padding:0 .35em;border-radius:10px 10px 0 0;background:var(--panel-2);color:var(--ink-dim);font-weight:900;font-size:.95em;cursor:pointer;
-border:.13em solid var(--edge);border-bottom:0;white-space:nowrap;touch-action:manipulation}
-.dh-tab .dh-ico{width:1.25em;height:1.25em}
-.dh-tab[aria-selected="true"]{background:var(--panel-3);color:#fff;box-shadow:inset 0 .2em 0 var(--accent)}
-.dh-tab:focus-visible{outline:3px solid #7fd3ff;outline-offset:-3px}
-/* The Best buy waits on this tab (Phase 1): the Best buy green. */
+/* The rail: vertical index tabs joined to the content on their right; the selected one wears the yellow edge. */
+.dh-hub__rail{grid-row:2;display:flex;flex-direction:column;gap:.3em;padding:.5em 0 .5em .4em;background:rgba(0,0,0,.18);border-right:.15em solid var(--edge);min-height:0}
+.dh-rtab{all:unset;box-sizing:border-box;position:relative;flex:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.12em;width:4.7em;
+min-height:max(var(--tap),3.4em);padding:.3em .2em;border-radius:10px 0 0 10px;background:var(--panel-2);color:var(--ink-dim);border:.13em solid var(--edge);border-right:0;
+font-weight:900;text-align:center;cursor:pointer;touch-action:manipulation}
+.dh-rtab .dh-ico{width:1.5em;height:1.5em}
+.dh-rtab__label{font-size:.92em;line-height:1.1;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dh-rtab[aria-selected="true"]{background:var(--panel-3);color:#fff;box-shadow:inset .22em 0 0 var(--accent)}
+.dh-rtab:focus-visible{outline:3px solid #7fd3ff;outline-offset:-3px}
+.dh-rtab__lock{display:none}
+.dh-rtab.is-locked{color:#b49c84}
+.dh-rtab.is-locked .dh-rtab__ico{display:none}
+.dh-rtab.is-locked .dh-rtab__lock{display:inline-flex}
+/* The egg hint beside its rail tab, out on the lawn edge with an arrow at the tab (the sheet does not
+   clip), never over the pane where the Best buy is. */
+.dh-rtab .dh-tabhint{left:auto;right:calc(100% + 1.3em);bottom:auto;top:50%;translate:0 -50%}
+.dh-rtab .dh-tabhint::after{content:"";position:absolute;left:100%;top:50%;margin:-.45em 0 0 -.1em;border:.45em solid transparent;border-left:.55em solid var(--edge)}
+.dh-hub__main{grid-row:2;display:flex;flex-direction:column;min-width:0;min-height:0}
+/* The two-view switch (Shop: Tools / Upgrades; Pets: Eggs / Your pets): pill segments. */
+.dh-seg{flex:none;display:flex;gap:.35em;padding:.45em .55em;border-bottom:.15em solid var(--edge);background:rgba(0,0,0,.1)}
+.dh-segtab{all:unset;box-sizing:border-box;position:relative;flex:1 1 0;min-width:0;min-height:var(--tap);display:flex;align-items:center;justify-content:center;gap:.35em;
+padding:0 .7em;border-radius:999px;background:var(--panel-2);color:var(--ink-dim);border:.13em solid var(--edge);font-weight:900;white-space:nowrap;cursor:pointer;touch-action:manipulation}
+.dh-segtab .dh-ico{width:1.3em;height:1.3em}
+.dh-segtab__label{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.dh-segtab[aria-selected="true"]{background:var(--panel-3);color:#fff;box-shadow:inset 0 0 0 .14em var(--accent)}
+.dh-segtab:focus-visible{outline:3px solid #7fd3ff;outline-offset:2px}
+@media (hover:hover){.dh-rtab:not([aria-selected="true"]):hover,.dh-segtab:not([aria-selected="true"]):hover{color:var(--ink);background:#4a3626}}
+/* The Best buy waits in this view or section (Phase 1): the Best buy green. */
 .dh-tab__dot{position:absolute;right:.3em;top:.25em;width:.6em;height:.6em;border-radius:999px;background:var(--good);border:.1em solid var(--edge)}
-.dh-ui.is-narrow .dh-tab span.dh-tab__label{display:none}
+.dh-segtab .dh-tab__dot{right:.55em;top:50%;margin-top:-.3em}
+/* The counter: the 2x Ore offer in one row (title and status or notice, then its same-size pair),
+   then SELL ALL (the backpack count or the overflow line under its label) and Ride down. */
+.dh-hub__foot{grid-column:1/3;display:flex;flex-direction:column;gap:.4em;padding:.45em .55em .5em;border-top:.15em solid var(--edge);background:var(--panel-2);border-radius:0 0 11px 11px}
+.dh-offer{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:.1em .5em;padding:.25em .35em .25em .5em;border-radius:10px;background:#3a2c08;
+border:.13em solid var(--edge)}
+.dh-offer__ico{width:1.45em;height:1.45em}
+.dh-offer__txt{min-width:0;display:flex;flex-direction:column;gap:.05em}
+.dh-offer__title{font-weight:900;color:#ffe08a;line-height:1.15}
+.dh-offer__status{font-size:.95em;font-weight:800;color:#ffe9b0}
+.dh-offer .dh-pair{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:1fr}
+.dh-offer .dh-pair>.dh-btn{padding:0 .8em;margin-bottom:.22em}
+.dh-counter{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5em;align-items:stretch}
+.dh-sell{width:100%;min-height:calc(var(--tap) + .6em);padding:.15em .7em;gap:.5em;white-space:normal}
+.dh-sell .dh-ico{width:1.55em;height:1.55em}
+.dh-sell__txt{display:flex;flex-direction:column;align-items:flex-start;min-width:0;line-height:1.05;text-align:left}
+/* The label wraps inside the button on narrow sheets rather than clip (800x450: "Backpack empty", QA R2-22). */
+.dh-sell__main{font-size:1.2em;overflow-wrap:break-word}
+.dh-sell__sub{font-size:.92em;font-weight:800;opacity:.82;margin-top:.15em}
+.dh-sell__sub.dh-sellbox__over{opacity:1;color:#5a3a00}
+.dh-ridedown{min-height:calc(var(--tap) + .6em);padding:0 1em;font-size:1.05em}
 /* The Inspector's first-sell / first-purchase line (QA R3-06): the cards' strip, below the tab
    pane. Only the scrolling pane's bottom edge moves while it shows; no tile or button moves. The
    wrapper is the always-rendered live region (no box of its own while the strip is gone). */
@@ -664,8 +700,7 @@ border:.18em solid rgba(18,11,7,.9);box-shadow:0 .22em 0 rgba(0,0,0,.45);touch-a
 .dh-ui.is-short .dh-depth{font-size:2.05em}
 .dh-ui.is-short .dh-stamp__ring{width:6em;height:6em}
 .dh-ui.is-short .dh-stamp__letter{font-size:3.5em}
-@media (max-aspect-ratio:1/1){.dh-hub{grid-template-columns:1fr;grid-template-rows:auto auto 1fr}.dh-hub__side{border-right:0;border-bottom:.15em solid var(--edge);max-height:42vh}
-.dh-left{width:14em}.dh-bc{width:min(24em,60vw)}}
+@media (max-aspect-ratio:1/1){.dh-left{width:14em}.dh-bc{width:min(24em,60vw)}}
 
 @media (prefers-reduced-motion:reduce){
 .dh-ui .dh-lift.is-full,.dh-ui .dh-lift.is-rumble,.dh-ui .dh-pack.is-full,.dh-ui .dh-hint__box,.dh-ui .dh-hint__arrow,.dh-ui .dh-tabhint,.dh-ui .is-hint,
@@ -694,6 +729,6 @@ export function injectStyles(doc: Document): void {
   const el = doc.createElement('style');
   el.setAttribute('id', id);
   // The @font-face rule (the inline Nunito woff2) goes first, then the UI sheet.
-  el.textContent = FONT_CSS + CSS + P3O_CSS + P3P_CSS + P3G_CSS;
+  el.textContent = FONT_CSS + CSS + P3O_CSS + P3P_CSS + P3G_CSS + P4S_CSS + P4H_CSS;
   head.appendChild(el);
 }

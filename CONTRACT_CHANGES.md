@@ -188,3 +188,14 @@ Set by the lead before the four lanes started (O: Work Orders, P: P2 rooms, Moth
   - `CharactersApi.cinematic` is true during the finale too (so a tab hide skips it and Wendy waits); `finale` is true for the finale alone.
   - `BALANCE` sections `orders` (lane O), `p2` (lane P; the lead added `p2.lode.spawnWindowS`), `ladder` (lane G), `voidArt` (lane V).
 - Shared files carry one marker per lane (`// [P3-O ui]` and so on) in `ui.ts`, `audio.ts`, `content/inspector.ts`, `main.ts` (debug hooks), `core/events.ts` and `config/balance.ts`. Strings live in per-lane tables (`src/ui/i18n/en.p3o.ts`, `en.p3p.ts`, `en.p3g.ts`) spread into `enContent` and `en`; styles in `src/ui/styles.p3o.ts`, `styles.p3p.ts`, `styles.p3g.ts`, appended after the main sheet.
+
+## Roadmap Phase 4 (applied; additive)
+
+Set by the lead before the three lanes started (S: the shop and the lawn, H: the 3D hatch and portraits, F: find models in the rock).
+
+- `RenderApi.setViewInset(right)` (built by the lead): a sheet over the right edge shifts the camera's view so the scene centres in the uncovered part; eased, snapped under reduced motion; `worldToScreen` / `screenToCell` follow it.
+- `RenderApi.petPortrait(species)` / `findPortrait(findId)`: data URLs of portraits rendered from the models (null until baked or without WebGL); `src/ui/portrait.ts` `petPortrait(kit, species)` / `findPortrait(kit, findId)` return DOM elements that swap in the portrait on `portraits:ready`.
+- Events: `hatch:reveal { species, rarity }`, `portraits:ready`; lane H added `hatch:stage { phase, kind, species, rarity, step, stage }` and the debug-only `hatch:preview`.
+- The hub sets `--dh-sheet-w` and `is-hub` on the UI root while open (lane S); lane H centres the hatch caption in the uncovered part with it.
+- `BALANCE` sections `showcase` (lane H: `hatch`, `portraits`) and `findArt` (lane F); lane S's sheet sizes live in its stylesheet.
+- Per-lane markers `[P4-S|H|F ...]` in `ui.ts`, `renderer.ts`, `audio.ts`, `main.ts`, `events.ts`, `balance.ts`; strings `src/ui/i18n/en.p4{s,h}.ts`, styles `src/ui/styles.p4{s,h}.ts`.

@@ -87,6 +87,15 @@ Use a saved game past 375 m, or jump there in the console (`__dh.setDepth(420)`,
 - **Gerald finale** (`__dh.setDepth(995)`, then Rebirth tab → Wake Gerald, or `__dh.finale(3)`): note whether the timing ring and the snore make sense, and whether they catch the ore. Ask them which twist they picked and whether they noticed it in Field #2.
 - **The Void** (`__dh.void()`): ask "Where are you?" Pass if they mention space, stars or the bottom of the world.
 
+## Phase 4 checks (Presentation)
+
+- **Next upgrade in 3 s** (the roadmap's gate): with a first-time player, time from the shop sliding in to their pointer reaching an upgrade they can afford. Pass: 3 s or less for 4 of 5 players. Note whether they used the "Best buy" ribbon or a lawn signpost.
+- **The lawn signposts:** do players notice and use them (Shop, Eggs, Museum, Sell, Ride down), or only the sheet? Does the open lawn make the surface feel like a place? Ask: "Where were you just now?"
+- **The 3D hatch** (buy an egg, or `__dh.hatch('crystal', 4)` on the lawn): watch the build-up. Do they wait for it, or skip it? Ask what rarity they got before the card says.
+- **Portraits:** after a minute of play, do the pet and find pictures read as the same creatures and things they see in the game?
+- **Finds in the rock** (`__dh.findAt(0)`): can they tell what the find is before digging it?
+- **Devices:** repeat the first 5 minutes on a Chromebook and an Android phone in the CrazyGames QA tool, and compare screenshots with a Windows desktop (`CUT_CORNERS.md` #45).
+
 ## Results (fill in)
 
 | Player | Device | Q1 | Q2 | Q3 | Q4 | First sell | Rides | Top quote |

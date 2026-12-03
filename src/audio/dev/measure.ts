@@ -33,6 +33,7 @@ import { allBaked } from '../baked';
 import { BANK_RATE, SoundBank, defaultOfflineFactory, type OfflineFactory } from '../bank';
 import { AudioEngine, BUS, ENGINE, type BusId, type Voice } from '../engine';
 import * as sfx from '../sfx';
+import * as sfxP4H from '../sfx.p4h';
 import { SingingHole, newCadenceOut, newComboOut, newNoteOut, type NoteOut } from '../singing';
 
 export type MixCategory = 'tool' | 'hit' | 'break' | 'ore' | 'reward' | 'sting' | 'ui' | 'sfx' | 'bed' | 'part';
@@ -345,6 +346,12 @@ function liveItems(): LiveItem[] {
   add('hatch.crack', 2.2, (e) => busOf(sfx.eggCrack(e)));
   add('hatch.fanfare.0', 2.0, (e) => busOf(sfx.hatchFanfare(e, 0, 0)));
   add('hatch.fanfare.4', 2.5, (e) => busOf(sfx.hatchFanfare(e, 4, 0)));
+  // Roadmap Phase 4 (lane H): the 3D hatch timeline's sounds (levels copied from the old eggCrack).
+  add('hatch.wobble', 1.0, (e) => busOf(sfxP4H.eggWobble(e)));
+  add('hatch.step.0', 1.0, (e) => busOf(sfxP4H.rarityStep(e, 0)));
+  add('hatch.step.4', 1.2, (e) => busOf(sfxP4H.rarityStep(e, 4)));
+  add('hatch.shell', 1.2, (e) => busOf(sfxP4H.shellCrack(e)));
+  add('hatch.burst', 1.5, (e) => busOf(sfxP4H.shellBurst(e)));
   add('rumble', 4.0, (e) => busOf(sfx.rumble(e, 3)));
   add('cavein', 2.0, (e) => busOf(sfx.caveIn(e, false)));
   add('cavein.guard', 2.0, (e) => busOf(sfx.caveIn(e, true)));

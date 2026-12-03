@@ -1,38 +1,62 @@
 /**
  * Lane D. Surface hub (SPEC §15): a full panel (gameplay.block('panel:hub') while open) that opens
- * on 'surface:ready'. Left column: the big "SELL ALL +1.2K" button (coins count up), the 2x Ore
- * rewarded offer (data-ad="oreBoost") with its coin twin (data-ad-alt="oreBoost") of identical
- * size and style in every state, and "Ride down". Right: tabs Tools, Upgrades, Eggs, Pets, Museum,
- * Rebirth.
+ * on 'surface:ready'.
+ *
+ * Roadmap Phase 4 (lane S), "a lighter shop that leaves the lawn visible" (ROADMAP opportunity 4):
+ * the hub is the stall counter, a sheet docked on the right (hubSheetSize: 44% of the width, at
+ * least 32em, so ~53% at 800x450; full height) that slides in while the camera's view shifts left
+ * (render.setViewInset) so the lawn, the miner and the stands stay visible and centred beside it.
+ * While open, the UI root carries `is-hub` and `--dh-sheet-w` (the covered strip, px): the left HUD
+ * and the backpack bar step aside, toasts, banners and the surface bubble centre on the open lawn
+ * (styles.p4s.ts), and lane H centres its reveals there too. No backdrop: a press on the open lawn
+ * closes the hub, as the backdrop did.
+ *  - Header: title, the Orders button (Roadmap Phase 3), the coin pill, close.
+ *  - Left rail (vertical tabs): four sections, Shop (Tools and Upgrades), Pets (Eggs and your
+ *    pets), Museum, Rebirth (a locked teaser until Gerald has been seen). Shop and Pets show a
+ *    segmented switch above the pane whose two tabs are the old shop-tab-<tools|upgrades|eggs|pets>
+ *    controls; Museum and Rebirth's rail tabs are shop-tab-museum / shop-tab-rebirth.
+ *  - The pane (one scroll area) and the Inspector strip below it.
+ *  - Footer, the counter: the 2x Ore offer (data-ad="oreBoost" and its same-size coin twin
+ *    data-ad-alt="oreBoost") in one row, then the big SELL ALL (backpack count, or the overflow
+ *    line, under its label) and Ride down. The footer is bottom-anchored: nothing that appears or
+ *    hides in it moves Sell or Ride down.
+ *  - The lawn as navigation (hubSigns.ts): signposts over the shop hut, the egg pedestal, the
+ *    Museum, the sell stand and the lift tower, a second way in.
+ * Every visit opens on the Shop, on the view that holds the Best buy (Tools on the first visit, with
+ * the Pickaxe's "Start here!"), and the Upgrades view lists the Best buy first, fixed while the view
+ * shows (nothing moves under the pointer when the advice changes after a purchase). An explicit tab
+ * (openPanel('rebirth' | 'museumCard')) still wins.
+ * Focus: the hub layer is the dialog (role=dialog, aria-modal, labelled "The Surface"), so the
+ * signposts belong to it; Tab runs header, rail, switch, pane, footer, then the signposts, and
+ * wraps (two focus guards). Esc closes (ui.ts).
+ *
  * First visit: the shop opens on Tools with the Pickaxe highlighted (SPEC §13).
  * Inspector strip (QA R3-06): the first sale and the first purchase happen here, where game time
- * stands still, so their Inspector lines show in a strip above the tab pane at that moment
+ * stands still, so their Inspector lines show in a strip below the pane at that moment
  * ('inspector:hub' -> showLine), styled like a discovery card's strip, not in the speech bubble.
- * Hidden it takes no space; shown, only the scrolling tab pane gets shorter (no button moves).
+ * Hidden it takes no space; shown, only the scrolling pane gets shorter (no button moves).
  *
  * Phase 1 "Feel" (Lane U):
  *  - Best buy: economy/advice.ts bestBuy() scores the affordable, visible Tools and Upgrades items
- *    by earning-rate gain per coin; the winner wears a ribbon and a soft glow, and its tab a dot
- *    when another tab is showing. Recomputed on 'coins:changed', 'sell', 'purchase' and hub open
- *    (and when the FTUE Pickaxe highlight starts or stops), never per frame. While the "Start
- *    here!" highlight is up there is no Best buy; before the first purchase only the tool can win.
+ *    by earning-rate gain per coin; the winner wears a ribbon and a soft glow, and its view's tab
+ *    (and the Shop rail tab and the shop hut's sign, while another section shows) a dot. Recomputed
+ *    on 'coins:changed', 'sell', 'purchase' and hub open (and when the FTUE Pickaxe highlight starts
+ *    or stops), never per frame. While the "Start here!" highlight is up there is no Best buy;
+ *    before the first purchase only the tool can win.
  *  - Sell moment: on 'sell' the coin shower scales with the payout (logarithmic, capped), a big
  *    "+amount" bursts from the Sell button and the coin pill bumps.
  *
- * Roadmap Phase 2 "Rhythm" (Lane U2): the sell box shows "Overflow · 4 at half value" while the
- * backpack carries overflow ore (Worth is backpack.value, which already counts it at half), and
- * the Best buy model hears the tool tier and whether the overflow is open.
+ * Roadmap Phase 2 "Rhythm" (Lane U2): the Sell button's second line says "Overflow · 4 at half
+ * value" while the backpack carries overflow ore (its value is backpack.value, which already counts
+ * it at half), and the Best buy model hears the tool tier and whether the overflow is open.
  *
- * Roadmap Phase 3 (lane O), Work Orders: an "Orders" button in the header (between the title and
- * the coin pill, the same height as the close button, so the header does not grow and nothing
- * moves; hidden until the orders unlock) opens the Inspector's clipboard (panels/orders.ts) in the
- * tab pane, with no tab selected; a tab, or the button again, goes back. The tab bar stays at six
- * tabs and the side column (Sell, 2x Ore, Ride down) is untouched: at 800x450 it has no room
- * left (ROADMAP opportunity 4: the hub is already too big). The button carries a green badge
- * with the number of orders ready to claim (and a soft glow), and a "New" tag until the clipboard
- * is first opened. The Inspector speaks in the strip: once when the orders unlock (the first
- * visit after it), on the first visit of a session while none of the day's orders is claimed, and when
- * the third daily is claimed.
+ * Roadmap Phase 3 (lane O), Work Orders: an "Orders" button in the header (hidden until the
+ * orders unlock) opens the Inspector's clipboard (panels/orders.ts) in the pane, with no tab
+ * selected; a tab, or the button again, goes back. The button carries a green badge with the
+ * number of orders ready to claim (and a soft glow), and a "New" tag until the clipboard is first
+ * opened. The Inspector speaks in the strip: once when the orders unlock (the first visit after
+ * it), on the first visit of a session while none of the day's orders is claimed, and when the
+ * third daily is claimed.
  */
 import type { ShopItemView } from '../core/contracts';
 import { INSPECTOR_TRIGGERS } from '../content/inspector';
@@ -42,7 +66,8 @@ import { COOLDOWN, ORDER_DAILY } from '../core/state';
 import { bestBuy, type AdviceStats, type BuyKind } from '../economy/advice';
 import { Flag, NumSlot, Replay, TextSlot, Vis, add, button, h, icon, testid } from './dom';
 import {
-  ICON_BOOST, ICON_CLOSE, ICON_COIN, ICON_DOWN, ICON_MUSEUM, ICON_PAW, ICON_PICK, ICON_REBIRTH, ICON_UPGRADE, ICON_VIDEO, PORTRAIT_INSPECTOR, eggIcon, findIcon,
+  ICON_BOOST, ICON_CLOSE, ICON_COIN, ICON_DOWN, ICON_LOCK, ICON_MUSEUM, ICON_PAW, ICON_PICK, ICON_REBIRTH, ICON_SHOP, ICON_UPGRADE, ICON_VIDEO,
+  PORTRAIT_INSPECTOR, eggIcon, findIcon,
 } from './icons';
 import { has, t } from './i18n';
 import { newPair, pairState, type CountUp } from './logic/core';
@@ -56,11 +81,64 @@ import { MuseumTab } from './panels/museumTab';
 import { RebirthTab } from './panels/rebirthTab';
 import { rideDownFromHub } from './panels/ride';
 import { OrdersPanel } from './panels/orders';
+import { HubSigns, type PlaceId } from './hubSigns';
 
 export type TabId = 'tools' | 'upgrades' | 'eggs' | 'pets' | 'museum' | 'rebirth';
 export const TAB_IDS: readonly TabId[] = ['tools', 'upgrades', 'eggs', 'pets', 'museum', 'rebirth'];
 /** What the pane shows: a tab, or the Inspector's clipboard (Roadmap Phase 3, no tab of its own). */
 export type PaneId = TabId | 'orders';
+
+/** Roadmap Phase 4: the rail's sections. Shop and Pets hold two views each (the switch above the pane). */
+export type SectionId = 'shop' | 'pets' | 'museum' | 'rebirth';
+export const SECTION_IDS: readonly SectionId[] = ['shop', 'pets', 'museum', 'rebirth'];
+
+export function sectionOf(id: PaneId): SectionId | null {
+  switch (id) {
+    case 'tools':
+    case 'upgrades':
+      return 'shop';
+    case 'eggs':
+    case 'pets':
+      return 'pets';
+    case 'museum':
+    case 'rebirth':
+      return id;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Docked sheet size (Roadmap Phase 4): 44% of the width, never under 32em of the UI font (800x450
+ * needs ~53% for one column of cards at legible sizes), never over 60%. Screens narrower than
+ * 1.1:1 (portrait, not supported) get the whole width and no lawn.
+ */
+export const HUB_SHEET = { minEm: 32, vw: 0.44, maxVw: 0.6, landscapeFrom: 1.1 } as const;
+
+/** The UI root font size in px (styles.ts --fs: clamp(13px, min(1.6vh, .9vw) + 6px, 18px)). */
+export function uiFontPx(w: number, h: number): number {
+  return Math.max(13, Math.min(18, Math.min(0.016 * h, 0.009 * w) + 6));
+}
+
+export interface SheetSize {
+  /** The sheet's own width (px). */
+  width: number;
+  /** The strip it covers at the right edge (width + the right margin): --dh-sheet-w and the view inset. 0 = no lawn. */
+  covered: number;
+}
+
+export function hubSheetSize(w: number, h: number, out: SheetSize = { width: 0, covered: 0 }): SheetSize {
+  const fs = uiFontPx(w, h);
+  const margin = Math.round(0.5 * fs + 4);
+  if (!(w > 0) || !(h > 0) || w < h * HUB_SHEET.landscapeFrom) {
+    out.width = Math.max(0, Math.round(w - 2 * margin));
+    out.covered = 0;
+    return out;
+  }
+  out.width = Math.round(Math.min(w * HUB_SHEET.maxVw, Math.max(HUB_SHEET.minEm * fs, w * HUB_SHEET.vw)));
+  out.covered = out.width + margin;
+  return out;
+}
 
 /** state.hints flags (saved): the orders were introduced; the clipboard was opened once. */
 export const ORDERS_INTRO_FLAG = 'orders.intro';
@@ -116,29 +194,61 @@ const TAB_ICON: Record<TabId, string> = {
   museum: ICON_MUSEUM,
   rebirth: ICON_REBIRTH,
 };
+const SECTION_ICON: Record<SectionId, string> = {
+  shop: ICON_SHOP,
+  pets: ICON_PAW,
+  museum: ICON_MUSEUM,
+  rebirth: ICON_REBIRTH,
+};
+/** The sign of the place that shows a section. */
+const SECTION_PLACE: Record<SectionId, PlaceId | null> = { shop: 'shop', pets: 'eggs', museum: 'museum', rebirth: null };
+
+interface TabSlot {
+  btn: HTMLElement;
+  tab: HubTab | null;
+  selected: Flag;
+  dot: Vis;
+  dotOn: boolean;
+  label: string;
+}
+
+interface RailSlot {
+  btn: HTMLElement;
+  selected: Flag;
+  dot: Vis;
+  dotOn: boolean;
+  hint: Vis;
+  glow: Flag;
+  label: string;
+}
 
 export class Hub {
   readonly el: HTMLElement;
+  private readonly sheet: HTMLElement;
   private readonly vis: Vis;
   private readonly coins: NumSlot;
   private readonly coinPill: HTMLElement;
   private readonly coinBump: Replay;
   private readonly sellBtn: HTMLButtonElement;
+  /** Where the sale bursts from: the Sell button, or the sell stand's sign while it sells. */
+  private sellFrom: HTMLElement | null = null;
   /** Polite status with the last sale's amount (screen readers; visually hidden). */
   private readonly soldSay: TextSlot;
   private readonly sellTxt: TextSlot;
   private lastSellValue = -1;
   private lastSellCount = -1;
   private readonly packTxt: TextSlot;
-  private readonly worthTxt: NumSlot;
+  private readonly packGone: Flag;
   private lastPackCount = -1;
   private lastPackCap = -1;
-  /** Roadmap Phase 2: the overflow row (hidden while backpack.extra is 0). */
+  /** Roadmap Phase 2: the overflow line (hidden while backpack.extra is 0). */
   private readonly overTxt: TextSlot;
   private readonly overGone: Flag;
   private lastExtra = -1;
   private readonly offerStatus: TextSlot;
-  private readonly offerStatusVis: Vis;
+  private readonly offerStatusGone: Flag;
+  /** The offer's title shows while it can be bought; active or cooling down, the status line says it all. */
+  private readonly offerTitleGone: Flag;
   private readonly offerNotice: Vis;
   private readonly offerNoticeTxt: TextSlot;
   private readonly adVis: Vis;
@@ -149,11 +259,23 @@ export class Hub {
   private readonly pair = newPair();
   private lastOfferSecs = -1;
   private lastOfferMode = '';
+  private readonly rideBtn: HTMLButtonElement;
   private readonly rideTxt: TextSlot;
-  private readonly tabs = new Map<TabId, { btn: HTMLElement; tab: HubTab | null; hint: Vis; selected: Flag; glow: Flag; dot: Vis; dotOn: boolean }>();
+  private readonly tabs = new Map<TabId, TabSlot>();
+  private readonly rails = new Map<SectionId, RailSlot>();
+  /** The two segmented switches (Shop: Tools / Upgrades; Pets: Eggs / Your pets). */
+  private readonly segShop: Flag;
+  private readonly segPets: Flag;
+  private readonly rebirthLocked: Flag;
+  private lastGerald: boolean | null = null;
+  private lastEggHint = false;
   private current: PaneId = 'tools';
   /** The tab the clipboard button returns to. */
   private lastTab: TabId = 'tools';
+  /** The view each two-view section reopens on. */
+  private lastShop: TabId = 'tools';
+  private lastPets: TabId = 'eggs';
+  private paneLabel = '';
   // ---- Work Orders (Roadmap Phase 3, lane O) ----
   readonly orders: OrdersPanel;
   private readonly ordBtn: HTMLButtonElement;
@@ -163,6 +285,7 @@ export class Hub {
   private readonly ordBadgeGone: Flag;
   private readonly ordNewGone: Flag;
   private readonly ordBump: Replay;
+  private readonly closeBtn: HTMLButtonElement;
   private lastReady = -1;
   private lastOrdPressed: boolean | null = null;
   /** The orders' day this session already greeted (the "fresh orders" line), and the lines used. */
@@ -171,6 +294,8 @@ export class Hub {
   private readonly pane: HTMLElement;
   readonly tools: ToolsTab;
   readonly upgrades: UpgradesTab;
+  /** The lawn's signposts (Roadmap Phase 4). */
+  readonly signs: HubSigns;
   /** The current Best buy (null: none), and the FTUE highlight state it was computed under. */
   private bestKind: BuyKind | null = null;
   private adviceHint = false;
@@ -191,6 +316,14 @@ export class Hub {
   private sayLeft = 0;
   private sayUp = 0;
   private sayNext = '';
+  // ---- the docked sheet (Roadmap Phase 4) ----
+  private readonly size: SheetSize = { width: 0, covered: 0 };
+  private screenW = 1280;
+  private screenH = 720;
+  private lastSheetW = -1;
+  /** The inset last applied (px; -1 = never), and whether the root carries is-hub. */
+  private lastInset = -1;
+  private rootHub = false;
 
   constructor(
     private readonly kit: Kit,
@@ -198,19 +331,21 @@ export class Hub {
   ) {
     const doc = kit.doc;
     const ctx = kit.ctx;
-    this.el = h(doc, 'div', 'dh-modal dh-off');
+    // The whole layer is the dialog: the sheet and the lawn's signposts.
+    this.el = h(doc, 'div', 'dh-modal dh-hubwrap dh-off');
+    this.el.setAttribute('role', 'dialog');
+    this.el.setAttribute('aria-modal', 'true');
+    this.el.setAttribute('aria-label', t('hub.title'));
     const sheet = testid(h(doc, 'div', 'dh-sheet dh-hub'), 'hub');
-    sheet.setAttribute('role', 'dialog');
-    sheet.setAttribute('aria-modal', 'true');
-    sheet.setAttribute('aria-label', t('hub.title'));
-    this.el.appendChild(sheet);
+    this.sheet = sheet;
+    // A press on the open lawn (not a signpost, not the sheet) closes the hub, like the old backdrop.
     this.el.addEventListener('click', (ev: Event) => {
       if (ev.target === this.el && kit.busy?.() !== true) this.hooks.close();
     });
 
     // ---- header ----
     const head = h(doc, 'div', 'dh-hub__head');
-    const title = h(doc, 'h2', 'dh-h1', t('hub.title'));
+    const title = h(doc, 'h2', 'dh-h1 dh-hub__title', t('hub.title'));
     this.coinPill = h(doc, 'div', 'dh-hub__coins dh-num');
     const coinNum = h(doc, 'span');
     add(this.coinPill, icon(doc, ICON_COIN), coinNum);
@@ -222,6 +357,7 @@ export class Hub {
     testid(close, 'hub-close');
     close.setAttribute('aria-label', t('ui.close'));
     close.appendChild(icon(doc, ICON_CLOSE));
+    this.closeBtn = close;
     // Work Orders (lane O): the Inspector's clipboard, opened in the pane. Hidden until unlocked.
     this.ordBtn = button(doc, 'dh-btn--dark dh-ordbtn', null, () => this.toggleOrders(), kit.unlock);
     testid(this.ordBtn, 'hub-orders');
@@ -243,100 +379,88 @@ export class Hub {
     this.ordBump = new Replay(this.ordBtn, 'dh-bump');
     add(head, title, this.ordBtn, this.coinPill, close);
 
-    // ---- side: sell, 2x ore, ride down ----
-    const side = h(doc, 'div', 'dh-hub__side');
-    const sellbox = h(doc, 'div', 'dh-sellbox');
-    const r1 = h(doc, 'div', 'dh-sellbox__row');
-    const packTxt = h(doc, 'b', 'dh-num');
-    add(r1, h(doc, 'span', undefined, t('hub.backpack')), packTxt);
-    // Roadmap Phase 2: "Overflow · 4 at half value" while the backpack carries overflow ore.
-    const rOver = h(doc, 'div', 'dh-sellbox__row dh-sellbox__over');
-    const overTxt = h(doc, 'span', 'dh-num');
-    rOver.appendChild(overTxt);
-    const r2 = h(doc, 'div', 'dh-sellbox__row');
-    const worth = h(doc, 'b', 'dh-num');
-    add(r2, h(doc, 'span', undefined, t('hub.worth')), worth);
-    this.sellBtn = button(doc, 'dh-btn--primary dh-sell', null, () => this.sell(), kit.unlock);
-    testid(this.sellBtn, 'sell-all');
-    const sellTxt = h(doc, 'span');
-    add(this.sellBtn, icon(doc, ICON_COIN), sellTxt);
-    // The sale's amount for screen readers: the burst and shower are aria-hidden (guidelines review).
-    const soldSay = h(doc, 'span', 'dh-sr');
-    soldSay.setAttribute('role', 'status');
-    soldSay.setAttribute('aria-live', 'polite');
-    this.soldSay = new TextSlot(soldSay);
-    add(sellbox, r1, rOver, r2, this.sellBtn, soldSay);
-    this.overTxt = new TextSlot(overTxt);
-    this.overGone = new Flag(rOver, 'dh-gone');
-    this.overGone.set(true);
-    this.packTxt = new TextSlot(packTxt);
-    this.worthTxt = new NumSlot(worth, fmtCoins);
-    this.sellTxt = new TextSlot(sellTxt);
-
-    const offer = h(doc, 'div', 'dh-offer');
-    const otitle = h(doc, 'div', 'dh-offer__title');
-    add(otitle, icon(doc, ICON_BOOST), h(doc, 'span', undefined, t('offer.oreBoost.title')));
-    const ostatus = h(doc, 'div', 'dh-offer__status');
-    const onotice = testid(h(doc, 'div', 'dh-notice'), 'offer-notice');
-    this.pairEl = h(doc, 'div', 'dh-pair');
-    const ad = button(doc, '', null, () => this.watchBoost(), kit.unlock);
-    ad.setAttribute('data-ad', 'oreBoost');
-    add(ad, icon(doc, ICON_VIDEO), h(doc, 'span', undefined, t('ads.watch')));
-    const alt = button(doc, '', null, () => this.buyBoost(), kit.unlock);
-    alt.setAttribute('data-ad-alt', 'oreBoost');
-    const altTxt = h(doc, 'span');
-    add(alt, icon(doc, ICON_COIN), altTxt);
-    add(this.pairEl, ad, alt);
-    add(offer, otitle, ostatus, onotice, this.pairEl);
-    this.offerStatus = new TextSlot(ostatus);
-    this.offerStatusVis = new Vis(ostatus);
-    this.offerNotice = new Vis(onotice);
-    this.offerNoticeTxt = new TextSlot(onotice);
-    this.pairGone = new Flag(this.pairEl, 'dh-gone');
-    this.adVis = new Vis(ad);
-    this.altVis = new Vis(alt);
-    this.altCost = new NumSlot(altTxt, fmtCoins);
-
-    const ride = button(doc, 'dh-btn--dark dh-ridedown', null, () => this.rideDown(), kit.unlock);
-    testid(ride, 'ride-down');
-    const rideTxt = h(doc, 'span');
-    add(ride, rideTxt, icon(doc, ICON_DOWN));
-    this.rideTxt = new TextSlot(rideTxt);
-    add(side, sellbox, offer, ride);
-
-    // ---- main: tabs ----
-    const main = h(doc, 'div', 'dh-hub__main');
-    const tabsEl = h(doc, 'div', 'dh-tabs');
-    tabsEl.setAttribute('role', 'tablist');
+    // ---- the rail: four sections (vertical tabs) ----
+    const rail = h(doc, 'div', 'dh-hub__rail');
+    rail.setAttribute('role', 'tablist');
+    rail.setAttribute('aria-orientation', 'vertical');
+    rail.setAttribute('aria-label', t('hub.sections'));
     this.pane = h(doc, 'div', 'dh-pane');
     this.pane.setAttribute('role', 'tabpanel');
-    for (const id of TAB_IDS) {
+    this.pane.setAttribute('id', 'dh-hub-pane');
+    for (const sid of SECTION_IDS) {
       const b = doc.createElement('button');
       b.type = 'button';
-      b.className = 'dh-tab';
+      b.className = 'dh-rtab';
       b.setAttribute('role', 'tab');
-      testid(b, 'shop-tab-' + id);
-      const lbl = h(doc, 'span', 'dh-tab__label', t('hub.tab.' + id));
-      const tip = h(doc, 'span', 'dh-tabhint', id === 'eggs' ? t('hint.egg') : '');
-      // The Best buy waits on this tab (Phase 1): a small dot, also named in the tab's label.
+      b.setAttribute('aria-controls', 'dh-hub-pane');
+      // Museum and Rebirth are single views: their rail tab is the old shop-tab-* control.
+      testid(b, sid === 'museum' || sid === 'rebirth' ? 'shop-tab-' + sid : 'hub-section-' + sid);
+      const label = t('hub.section.' + sid);
+      const ico = icon(doc, SECTION_ICON[sid], 'dh-ico dh-rtab__ico');
+      const lbl = h(doc, 'span', 'dh-rtab__label', label);
+      const tip = h(doc, 'span', 'dh-tabhint', sid === 'pets' ? t('hint.egg') : '');
+      tip.setAttribute('aria-hidden', 'true');
       const dot = h(doc, 'span', 'dh-tab__dot');
       dot.setAttribute('aria-hidden', 'true');
-      add(b, icon(doc, TAB_ICON[id]), lbl, tip, dot);
-      b.setAttribute('aria-label', t('hub.tab.' + id));
+      add(b, ico);
+      if (sid === 'rebirth') add(b, icon(doc, ICON_LOCK, 'dh-ico dh-rtab__lock'));
+      add(b, lbl, tip, dot);
+      b.setAttribute('aria-label', label);
+      b.addEventListener('click', (ev: Event) => {
+        kit.unlock();
+        this.openSection(sid);
+        if ((ev as MouseEvent).detail > 0 && typeof b.blur === 'function') b.blur();
+      });
+      rail.appendChild(b);
+      const hint = new Vis(tip);
+      hint.set(false);
+      const dotVis = new Vis(dot);
+      dotVis.set(false);
+      const slot: RailSlot = { btn: b, selected: new Flag(b, 'is-selected'), dot: dotVis, dotOn: false, hint, glow: new Flag(b, 'is-hint'), label };
+      this.rails.set(sid, slot);
+      if (sid === 'museum' || sid === 'rebirth') this.tabs.set(sid, { btn: b, tab: null, selected: slot.selected, dot: dotVis, dotOn: false, label });
+    }
+    const rebirthBtn = this.rails.get('rebirth')!.btn;
+    this.rebirthLocked = new Flag(rebirthBtn, 'is-locked');
+
+    // ---- the two-view sections' switches (above the pane) ----
+    const segShopEl = h(doc, 'div', 'dh-seg');
+    const segPetsEl = h(doc, 'div', 'dh-seg');
+    for (const [seg, sid] of [[segShopEl, 'shop'], [segPetsEl, 'pets']] as const) {
+      seg.setAttribute('role', 'tablist');
+      seg.setAttribute('aria-label', t('hub.sub.' + sid));
+    }
+    for (const id of TAB_IDS) {
+      const sec = sectionOf(id);
+      if (sec !== 'shop' && sec !== 'pets') continue;
+      const b = doc.createElement('button');
+      b.type = 'button';
+      b.className = 'dh-segtab';
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-controls', 'dh-hub-pane');
+      testid(b, 'shop-tab-' + id);
+      const label = id === 'pets' ? t('hub.tab.petsList') : t('hub.tab.' + id);
+      const lbl = h(doc, 'span', 'dh-segtab__label', label);
+      // The Best buy waits in this view (Phase 1): a small dot, also named in the tab's label.
+      const dot = h(doc, 'span', 'dh-tab__dot');
+      dot.setAttribute('aria-hidden', 'true');
+      add(b, icon(doc, TAB_ICON[id]), lbl, dot);
+      b.setAttribute('aria-label', label);
       b.addEventListener('click', (ev: Event) => {
         kit.unlock();
         this.select(id);
         if ((ev as MouseEvent).detail > 0 && typeof b.blur === 'function') b.blur();
       });
-      tabsEl.appendChild(b);
-      const hint = new Vis(tip);
-      hint.set(false);
+      (sec === 'shop' ? segShopEl : segPetsEl).appendChild(b);
       const dotVis = new Vis(dot);
       dotVis.set(false);
-      this.tabs.set(id, { btn: b, tab: null, hint, selected: new Flag(b, 'is-selected'), glow: new Flag(b, 'is-hint'), dot: dotVis, dotOn: false });
+      this.tabs.set(id, { btn: b, tab: null, selected: new Flag(b, 'is-selected'), dot: dotVis, dotOn: false, label });
     }
+    this.segShop = new Flag(segShopEl, 'dh-gone');
+    this.segPets = new Flag(segPetsEl, 'dh-gone');
+
     // The Inspector strip: his portrait, name and line, the discovery cards' look (QA R3-06). It sits
-    // below the tab pane, so showing or hiding it never moves a tile or Buy button under the pointer;
+    // below the pane, so showing or hiding it never moves a tile or Buy button under the pointer;
     // the live region is an always-rendered wrapper, so a screen reader hears a line that appears.
     const live = h(doc, 'div', 'dh-hubsay-live');
     live.setAttribute('role', 'status');
@@ -351,12 +475,80 @@ export class Hub {
     this.sayGone = new Flag(say, 'dh-gone');
     this.sayGone.set(true);
     add(live, say);
-    add(main, tabsEl, this.pane, live);
-    add(sheet, head, side, main);
+    const main = h(doc, 'div', 'dh-hub__main');
+    add(main, segShopEl, segPetsEl, this.pane, live);
+
+    // ---- footer, the counter: 2x Ore, then Sell and Ride down ----
+    const foot = h(doc, 'div', 'dh-hub__foot');
+    const offer = h(doc, 'div', 'dh-offer');
+    const otxt = h(doc, 'div', 'dh-offer__txt');
+    const otitle = h(doc, 'div', 'dh-offer__title', t('offer.oreBoost.title'));
+    const ostatus = h(doc, 'div', 'dh-offer__status');
+    const onotice = testid(h(doc, 'div', 'dh-notice'), 'offer-notice');
+    add(otxt, otitle, ostatus, onotice);
+    this.pairEl = h(doc, 'div', 'dh-pair');
+    const ad = button(doc, '', null, () => this.watchBoost(), kit.unlock);
+    ad.setAttribute('data-ad', 'oreBoost');
+    add(ad, icon(doc, ICON_VIDEO), h(doc, 'span', undefined, t('ads.watch')));
+    const alt = button(doc, '', null, () => this.buyBoost(), kit.unlock);
+    alt.setAttribute('data-ad-alt', 'oreBoost');
+    const altTxt = h(doc, 'span');
+    add(alt, icon(doc, ICON_COIN), altTxt);
+    add(this.pairEl, ad, alt);
+    add(offer, icon(doc, ICON_BOOST, 'dh-ico dh-offer__ico'), otxt, this.pairEl);
+    this.offerStatus = new TextSlot(ostatus);
+    this.offerStatusGone = new Flag(ostatus, 'dh-gone');
+    this.offerTitleGone = new Flag(otitle, 'dh-gone');
+    this.offerNotice = new Vis(onotice);
+    this.offerNoticeTxt = new TextSlot(onotice);
+    this.pairGone = new Flag(this.pairEl, 'dh-gone');
+    this.adVis = new Vis(ad);
+    this.altVis = new Vis(alt);
+    this.altCost = new NumSlot(altTxt, fmtCoins);
+
+    const counter = h(doc, 'div', 'dh-counter');
+    this.sellBtn = button(doc, 'dh-btn--primary dh-sell', null, () => this.sell(), kit.unlock);
+    testid(this.sellBtn, 'sell-all');
+    const sellWrap = h(doc, 'span', 'dh-sell__txt');
+    const sellTxt = h(doc, 'span', 'dh-sell__main');
+    // Under the label: the backpack count, or (Roadmap Phase 2) "Overflow · 4 at half value".
+    const packTxt = h(doc, 'span', 'dh-sell__sub dh-num');
+    const overTxt = h(doc, 'span', 'dh-sell__sub dh-sellbox__over');
+    add(sellWrap, sellTxt, packTxt, overTxt);
+    add(this.sellBtn, icon(doc, ICON_COIN), sellWrap);
+    // The sale's amount for screen readers: the burst and shower are aria-hidden (guidelines review).
+    const soldSay = h(doc, 'span', 'dh-sr');
+    soldSay.setAttribute('role', 'status');
+    soldSay.setAttribute('aria-live', 'polite');
+    this.soldSay = new TextSlot(soldSay);
+    this.overTxt = new TextSlot(overTxt);
+    this.overGone = new Flag(overTxt, 'dh-gone');
+    this.overGone.set(true);
+    this.packTxt = new TextSlot(packTxt);
+    this.packGone = new Flag(packTxt, 'dh-gone');
+    this.sellTxt = new TextSlot(sellTxt);
+    this.rideBtn = button(doc, 'dh-btn--dark dh-ridedown', null, () => this.rideDown(), kit.unlock);
+    testid(this.rideBtn, 'ride-down');
+    const rideTxt = h(doc, 'span');
+    add(this.rideBtn, rideTxt, icon(doc, ICON_DOWN));
+    this.rideTxt = new TextSlot(rideTxt);
+    add(counter, this.sellBtn, this.rideBtn, soldSay);
+    add(foot, offer, counter);
+    add(sheet, head, rail, main, foot);
+
+    // ---- the lawn's signposts, and the focus guards that keep Tab inside the dialog ----
+    this.signs = new HubSigns(kit, { press: (id) => this.pressPlace(id) });
+    const guardStart = h(doc, 'span', 'dh-focusguard');
+    const guardEnd = h(doc, 'span', 'dh-focusguard');
+    // Empty and focusable (not aria-hidden: a focusable element must stay in the accessibility tree).
+    for (const g of [guardStart, guardEnd]) g.setAttribute('tabindex', '0');
+    guardStart.addEventListener('focus', () => focusEl(this.lastFocusable()));
+    guardEnd.addEventListener('focus', () => focusEl(this.firstFocusable()));
+    add(this.el, guardStart, sheet, this.signs.el, guardEnd);
 
     this.tools = new ToolsTab(kit, () => hooks.ftue.isActive('pickaxe'), () => hooks.ftue.onToolBought());
     this.upgrades = new UpgradesTab(kit);
-    // Build every tab up front (all shop-buy-* / journal-entry-* hooks exist from the start).
+    // Build every view up front (all shop-buy-* / journal-entry-* hooks exist from the start).
     for (const id of TAB_IDS) this.tab(id);
     this.orders = new OrdersPanel(kit, {
       onClaimed: (from, coins) => {
@@ -381,6 +573,12 @@ export class Hub {
       this.onSold(p.amount);
       onShop();
     });
+    // The sheet follows the window (one-off: sizes are computed, never read from the layout).
+    const win = doc.defaultView;
+    if (win && typeof win.addEventListener === 'function')
+      win.addEventListener('resize', () => {
+        if (this.isOpen) this.layout();
+      });
   }
 
   private tab(id: TabId): HubTab {
@@ -405,11 +603,20 @@ export class Hub {
     return slot.tab;
   }
 
+  /** A rail tab or a signpost: Shop and Pets reopen on the view used last. */
+  private openSection(sid: SectionId): void {
+    this.select(sid === 'shop' ? this.lastShop : sid === 'pets' ? this.lastPets : sid);
+  }
+
   select(id: PaneId): void {
     // The clipboard only once the orders exist (a saved 'orders' pane on a locked save: Tools).
     if (id === 'orders' && !this.kit.ctx.orders.unlocked()) id = this.lastTab;
+    const was = this.current;
     this.current = id;
     if (id !== 'orders') this.lastTab = id;
+    const sec = sectionOf(id);
+    if (sec === 'shop') this.lastShop = id as TabId;
+    else if (sec === 'pets') this.lastPets = id as TabId;
     for (const tid of TAB_IDS) {
       const slot = this.tabs.get(tid)!;
       const on = tid === id;
@@ -417,17 +624,63 @@ export class Hub {
       slot.selected.set(on);
       if (slot.tab) slot.tab.root.classList.toggle('dh-gone', !on);
     }
+    for (const sid of SECTION_IDS) {
+      const slot = this.rails.get(sid)!;
+      const on = sid === sec;
+      slot.btn.setAttribute('aria-selected', on ? 'true' : 'false');
+      slot.selected.set(on);
+    }
+    this.segShop.set(sec !== 'shop');
+    this.segPets.set(sec !== 'pets');
+    this.signs.setActive(sec ? SECTION_PLACE[sec] : null);
     const onOrders = id === 'orders';
     this.orders.root.classList.toggle('dh-gone', !onOrders);
     this.syncOrdersPressed();
     const tab = id === 'orders' ? this.orders : this.tab(id);
     tab.root.classList.remove('dh-gone');
+    const label = id === 'orders' ? t('orders.title') : this.tabs.get(id)!.label;
+    if (label !== this.paneLabel) {
+      this.paneLabel = label;
+      this.pane.setAttribute('aria-label', label);
+    }
     this.pane.scrollTop = 0;
+    // The Best buy first, set as the view appears (never while it shows: nothing moves under the pointer).
+    if (id === 'upgrades' && was !== 'upgrades') this.upgrades.orderBestFirst();
     if (id === 'eggs') this.hooks.ftue.onEggsTab();
     if (onOrders) this.kit.ctx.state.hints[ORDERS_SEEN_FLAG] = true;
     if (tab.onShow) tab.onShow();
     tab.refresh();
     this.syncDots();
+  }
+
+  /** A signpost on the lawn: the sell stand sells, the lift rides down, the others open their section. */
+  private pressPlace(id: PlaceId): void {
+    if (this.kit.busy?.() === true) return;
+    if (id === 'sell') {
+      // The sale bursts from the stand's sign (the coins still fly to the sheet's coin pill).
+      this.sellFrom = this.signs.button('sell');
+      try {
+        this.sell();
+      } finally {
+        this.sellFrom = null;
+      }
+      // The sign hides once the backpack is empty: keyboard focus moves on to the lift's sign.
+      const doc = this.kit.doc as Document & { activeElement?: Element | null };
+      if (this.kit.ctx.state.backpack.count <= 0 && doc.activeElement && doc.activeElement === this.signs.button('sell')) focusEl(this.signs.button('ride'));
+    } else if (id === 'ride') this.rideDown();
+    else if (id === 'shop') this.openSection('shop');
+    else if (id === 'eggs') this.select('eggs');
+    else this.select('museum');
+  }
+
+  /** Focus guards: the first and last focusable controls of the dialog (Tab wraps). */
+  private firstFocusable(): HTMLElement {
+    return this.ordBtn.classList.contains('dh-gone') ? this.closeBtn : this.ordBtn;
+  }
+  private lastFocusable(): HTMLElement {
+    const order: PlaceId[] = ['shop', 'sell', 'ride', 'eggs', 'museum'];
+    for (const id of order) if (this.signs.isShown(id)) return this.signs.button(id);
+    return this.rideBtn;
   }
 
   // ---- Work Orders (Roadmap Phase 3, lane O) ------------------------------------------------
@@ -570,18 +823,35 @@ export class Hub {
     this.syncDots();
   }
 
-  /** The Best buy's tab gets a dot (and says so in its label) while another tab is showing. */
-  private syncDots(): void {
+  /** The view that holds the Best buy (null: none). */
+  private bestHome(): TabId | null {
     const best = this.bestKind;
-    const home: TabId | null = best === null ? null : best === 'tool' ? 'tools' : 'upgrades';
+    return best === null ? null : best === 'tool' ? 'tools' : 'upgrades';
+  }
+
+  /**
+   * The Best buy's view tab gets a dot (and says so in its label) while the other view shows; the
+   * Shop rail tab and the shop hut's sign get it while another section shows.
+   */
+  private syncDots(): void {
+    const home = this.bestHome();
     for (const tid of TAB_IDS) {
       const slot = this.tabs.get(tid)!;
       const on = home === tid && this.current !== tid;
+      if (tid === 'museum' || tid === 'rebirth') continue; // rail tabs: below
       slot.dot.set(on);
       if (on === slot.dotOn) continue;
       slot.dotOn = on;
-      slot.btn.setAttribute('aria-label', on ? t('hub.tab.bestInside', { tab: t('hub.tab.' + tid) }) : t('hub.tab.' + tid));
+      slot.btn.setAttribute('aria-label', on ? t('hub.tab.bestInside', { tab: slot.label }) : slot.label);
     }
+    const shopOn = home !== null && sectionOf(this.current) !== 'shop';
+    const rs = this.rails.get('shop')!;
+    rs.dot.set(shopOn);
+    if (shopOn !== rs.dotOn) {
+      rs.dotOn = shopOn;
+      rs.btn.setAttribute('aria-label', shopOn ? t('hub.tab.bestInside', { tab: rs.label }) : rs.label);
+    }
+    this.signs.setBestDot(shopOn);
   }
 
   /** What the pane shows: a tab, or 'orders' (the Inspector's clipboard). */
@@ -593,14 +863,21 @@ export class Hub {
     return this.isOpen;
   }
 
+  /**
+   * Open on `tab`, or on the Shop view that holds the Best buy (else the Shop view used last):
+   * the next upgrade is on screen the moment the sheet lands (ROADMAP opportunity 4, "within ~3 s").
+   */
   show(tab?: TabId): void {
     this.isOpen = true;
     this.vis.set(true);
     this.lastSellValue = -1;
     this.lastOfferMode = '';
     this.lastReady = -1;
-    this.select(tab ?? this.current);
+    this.layout();
     this.refreshAdvice();
+    // The Best buy first in Upgrades, set while nothing shows (select() does it as the view appears).
+    this.upgrades.orderBestFirst();
+    this.select(tab ?? this.bestHome() ?? this.lastShop);
     this.update10();
     this.greetOrders();
   }
@@ -613,11 +890,50 @@ export class Hub {
     this.sayLeft = 0;
     this.sayNext = '';
     this.sayGone.set(true);
+    this.signs.hideAll();
+    this.applyInset(0, false);
     if (!was) return;
     for (const id of TAB_IDS) {
       const tab = this.tabs.get(id)!.tab;
       if (tab && tab.onHubClose) tab.onHubClose();
     }
+  }
+
+  /** Size the sheet for the window and shift the lawn beside it (open, resize). */
+  private layout(): void {
+    const win = this.kit.doc.defaultView;
+    const w = win && typeof win.innerWidth === 'number' ? win.innerWidth : 1280;
+    const hgt = win && typeof win.innerHeight === 'number' ? win.innerHeight : 720;
+    this.screenW = w;
+    this.screenH = hgt;
+    hubSheetSize(w, hgt, this.size);
+    if (this.size.width !== this.lastSheetW) {
+      this.lastSheetW = this.size.width;
+      // The sheet's own width stays set after it closes (it slides out at its size).
+      this.el.style.setProperty('--dh-hub-w', this.size.width + 'px');
+    }
+    const fs = uiFontPx(w, hgt);
+    this.signs.setScale(fs, this.kit.isTouch() ? 52 : 2.9 * fs);
+    this.applyInset(this.capturing() ? 0 : this.size.covered, true);
+  }
+
+  /** The UI is hidden for a capture (ui.setCaptureMode): no sheet to make room for. */
+  private capturing(): boolean {
+    const root = this.el.parentElement;
+    return !!root && root.classList.contains('is-capture');
+  }
+
+  /** --dh-sheet-w and is-hub on the UI root, and the camera's view inset (writes only on change). */
+  private applyInset(px: number, hub: boolean): void {
+    const root = this.el.parentElement;
+    if (root && hub !== this.rootHub) {
+      this.rootHub = hub;
+      root.classList.toggle('is-hub', hub);
+    }
+    if (px === this.lastInset) return;
+    this.lastInset = px;
+    if (root) root.style.setProperty('--dh-sheet-w', px + 'px');
+    this.kit.ctx.render.setViewInset(px);
   }
 
   /**
@@ -668,14 +984,15 @@ export class Hub {
   private onSold(amount: number): void {
     if (!this.isOpen || !(amount > 0)) return;
     this.soldSay.set(t('hub.sold', { v: fmtCoins(amount) }));
-    if (!rectCenter(this.sellBtn, this.pt)) {
+    const from = this.sellFrom ?? this.sellBtn;
+    if (!rectCenter(from, this.pt)) {
       this.coinBump.play();
       return;
     }
     const fx = this.pt.x;
     const fy = this.pt.y;
     this.hooks.pops.spawnAt(fx, fy, t('pop.value', { v: fmtCoins(amount) }), '', 'is-sell');
-    this.flyToPill(this.sellBtn, sellShowerCount(amount));
+    this.flyToPill(from, sellShowerCount(amount));
   }
 
   /** Coins fly from an element to the coin pill (rects read once, inside a one-off handler). */
@@ -744,21 +1061,24 @@ export class Hub {
       this.lastSellCount = count;
       this.sellTxt.set(count > 0 ? t('hub.sellAll', { value: fmtCoins(value) }) : t('hub.sellEmpty'));
       this.sellBtn.disabled = count <= 0;
+      this.signs.setSell(count > 0 ? fmtCoins(value) : null);
     }
     const cap = ctx.economy.backpackCapacity();
     if (count !== this.lastPackCount || cap !== this.lastPackCap) {
       this.lastPackCount = count;
       this.lastPackCap = cap;
-      this.packTxt.set(t('hud.backpack.count', { count, cap }));
+      // Empty: no second line (the label says "Backpack empty"; the button reads as its label).
+      this.packTxt.set(count > 0 ? t('hub.sellPack', { count, cap }) : '');
     }
-    // Worth stays backpack.value: it already holds the overflow ore at half value.
+    // The value stays backpack.value: it already holds the overflow ore at half value.
     const extra = st.backpack.extra > 0 ? st.backpack.extra : 0;
     if (extra !== this.lastExtra) {
       this.lastExtra = extra;
       if (extra > 0) this.overTxt.set(t('hub.overflow', { n: extra }));
       this.overGone.set(extra <= 0);
     }
-    this.worthTxt.set(value);
+    // Under the label: the overflow line if any, else the backpack count (nothing once it is empty).
+    this.packGone.set(extra > 0 || count <= 0);
 
     // 2x Ore offer
     const mode = this.boostMode();
@@ -773,7 +1093,8 @@ export class Hub {
       // The coin twin keeps the ad button's exact style even when unaffordable (SPEC §16, QA
       // R1-08): pressing it then explains with the "Not enough coins yet." toast.
       this.altCost.set(ctx.economy.oreBoostCoinCost());
-      this.offerStatusVis.set(false);
+      this.offerStatusGone.set(true);
+      this.offerTitleGone.set(false);
       this.lastOfferMode = mode;
     } else {
       const until = mode === 'active' ? st.cooldowns[COOLDOWN.oreBoostUntil] ?? now : st.cooldowns[COOLDOWN.oreBoostReadyAt] ?? now;
@@ -783,7 +1104,8 @@ export class Hub {
         this.lastOfferMode = mode;
         this.offerStatus.set(t(mode === 'active' ? 'offer.oreBoost.active' : 'offer.oreBoost.cooldown', { time: fmtClock(secs) }));
       }
-      this.offerStatusVis.set(true);
+      this.offerStatusGone.set(false);
+      this.offerTitleGone.set(true);
     }
 
     this.rideTxt.set(st.player.returnY >= 0 ? t('hub.rideDown') : t('hub.digDown'));
@@ -791,11 +1113,33 @@ export class Hub {
     // The FTUE Pickaxe highlight started or stopped since the last advice: recompute (rare).
     if (this.pickaxeHint() !== this.adviceHint) this.refreshAdvice();
 
-    // tab hint (egg)
+    // The egg hint: on the Pets rail tab, and the egg pedestal's sign glows.
     const eggHint = this.hooks.ftue.isActive('egg');
-    const eggSlot = this.tabs.get('eggs')!;
-    eggSlot.hint.set(eggHint);
-    eggSlot.glow.set(eggHint);
+    const petsRail = this.rails.get('pets')!;
+    petsRail.hint.set(eggHint);
+    petsRail.glow.set(eggHint);
+    // The hint bubble is decorative (aria-hidden): the tab's name carries it while it shows.
+    if (eggHint !== this.lastEggHint) {
+      this.lastEggHint = eggHint;
+      petsRail.btn.setAttribute('aria-label', eggHint ? petsRail.label + ': ' + t('hint.egg') : petsRail.label);
+    }
+    this.signs.setEggHint(eggHint);
+    // Rebirth: a locked teaser until Gerald has been seen.
+    const gerald = st.geraldSeen === true;
+    if (gerald !== this.lastGerald) {
+      this.lastGerald = gerald;
+      this.rebirthLocked.set(!gerald);
+      const rs = this.rails.get('rebirth')!;
+      rs.btn.setAttribute('aria-label', gerald ? rs.label : t('hub.section.locked', { tab: rs.label }));
+    }
+
+    // Capture mode (cover art, the UI hidden): the camera frames the whole lawn again.
+    const capture = this.capturing();
+    this.applyInset(capture ? 0 : this.size.covered, true);
+    // The lawn's signposts follow the camera (the view inset eases for a moment after opening).
+    const open = this.size.covered > 0 && !capture ? this.screenW - this.size.covered : 0;
+    if (open > 0) this.signs.update(ctx.render, open, this.screenH);
+    else this.signs.hideAll();
 
     // Work Orders: the header button's badge, and the clipboard while it shows.
     this.updateOrdersButton();
@@ -822,4 +1166,13 @@ function rectCenter(el: HTMLElement, out: { x: number; y: number }): boolean {
   out.x = r.left + r.width * 0.5;
   out.y = r.top + r.height * 0.5;
   return r.width > 0 || r.height > 0;
+}
+
+function focusEl(el: HTMLElement | null): void {
+  if (!el || typeof el.focus !== 'function') return;
+  try {
+    el.focus({ preventScroll: true });
+  } catch {
+    /* focus is best-effort */
+  }
 }

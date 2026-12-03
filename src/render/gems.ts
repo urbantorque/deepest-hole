@@ -6,8 +6,10 @@
  *  - Ore: faceted gems poking out of the face, coloured by rarity (more/bigger gems for rarer ore),
  *    Rare+ glint in the dark, Secret cycles a rainbow (shader).
  *  - Worms (wiggle in the vertex shader), clay pots, 4-colour crystal clusters with glow,
- *    blue frost geodes, amber fossil eggs, glowing Weird Finds, fossil bones, room chests,
- *    green vapour puffs leaking from gas blocks (animated entirely on the GPU).
+ *    blue frost geodes, amber fossil eggs, fossil bones, room chests, green vapour puffs leaking
+ *    from gas blocks (animated entirely on the GPU).
+ *  - Roadmap Phase 4 (lane F): each Weird Find shows its own model half buried in a hole ringed
+ *    in its tier colour (findModels.ts: a geometry per find id, a small mesh pool, finds on screen only).
  *  - Roadmap Phase 3 (lane V): the Mother Lode geode (a dark rind bursting with Mythic-pink
  *    crystals, bigger than its block, glinting in the dark; voidfx.ts adds its pulsing beacon) and
  *    Crystal Temple chimes (a crystal pillar in the note colour, taller for a higher note).
@@ -34,16 +36,19 @@ import {
   type BufferGeometry,
   type Material,
 } from 'three';
-import { FINDS } from '../content/finds';
 import { hash01 } from '../core/rng';
 import type { Chunk } from './chunks';
 import { GeoBuilder, xform } from './geo';
+import { FindModels } from './findModels';
 import { createContentMaterial, createVapourMaterial, type LampUniforms } from './materials';
 import { CONTENT, CONTENT_KINDS } from './mesher';
 import { GAS_PORE, LIN_CHIME, LIN_CRYSTAL, LIN_LODE_GLOW, LIN_RARITY, hexToLinear } from './palette';
 
-/** Instances per content kind (index = CONTENT kind). One Mother Lode at a time; a temple's chimes. */
-const CAPS = [1024, 64, 64, 384, 32, 32, 48, 48, 16, 192, 4, 32];
+/**
+ * Instances per content kind (index = CONTENT kind). One Mother Lode at a time; a temple's chimes.
+ * Finds (kind 6) draw through FindModels: their instanced mesh stays empty (it keeps the indices).
+ */
+const CAPS = [1024, 64, 64, 384, 32, 32, 1, 48, 16, 192, 4, 32];
 /** Mother Lode geode scale (bigger than its block, so it bulges out of the wall). */
 export const LODE_SCALE = 1.22;
 /** Chime pillar height scale for notes 0..3 (low to high: a higher note stands taller). */
@@ -129,13 +134,6 @@ function eggGeometry(): BufferGeometry {
   return b.build();
 }
 
-function findGeometry(): BufferGeometry {
-  return new GeoBuilder()
-    .add(new IcosahedronGeometry(0.13, 0), xform(0, 0, 0), 0xffffff)
-    .add(new TorusGeometry(0.2, 0.018, 3, 12), xform(0, 0, 0, 0.35, 0.2, 0), 0xffffff)
-    .build();
-}
-
 function boneGeometry(): BufferGeometry {
   const b = new GeoBuilder();
   b.add(new CylinderGeometry(0.035, 0.035, 0.32, 5), xform(0, 0, 0, 0, 0, Math.PI / 2), 0xf4ecd6);
@@ -202,6 +200,8 @@ export class ContentLayer {
   /** Roadmap Phase 3: temple chimes with note < chimeLit are lit (CHIME_ALL_LIT once solved). */
   private chimeLit = 0;
   readonly materials: Material[] = [];
+  /** Roadmap Phase 4 (lane F): the Weird Finds in the rock, each with its own model. */
+  readonly finds: FindModels;
 
   constructor(uniforms: LampUniforms) {
     this.group.name = 'contents';
@@ -219,7 +219,7 @@ export class ContentLayer {
       crystalGeometry(),
       frostGeometry(),
       eggGeometry(),
-      findGeometry(),
+      gemGeometry(), // Find: unused (FindModels)
       boneGeometry(),
       chestGeometry(),
       vapourGeometry(CAPS[CONTENT.Vapour]),
@@ -247,6 +247,9 @@ export class ContentLayer {
       this.fx.push(fx);
       this.group.add(m);
     }
+    // Same material (and GPU program) as the gems.
+    this.finds = new FindModels(mat);
+    this.group.add(this.finds.group);
   }
 
   /**
@@ -266,6 +269,7 @@ export class ContentLayer {
     this.version = version;
     const counts = this.counts;
     counts.fill(0);
+    this.finds.begin(seed);
     for (let ci = 0; ci < chunks.length; ci++) {
       const c = chunks[ci];
       if (!c.built) continue;
@@ -288,7 +292,8 @@ export class ContentLayer {
       }
       total += n;
     }
-    this.instances = total;
+    this.finds.end();
+    this.instances = total + this.finds.records;
     return true;
   }
 
@@ -368,17 +373,10 @@ export class ContentLayer {
         if (b) this.put(kind, cx, floorY + 0.34, 0.05, 0, 0, (h0 - 0.5) * 0.2, 1.6, 1.6, W, 0, 0.7, 1);
         else this.put(kind, cx + (h0 - 0.5) * 0.2, cy + (h1 - 0.5) * 0.2, 0.5, 0.3, 0, (h2 - 0.5) * 0.6, 1, 1, W, 0, 0.6, 1);
         return;
-      case CONTENT.Find: {
-        const def = a >= 0 && a < FINDS.length ? FINDS[a] : undefined;
-        const tier = def ? Math.min(6, Math.max(0, def.tier)) : 0;
-        // Find glow: rarity colour washed toward warm white so it reads as "object", not "ore".
-        const o = tier * 3;
-        _find[0] = LIN_RARITY[o] * 0.55 + 0.45;
-        _find[1] = LIN_RARITY[o + 1] * 0.55 + 0.42;
-        _find[2] = LIN_RARITY[o + 2] * 0.55 + 0.3;
-        this.put(kind, cx + (h0 - 0.5) * 0.2, cy + (h1 - 0.5) * 0.2, 0.52, h0 * TAU, h1 * TAU, h2 * TAU, 1, 1, _find, 0, 0.75, 1.2);
+      case CONTENT.Find:
+        // Lane F: its own model, half buried, ringed in its tier colour (findModels.ts).
+        this.finds.add(x, y, a);
         return;
-      }
       case CONTENT.Bone:
         if (b) this.put(kind, cx, floorY + 0.09, 0.0, 0, 0, (h0 - 0.5) * 0.3, 1.6, 1.6, W, 0, 0.25, 0.8);
         else this.put(kind, cx, cy, 0.5, 0, 0, h0 * Math.PI, 1, 1, W, 0, 0.22, 0.8);

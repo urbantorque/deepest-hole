@@ -643,6 +643,91 @@ export const BALANCE = {
     },
   },
   // [P3-V balance]
+  // [P4-S balance]
+  // [P4-H balance]
+  /**
+   * Roadmap Phase 4 lane H: the hatch reveal on the lawn's egg pedestal (src/ui/panels/hatch.ts runs
+   * the timeline, src/render/hatchStage.ts draws it) and the portraits rendered from the 3D models
+   * (src/render/portraits.ts). Times in seconds of real time (the simulation is paused meanwhile).
+   */
+  showcase: {
+    hatch: {
+      /** The egg wobbles alone this long before the rarity build-up's first step (Common). */
+      eggS: 0.8,
+      /** Step k (1 = Uncommon .. 4 = Legendary) lands stepS + (k - 1) x stepGrowS after the step before it. */
+      stepS: 0.5,
+      stepGrowS: 0.06,
+      /** The shell cracks this long after the last step, and bursts (the reveal) this long after the crack. */
+      crackAfterS: 0.35,
+      burstAfterS: 0.4,
+      /** A tap jumps to the reveal from skipAfterS; after the reveal a tap continues once it has been up continueAfterS. */
+      skipAfterS: 1,
+      continueAfterS: 0.45,
+      /** The reveal moves on by itself after this long. */
+      autoCloseS: 7,
+      /** Hatches waiting behind the one on screen (beyond this their reveal is dropped; the pets still hatched). */
+      queueMax: 8,
+      /** Camera: zoom (share of the normal view's height) and where the egg sits (share of the view height from the top). */
+      zoom: 0.26,
+      subjectFromTop: 0.4,
+      /** The pet on the pedestal: in-world rarity scale (PET_SCALE) x petScale; turn speed (rad/s), calmTurn with reduced motion. */
+      petScale: 1.8,
+      turn: 0.6,
+      calmTurn: 0.15,
+    },
+    portraits: {
+      /** Output size (px, square), supersampling (rendered at size x supersample), dark outline (px at output size, 0 = none). */
+      size: 128,
+      supersample: 2,
+      outlinePx: 2,
+      /**
+       * Start this many rendered frames after boot. A portrait is two bake calls (render + read back,
+       * then pixels + PNG); an idle callback makes one only while it has max(minSliceMs, the running
+       * average call time) left, except when the browser forces it after idleTimeoutMs (then exactly one).
+       */
+      startFrame: 30,
+      minSliceMs: 6,
+      // Lead (browser pass): 3 s left software WebGL (6–8 fps, almost no idle time) at ~1 portrait per
+      // 5 s; at 1 s one forced call (~30 ms there) per second finishes all 56 in about 2 minutes.
+      idleTimeoutMs: 1000,
+    },
+  },
+  // [P4-F balance]
+  /**
+   * Roadmap Phase 4 lane F: each Weird Find in the rock shows its own model (render only,
+   * src/render/findModels.ts). Sizes in cells (a cell is ~36 px at 800x450).
+   */
+  findArt: {
+    /**
+     * Pooled meshes: at most this many finds drawn at once, one draw call each (only finds on
+     * screen get one). The densest 19 rows over 200 fields hold 7 finds (Topsoil and Clay).
+     */
+    pool: 8,
+    /** The model's longer side seen from the front, and how far its centre sits in front of the rock face (about half its depth is buried). */
+    fit: 0.56,
+    embed: 0.03,
+    /** Largest offset of the model from its cell centre (the ring stays inside its cell). */
+    jitter: 0.05,
+    /** Radius of the dent of darker rock it is buried in, and the soft ring around it in the find's tier colour. */
+    dent: 0.34,
+    ring: { radius: 0.37, tube: 0.04 },
+    /** Tilt of the model's top away from the camera (radians; each find varies it a little). */
+    lean: -0.11,
+    /**
+     * The hole's near lip over the model's base (what makes it read as buried): its top edge height
+     * at the sides, how much higher it arcs in the middle, and its rock shade (mixed toward the dug back wall).
+     */
+    lip: { top: -0.16, arc: 0.045, shade: 0.3 },
+    /** Content glow and glint (dark-resistance, twinkle in the dark) of the model and of the ring. */
+    glow: { model: 0.3, modelGlint: 0.35, ring: 0.95, ringGlint: 1.2 },
+    /**
+     * Peek (off with prefers-reduced-motion): the model rocks in its dent (radians, period s) and
+     * breathes (scale share, period s); while it is being dug it rattles harder with dig progress (radians).
+     */
+    peek: { rock: 0.05, rockS: 2.6, breathe: 0.025, breatheS: 1.9, rattle: 0.12 },
+    /** Cells beyond the camera's visible rows before a find gets a mesh (no pop-in at the edge). */
+    margin: 1.5,
+  },
   /** Roadmap Phase 3 lane V: the Void art pass and the new cell looks (render only, src/render/voidfx.ts). */
   voidArt: {
     /**

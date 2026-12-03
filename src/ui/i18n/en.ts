@@ -24,6 +24,8 @@
 import { p3gContent, p3gUi } from './en.p3g';
 import { p3oContent, p3oUi } from './en.p3o';
 import { p3pContent, p3pUi } from './en.p3p';
+import { p4hContent, p4hUi } from './en.p4h';
+import { p4sContent, p4sUi } from './en.p4s';
 
 export const enContent: Record<string, string> = {
   // =========================================================================================
@@ -528,6 +530,9 @@ export const enContent: Record<string, string> = {
   ...p3oContent,
   ...p3pContent,
   ...p3gContent,
+  // Roadmap Phase 4 lanes.
+  ...p4sContent,
+  ...p4hContent,
 };
 
 export const en: Record<string, string> = {
@@ -941,6 +946,9 @@ export const en: Record<string, string> = {
   ...p3oUi,
   ...p3pUi,
   ...p3gUi,
+  // Roadmap Phase 4 lanes.
+  ...p4sUi,
+  ...p4hUi,
 
   ...enContent,
 };

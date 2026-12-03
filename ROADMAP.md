@@ -173,7 +173,7 @@ Polish the 10-second loop, then the 2-minute loop, then add reasons to return, t
 ends at a gate with real players, because everything so far has been checked by scripts.
 
 **Status:**
-- **Phases 1, 2 and 3 are built.** Their human gates have not run yet; run them with `PLAYTEST.md`.
+- **Phases 1 to 4 are built.** Their human gates have not run yet; run them with `PLAYTEST.md`.
 - **Phase 2 results:**
   - Control time rose from about 44% to 67–74% on the standard seed (71.5% for the greedy player). The floor is 60%, not the 70% planned.
   - The SPEC §4 windows hold for the greedy player.
@@ -184,7 +184,12 @@ ends at a gate with real players, because everything so far has been checked by 
   - The sim now checks the roadmap's bar: past 375 m, something new every 7–11 minutes on the standard seed (before Phase 3: 11–20). The check allows 11 minutes, not 10: the late game leans on a Mother Lode race every 10 minutes, which lands up to a minute late.
   - The SPEC §4 windows still hold for the greedy player (Gerald 3:26). Robustness: 77 of 84 seed runs pass every check (78 after Phase 2).
   - Day-1 return is a Basic Launch metric: not measurable before launch.
-- **Details:** `DECISIONS.md`, under "Roadmap Phase 1", "Roadmap Phase 2" and "Roadmap Phase 3".
+- **Phase 4 results:**
+  - The hub is a sheet docked on the right that leaves the lawn visible, with signposts on the lawn's buildings; it opens on the Best buy, which a script found fully on screen within 0.5–0.8 s of opening (the roadmap's 3 s goal is for first-time testers, not yet run).
+  - The hatch plays in 3D on the egg pedestal with a rarity build-up; pets and finds have portraits rendered from their models; each Weird Find shows its own model in the rock.
+  - New CrazyGames covers (1920x1080, 800x1200, 800x800) from `?capture=1&title=1` (`art/covers/`, `tools/covers.mjs`).
+  - Screenshot parity checked in Chromium only (GPU and software WebGL); frame rate on software WebGL is level with Phase 3.
+- **Details:** `DECISIONS.md`, under "Roadmap Phase 1" to "Roadmap Phase 4".
 
 | Phase | Weeks | Work | Gate before the next phase |
 |---|---|---|---|

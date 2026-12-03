@@ -819,6 +819,31 @@ export function createUi(ctx: Ctx): UiImpl {
     });
     // [P3-P ui]
     // [P3-G ui]
+
+    // ---- Roadmap Phase 4: each lane adds its listeners below its own marker (Edit only) ----
+    // [P4-S ui]
+    // [P4-H ui]
+    // Lane H: the hatch caption takes focus when it opens (deferred like every dialog) and gives it
+    // back when the last hatch closes: to the control that opened it (a keyboard Hatch press),
+    // else the hub, else the playfield. __dh.hatch plays a preview (nothing hatches).
+    bus.on('ui:panel', (p) => {
+      if (!v || p.panel !== 'hatch') return;
+      if (p.open) {
+        v.hatch.rememberOpener();
+        focusDialog(v.hatch.el);
+        return;
+      }
+      dropFocus(v.hatch.el);
+      const back = v.hatch.takeOpener();
+      if (back) {
+        focusNext = back;
+        focusOwner = null;
+      } else if (panels.isOpen('hub')) focusDialog(v.hub.el);
+      else focusCanvas();
+    });
+    bus.on('hatch:preview', (p) => {
+      if (v) v.hatch.preview(p.kind, p.species, p.rarity, p.sticker);
+    });
     // Lane G: the Gerald finale overlay (src/ui/panels/finale.ts, event-driven: it builds its DOM
     // once here and only reacts to 'finale:*'), the twist named on arrival in a new field, and
     // Wendy's twin (secondWendy) announced as she comes.

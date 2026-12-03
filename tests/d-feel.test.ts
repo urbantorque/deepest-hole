@@ -287,7 +287,9 @@ describe('Lane U: Best buy (ROADMAP opportunity 4)', () => {
     fieldDepthM: h.ctx.state.fieldMaxDepth, inMagma: false, benchPets: 0,
   });
 
-  it('marks the winning upgrade with a ribbon and a glow, and dots its tab while Tools shows', () => {
+  // Roadmap Phase 4 (lane S): the hub opens on the view that holds the Best buy (here Upgrades, the
+  // card listed first), so the dot shows once the player switches to Tools.
+  it('marks the winning upgrade with a ribbon and a glow, opens on its view (listed first), and dots its tab while Tools shows', () => {
     const items = [view('tool', 900, 3, 3.45, false), view('backpack', 150, 10, 15), view('liftSpeed', 60, 5, 6), view('lamp', 40, 3, 4)];
     const h = shopHarness(items);
     const expected = bestBuy(BALANCE, statsOf(h), items);
@@ -299,16 +301,20 @@ describe('Lane U: Best buy (ROADMAP opportunity 4)', () => {
     expect(hub.bestBuy).toBe(expected);
     const k = expected as UpgradeKind;
     expect(tile(h, k).classList.contains('is-best')).toBe(true);
-    // (The Upgrades tab itself is hidden while Tools shows: check the ribbon's own visibility.)
-    expect(ribbonOf(tile(h, k)).classList.contains('dh-off')).toBe(false);
+    expect(isShown(ribbonOf(tile(h, k)))).toBe(true);
+    expect(hub.currentTab).toBe('upgrades');
+    expect(tile(h, k).style.getPropertyValue('order')).toBe('-1');
+    for (const other of ['backpack', 'liftSpeed', 'lamp'] as const) if (other !== k) expect(tile(h, other).style.getPropertyValue('order')).not.toBe('-1');
     expect(ribbonOf(tile(h, k)).textContent).toBe(en['shop.bestBuy']);
     for (const other of ['backpack', 'liftSpeed', 'lamp'] as const) if (other !== k) expect(tile(h, other).classList.contains('is-best')).toBe(false);
     // The Buy button's accessible name carries the tag (guidelines review), and only that one's.
     expect(h.tid('shop-buy-' + k)!.getAttribute('aria-label')).toContain(', ' + en['shop.bestBuy']);
     for (const other of ['backpack', 'liftSpeed', 'lamp'] as const)
       if (other !== k) expect(h.tid('shop-buy-' + other)!.getAttribute('aria-label') ?? '').not.toContain(en['shop.bestBuy']);
-    // Hub opened on Tools: the Upgrades tab carries the dot and says so to screen readers.
+    // On Tools, the Upgrades tab carries the dot and says so to screen readers.
     const upTab = h.tid('shop-tab-upgrades')!;
+    expect(isShown(byClass(upTab, 'dh-tab__dot'))).toBe(false);
+    h.tid('shop-tab-tools')!.click();
     expect(isShown(byClass(upTab, 'dh-tab__dot'))).toBe(true);
     expect(upTab.getAttribute('aria-label')).toBe(en['hub.tab.bestInside'].replace('{tab}', en['hub.tab.upgrades']));
     expect(isShown(byClass(h.tid('shop-tab-tools')!, 'dh-tab__dot'))).toBe(false);
@@ -339,7 +345,8 @@ describe('Lane U: Best buy (ROADMAP opportunity 4)', () => {
     h.frames(0.2);
     expect(hero.classList.contains('is-best')).toBe(true);
     const ribbon = byClass(hero, 'dh-hero__ribbon')!;
-    expect(isShown(ribbon)).toBe(true);
+    // (The hub opened on Upgrades, the lamp's view, and stays there: the ribbon's own visibility.)
+    expect(ribbon.classList.contains('dh-off')).toBe(false);
     expect(ribbon.textContent).toBe(en['shop.bestBuy']);
     expect(ribbon.classList.contains('is-best')).toBe(true);
     expect(tile(h, 'lamp').classList.contains('is-best')).toBe(false);

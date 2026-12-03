@@ -302,7 +302,8 @@ describe('Lane U2: backpack hints', () => {
 });
 
 describe('Lane U2: the hub sell box and the Best buy inputs', () => {
-  it('shows "Overflow · N at half value" while overflow ore is carried; Worth stays backpack.value', () => {
+  // Roadmap Phase 4 (lane S): the line sits under SELL ALL (the counter), in place of the backpack count.
+  it('shows "Overflow · N at half value" while overflow ore is carried; the sale stays backpack.value', () => {
     const h = withOverflow();
     const bp = h.ctx.state.backpack;
     fill(h, 10, 4);
@@ -312,10 +313,14 @@ describe('Lane U2: the hub sell box and the Best buy inputs', () => {
     const row = byClass(h.tid('hub')!, 'dh-sellbox__over')!;
     expect(isShown(row)).toBe(true);
     expect(row.textContent).toBe('Overflow · 4 at half value');
-    expect(h.tid('hub')!.textContent).toContain(en['hub.worth'] + '150');
+    expect(h.tid('sell-all')!.textContent).toContain('SELL ALL +150');
+    const pack = byClass(h.tid('sell-all')!, 'dh-sell__sub')!;
+    expect(isShown(pack)).toBe(false);
     bp.extra = 0;
     h.frames(0.2);
     expect(isShown(row)).toBe(false);
+    expect(isShown(pack)).toBe(true);
+    expect(pack.textContent).toBe('Backpack 10/10');
   });
 
   it('fills toolTier and overflowOn for the Best buy model', () => {

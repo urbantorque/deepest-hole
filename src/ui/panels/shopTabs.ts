@@ -7,6 +7,9 @@
  *    gets a "Best buy" ribbon and a soft green glow. The FTUE "Start here!" Pickaxe highlight wins
  *    over it on the Tools card.
  *  - Progressive disclosure: an upgrade card shows only once it is relevant (logic/disclosure.ts).
+ *  - Roadmap Phase 4 (lane S): the Best buy card comes first (CSS order), set by the hub as the
+ *    Upgrades view appears (orderBestFirst), never while it shows, so no card moves under the
+ *    pointer when a purchase moves the advice.
  *    Hidden cards keep their DOM (every shop-buy-<kind> hook exists from the start). A card that
  *    appears for the first time this session carries a "New" tag until the hub closes.
  *
@@ -325,6 +328,8 @@ interface UpRow {
   ribbon: Vis;
   /** "New" tag: first appearance this session, until the hub closes. */
   fresh: Vis;
+  /** Placed first (Roadmap Phase 4). */
+  first: boolean;
 }
 
 export class UpgradesTab implements HubTab {
@@ -370,6 +375,7 @@ export class UpgradesTab implements HubTab {
         best: new Flag(tile, 'is-best'),
         ribbon: new Vis(ribbon),
         fresh: new Vis(fresh),
+        first: false,
       };
       row.ribbon.set(false);
       row.fresh.set(false);
@@ -398,6 +404,19 @@ export class UpgradesTab implements HubTab {
 
   get best(): UpgradeKind | null {
     return this.bestKind;
+  }
+
+  /**
+   * Roadmap Phase 4: the Best buy card first, the others in their usual order. The hub calls this
+   * only while the view is hidden or appearing, so nothing moves under the pointer.
+   */
+  orderBestFirst(): void {
+    for (const row of this.rows) {
+      const first = row.kind === this.bestKind;
+      if (first === row.first) continue;
+      row.first = first;
+      row.tile.style.setProperty('order', first ? '-1' : '0');
+    }
   }
 
   /** The hub closed: this visit's "New" tags are spent. */
