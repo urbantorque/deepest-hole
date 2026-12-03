@@ -1,0 +1,14 @@
+{
+  "name": "deepest-hole-world-server",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Deepest Hole World server: the weekly World Depth Board and shared fields. No dependencies.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "devtoken": "node tools/devtoken.mjs"
+  }
+}

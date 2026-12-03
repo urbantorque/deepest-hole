@@ -5,7 +5,7 @@
  * exactly once each; error payloads are normalised to `{ code, message }`.
  */
 import type { AdCallbacks, Platform, PlatformUser } from '../core/contracts';
-import { SafeStore, detectDevice, type BrowserEnv } from './env';
+import { SafeStore, detectDevice, queryParam, type BrowserEnv } from './env';
 import { normalizeAdError, type CrazySdk, type CrazySdkSettings } from './sdk';
 
 function warn(what: string, err: unknown): void {
@@ -208,6 +208,41 @@ export class CrazyPlatform implements Platform {
       warn('user.getUser', err);
       return null;
     }
+  }
+
+  /**
+   * Roadmap Phase 5 (lane W): `user.getUserToken({ signingKeyType: 'IN_GAME_AUTH' })` (docs
+   * /sdk/user: the recommended key, verified on the World server against CrazyGames' JWKS). Asked
+   * fresh each time (the SDK refreshes the one-hour token); never stored. A guest
+   * ('userNotAuthenticated'), a domain without accounts or any error is null, quietly.
+   */
+  async getUserToken(): Promise<string | null> {
+    // Local tests against a World server (the SDK's 'local' environment is localhost only, never
+    // CrazyGames): ?mockToken= stands in for the SDK's fake local token.
+    if (this.environment === 'local') {
+      const mock = queryParam(this.env, 'mockToken');
+      if (mock && mock.length < 8192) return mock;
+    }
+    try {
+      const u = this.sdk.user as (NonNullable<CrazySdk['user']> & { getUserToken?(opts?: { signingKeyType?: string }): unknown }) | undefined;
+      if (!u || typeof u.getUserToken !== 'function') return null;
+      if (u.isUserAccountAvailable === false) return null;
+      const tok = await u.getUserToken({ signingKeyType: 'IN_GAME_AUTH' });
+      return typeof tok === 'string' && tok.length > 0 && tok.length < 8192 ? tok : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Roadmap Phase 5 (lane W): ?online=<url|off> and ?shared=1|0, honoured ONLY in the SDK's 'local'
+   * environment (the game served from localhost / 127.0.0.1). On CrazyGames (environment
+   * 'crazygames') no URL parameter can point the game, and a real token, at another server.
+   */
+  onlineOverride(): { url: string | null; shared: boolean | null } {
+    if (this.environment !== 'local') return { url: null, shared: null };
+    const shared = queryParam(this.env, 'shared');
+    return { url: queryParam(this.env, 'online'), shared: shared === '1' ? true : shared === '0' ? false : null };
   }
 
   locale(): string {

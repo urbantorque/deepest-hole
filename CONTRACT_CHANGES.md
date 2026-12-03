@@ -199,3 +199,10 @@ Set by the lead before the three lanes started (S: the shop and the lawn, H: the
 - The hub sets `--dh-sheet-w` and `is-hub` on the UI root while open (lane S); lane H centres the hatch caption in the uncovered part with it.
 - `BALANCE` sections `showcase` (lane H: `hatch`, `portraits`) and `findArt` (lane F); lane S's sheet sizes live in its stylesheet.
 - Per-lane markers `[P4-S|H|F ...]` in `ui.ts`, `renderer.ts`, `audio.ts`, `main.ts`, `events.ts`, `balance.ts`; strings `src/ui/i18n/en.p4{s,h}.ts`, styles `src/ui/styles.p4{s,h}.ts`.
+
+## Roadmap Phase 5 (applied; additive)
+
+- `src/ui/i18n/index.ts`: `LANGUAGES`, `languageOf(locale)`, `loadLocale(locale)` (lazy, awaited at boot in `main.ts`; `?lang=` overrides), `registerTable(lang, table)` (tests), and plural lookup: with a numeric `n` param, `t()` tries `<key>#<Intl.PluralRules category>` first. Tables `es`, `pt`, `fr`, `de`, `tr`, `pl` with English's keys.
+- `src/core/format.ts`: `setNumberLocale(lang)` and `numberGroupSep()`; `formatNumber` and `groupInt` use the language's separators.
+- `src/ui/font.ts`: a second `@font-face` for Latin Extended-A.
+- Lane W: `Platform.getUserToken()` (required) and `Platform.onlineOverride?()`, `BoardRow.real?`, `OnlineApi` on `ctx.online` (with `WorldBoardView`, `WorldBoardRow`, `OnlinePeer`), `noopOnline()` and `FakePlatform.token` in `src/core/testing.ts`; `ctx.online.update(dt)` runs after `orders.update`; `BALANCE.online` (`url` empty = off, `sharedFields`); strings in `src/ui/i18n/en.p5w.ts`; styles in `src/ui/styles.p5w.ts`.

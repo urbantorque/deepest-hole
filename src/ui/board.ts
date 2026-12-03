@@ -18,6 +18,10 @@
  * Pressing the header cycles compact -> full -> collapsed -> compact. "Full" holds for the rest of
  * the session, lawn included (the player asked for the whole race); collapsing returns to compact.
  * Built once: 8 row nodes keyed by row id; updates at the HUD rate write only what changed.
+ * Roadmap Phase 5 (lane W), shared fields: a lane a real player holds (row.real) shows their
+ * CrazyGames username (or "Guest 1234") as written, never translated, with a hard-hat (they dig
+ * like you) instead of a crew badge, and a hidden "player" label for screen readers; crews keep
+ * their badges, so a crew is never mistaken for a person.
  */
 import type { Ctx } from '../core/context';
 import type { BoardRow } from '../core/contracts';
@@ -49,6 +53,10 @@ interface RowNode {
   avatarUrl: string | null;
   /** Your row without an avatar: a hard-hat badge (no initials to translate, QA R1-21). */
   hatVis: Vis;
+  /** Lane W: a real player's row (hard-hat, raw name, the screen-reader "player" note). */
+  real: Flag;
+  realNote: Vis;
+  wasReal: boolean;
   name: TextSlot;
   lastName: string;
   /** Your row: the raw name last shown (the display name is looked up only when it changes). */
@@ -152,13 +160,15 @@ export class Board {
       avatar.setAttribute('referrerpolicy', 'no-referrer');
       const hat = icon(doc, ICON_HARDHAT, 'dh-ico dh-brow__hat');
       const name = h(doc, 'span', 'dh-brow__name');
+      // Lane W: "player" for screen readers on a real player's row (the hard-hat is decorative).
+      const realNote = h(doc, 'span', 'dh-sr', t('board.realPlayer'));
       const nem = icon(doc, ICON_FLAME, 'dh-ico dh-brow__nem');
       nem.setAttribute('aria-hidden', 'false');
       nem.setAttribute('role', 'img');
       nem.setAttribute('aria-label', t('board.nemesis'));
       const reb = h(doc, 'span', 'dh-brow__reb');
       const depth = h(doc, 'span', 'dh-brow__depth');
-      add(el, rk, badge, hat, avatar, name, nem, reb, depth);
+      add(el, rk, badge, hat, avatar, name, realNote, nem, reb, depth);
       rows.appendChild(el);
       const node: RowNode = {
         el,
@@ -171,6 +181,9 @@ export class Board {
         badgeVis: new Vis(badge),
         avatarUrl: null,
         hatVis: new Vis(hat),
+        real: new Flag(el, 'is-real'),
+        realNote: new Vis(realNote),
+        wasReal: false,
         name: new TextSlot(name),
         lastName: '#',
         lastRaw: null,
@@ -185,6 +198,7 @@ export class Board {
       };
       node.avatarVis.set(false);
       node.hatVis.set(false);
+      node.realNote.set(false);
       node.nem.set(false);
       node.rebVis.set(false);
       node.vis.set(false);
@@ -343,6 +357,17 @@ export class Board {
       nd.depth.set(Math.floor(row.depth));
       nd.you.set(row.isPlayer);
       nd.nem.set(!row.isPlayer && row.isNemesis);
+      const real = !row.isPlayer && row.real === true;
+      nd.real.set(real);
+      nd.realNote.set(real);
+      if (real !== nd.wasReal) {
+        // The lane changed hands (crew <-> player): the name and badge are rewritten below. A
+        // username is never machine-translated by the browser; a crew name may be.
+        nd.wasReal = real;
+        nd.lastName = '#';
+        if (real) nd.name.el.setAttribute('translate', 'no');
+        else nd.name.el.removeAttribute('translate');
+      }
       if (row.isPlayer) {
         myRank = r + 1;
         // Name lookups (string building) only when the name changes (QA R3-02: nothing is built
@@ -360,6 +385,15 @@ export class Board {
         }
         nd.avatarVis.set(!!url);
         nd.hatVis.set(!url);
+        nd.badgeVis.set(false);
+      } else if (real) {
+        // A real player: their name exactly as CrazyGames has it (never looked up as a string key).
+        if (row.name !== nd.lastName) {
+          nd.lastName = row.name;
+          nd.name.set(row.name);
+        }
+        nd.avatarVis.set(false);
+        nd.hatVis.set(true);
         nd.badgeVis.set(false);
       } else {
         if (row.name !== nd.lastName) {

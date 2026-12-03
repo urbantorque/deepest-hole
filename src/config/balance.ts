@@ -750,6 +750,37 @@ export const BALANCE = {
     /** Mother Lode beacon: pulse period (s) at spawn and as the nemesis arrives, sparkle period (s). */
     lode: { pulseS: 1.1, urgentPulseS: 0.45, sparkleS: 0.7 },
   },
+  // [P5-W balance]
+  /**
+   * Roadmap Phase 5, lane W: the World server (server/, client in src/online). Everything online is
+   * OFF while `url` is '' (the default): no request is ever made and the game is unchanged. A build
+   * may set VITE_DH_ONLINE_URL / VITE_DH_SHARED instead (src/online/config.ts); the mock platform
+   * also takes ?online=<url> and ?shared=1 for local tests. See server/DEPLOY.md.
+   */
+  online: {
+    /** World server base URL, e.g. 'https://deepest-hole-world.fly.dev'. '' = off. */
+    url: '',
+    /** Real shared fields (NEXT.md #1): their own flag, off until stable (ROADMAP Phase 5). Needs url. */
+    sharedFields: false,
+    /** At most one record submission per this many seconds (after a sell or a new record). */
+    submitEveryS: 60,
+    /** Wait this long after a trigger before sending (a sell and a record together send once). */
+    submitDelayS: 2,
+    /** Give up on a request after this long (s); failures stay quiet. */
+    timeoutS: 6,
+    /** A board fetched this recently is not fetched again when the World section reopens (s). */
+    boardFreshS: 15,
+    /** Shared field tick (s) until the server says otherwise (it sends tickMs on join). */
+    tickS: 0.5,
+    /** Failed ticks in a row before the field falls back to AI crews. */
+    failLimit: 3,
+    /** Back-off before joining again after failures: first and longest wait (s). */
+    rejoinS: [4, 60] as readonly [number, number],
+    /** Seconds a real player's shaft eases toward a new depth (2 Hz updates look continuous). */
+    peerEaseS: 0.45,
+    /** Hard-hat yellow: real players' helmets and board rows (AI crews keep their crew colours). */
+    peerColor: 0xffc531,
+  },
 };
 
 export type Balance = typeof BALANCE;

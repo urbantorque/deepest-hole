@@ -26,6 +26,7 @@ import { p3oContent, p3oUi } from './en.p3o';
 import { p3pContent, p3pUi } from './en.p3p';
 import { p4hContent, p4hUi } from './en.p4h';
 import { p4sContent, p4sUi } from './en.p4s';
+import { p5wUi } from './en.p5w'; // [P5-W]
 
 export const enContent: Record<string, string> = {
   // =========================================================================================
@@ -949,6 +950,7 @@ export const en: Record<string, string> = {
   // Roadmap Phase 4 lanes.
   ...p4sUi,
   ...p4hUi,
+  ...p5wUi, // [P5-W] Roadmap Phase 5 lane W (World Board, shared fields)
 
   ...enContent,
 };

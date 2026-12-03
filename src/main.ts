@@ -22,7 +22,7 @@ import { createSessionShell } from './platform/session';
 import { IDLE_SOURCE_NAMES, idleMeter } from './render/idle';
 import { showcaseDebug } from './render/showcaseDebug'; // [P4-H debug] __dh.hatch, __dh.portraits
 import { FONT_FAMILY } from './ui/font';
-import { setLocale, t } from './ui/i18n';
+import { loadLocale, t } from './ui/i18n';
 
 const PROBE_FRAMES = 4096;
 /** Distinct bus events remembered per probed frame (worst-frame list, QA R2-16). */
@@ -245,7 +245,9 @@ async function boot(): Promise<void> {
   applyPageStyle(document);
   const platform = await createPlatform();
   platform.loadingStart();
-  setLocale(platform.locale());
+  // Roadmap Phase 5: the player's language (its table is a separate chunk), or ?lang=xx to override.
+  const langParam = new URLSearchParams(location.search).get('lang');
+  await loadLocale(langParam || platform.locale());
 
   const clock = new GameClock();
   const params = new URLSearchParams(location.search);
@@ -636,6 +638,35 @@ function installDebugHooks(ctx: Ctx, loop: FixedLoop, probe: PerfProbe, requestS
     // [P4-H debug]
     /** Lane H: __dh.hatch(kind?, rarity?, species?, sticker?) previews a hatch; __dh.portraits(show?) (src/render/showcaseDebug.ts). */
     ...showcaseDebug(ctx),
+    // [P5-W debug]
+    /**
+     * Lane W (World server, off unless a URL is set; locally ?online=<url>&shared=1&mockToken=<jwt>):
+     * __dh.online.status() (config, stats, board, real players in the room), .submit() sends the
+     * record now, .board() fetches the World Board now.
+     */
+    online: {
+      status() {
+        const o = ctx.online as typeof ctx.online & { config?: unknown; stats?: unknown };
+        const b = o.board();
+        return {
+          enabled: o.enabled,
+          sharedFields: o.sharedFields,
+          inRoom: o.inRoom,
+          config: o.config ?? null,
+          stats: o.stats ? { ...(o.stats as object) } : null,
+          board: { status: b.status, guest: b.guest, total: b.total, you: b.you, rows: b.rows.slice(0, b.count).map((r) => ({ ...r })) },
+          peers: o.peers().filter((p) => p.active).map((p) => ({ ...p })),
+        };
+      },
+      submit() {
+        const o = ctx.online as typeof ctx.online & { submitNow?: () => Promise<boolean> };
+        return o.submitNow ? o.submitNow() : Promise.resolve(false);
+      },
+      board() {
+        ctx.online.refreshBoard();
+        return ctx.online.board().status;
+      },
+    },
     // [P4-F debug]
     /**
      * Lane F: render-only preview of find models in the rock around the miner (default: Rubber Duck,

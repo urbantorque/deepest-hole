@@ -3,6 +3,7 @@
  * pairing, grade stamp flow, NEW DEPTH RECORD gating, return-card auto-collect.
  * Everything here is unit-tested in tests/d-*.test.ts.
  */
+import { numberGroupSep } from '../../core/format';
 import type { AdsHiddenReason } from '../../core/contracts';
 import type { PanelId, RewardedPlacement } from '../../core/ids';
 
@@ -372,14 +373,15 @@ export function joinNames(names: readonly string[], and: (first: string, last: s
   return and(head, names[n - 1]);
 }
 
-/** 12345 -> "12,345" (depths: exact metres read better than 12.3K). */
+/** 12345 -> "12,345" (depths: exact metres read better than 12.3K); the language's separator (Phase 5). */
 export function groupInt(n: number): string {
   const v = Math.floor(Math.abs(n));
   const s = String(v);
   if (v < 1000) return n < 0 ? '-' + s : s;
+  const sep = numberGroupSep();
   let out = '';
   for (let i = 0; i < s.length; i++) {
-    if (i > 0 && (s.length - i) % 3 === 0) out += ',';
+    if (i > 0 && (s.length - i) % 3 === 0) out += sep;
     out += s[i];
   }
   return n < 0 ? '-' + out : out;

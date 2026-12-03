@@ -57,6 +57,12 @@
  * opened. The Inspector speaks in the strip: once when the orders unlock (the first visit after
  * it), on the first visit of a session while none of the day's orders is claimed, and when the
  * third daily is claimed.
+ *
+ * Roadmap Phase 5 (lane W), the World section: while a World server is configured
+ * (ctx.online.enabled) the rail gets a fifth tab, World (hub-section-world), whose pane is the
+ * weekly World Depth Board (panels/world.ts). Like the clipboard it is a pane of its own (no
+ * Shop/Pets switch, no lawn sign); opening it fetches the board, nothing polls while closed.
+ * Without a server the rail keeps its four sections exactly as before.
  */
 import type { ShopItemView } from '../core/contracts';
 import { INSPECTOR_TRIGGERS } from '../content/inspector';
@@ -82,11 +88,15 @@ import { RebirthTab } from './panels/rebirthTab';
 import { rideDownFromHub } from './panels/ride';
 import { OrdersPanel } from './panels/orders';
 import { HubSigns, type PlaceId } from './hubSigns';
+import { ICON_GLOBE, WorldTab } from './panels/world'; // [P5-W] the World section
 
 export type TabId = 'tools' | 'upgrades' | 'eggs' | 'pets' | 'museum' | 'rebirth';
 export const TAB_IDS: readonly TabId[] = ['tools', 'upgrades', 'eggs', 'pets', 'museum', 'rebirth'];
-/** What the pane shows: a tab, or the Inspector's clipboard (Roadmap Phase 3, no tab of its own). */
-export type PaneId = TabId | 'orders';
+/**
+ * What the pane shows: a tab, the Inspector's clipboard (Roadmap Phase 3, no tab of its own) or
+ * the World Board (Roadmap Phase 5 lane W; only while a World server is configured).
+ */
+export type PaneId = TabId | 'orders' | 'world';
 
 /** Roadmap Phase 4: the rail's sections. Shop and Pets hold two views each (the switch above the pane). */
 export type SectionId = 'shop' | 'pets' | 'museum' | 'rebirth';
@@ -267,6 +277,9 @@ export class Hub {
   private readonly segShop: Flag;
   private readonly segPets: Flag;
   private readonly rebirthLocked: Flag;
+  // ---- [P5-W] the World section (null without a World server) ----
+  readonly world: WorldTab | null;
+  private readonly worldRail: RailSlot | null;
   private lastGerald: boolean | null = null;
   private lastEggHint = false;
   private current: PaneId = 'tools';
@@ -422,6 +435,32 @@ export class Hub {
     }
     const rebirthBtn = this.rails.get('rebirth')!.btn;
     this.rebirthLocked = new Flag(rebirthBtn, 'is-locked');
+    // [P5-W] The World rail tab, last, only while a World server is configured.
+    const online = ctx.online;
+    if (online && online.enabled) {
+      const b = doc.createElement('button');
+      b.type = 'button';
+      b.className = 'dh-rtab';
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-controls', 'dh-hub-pane');
+      b.setAttribute('aria-selected', 'false');
+      testid(b, 'hub-section-world');
+      const label = t('hub.section.world');
+      const dot = h(doc, 'span', 'dh-tab__dot');
+      dot.setAttribute('aria-hidden', 'true');
+      add(b, icon(doc, ICON_GLOBE, 'dh-ico dh-rtab__ico'), h(doc, 'span', 'dh-rtab__label', label), dot);
+      b.setAttribute('aria-label', label);
+      b.addEventListener('click', (ev: Event) => {
+        kit.unlock();
+        this.select('world');
+        if ((ev as MouseEvent).detail > 0 && typeof b.blur === 'function') b.blur();
+      });
+      rail.appendChild(b);
+      rail.classList.add('has-world');
+      const dotVis = new Vis(dot);
+      dotVis.set(false);
+      this.worldRail = { btn: b, selected: new Flag(b, 'is-selected'), dot: dotVis, dotOn: false, hint: dotVis, glow: new Flag(b, 'is-hint'), label };
+    } else this.worldRail = null;
 
     // ---- the two-view sections' switches (above the pane) ----
     const segShopEl = h(doc, 'div', 'dh-seg');
@@ -560,6 +599,12 @@ export class Hub {
     this.orders.root.setAttribute('role', 'region');
     this.orders.root.setAttribute('aria-label', t('orders.title'));
     this.pane.appendChild(this.orders.root);
+    // [P5-W] The World Board pane (built only with a World server).
+    this.world = this.worldRail ? new WorldTab(kit) : null;
+    if (this.world) {
+      this.world.root.classList.add('dh-gone');
+      this.pane.appendChild(this.world.root);
+    }
     this.vis = new Vis(this.el);
     this.vis.set(false);
 
@@ -611,9 +656,11 @@ export class Hub {
   select(id: PaneId): void {
     // The clipboard only once the orders exist (a saved 'orders' pane on a locked save: Tools).
     if (id === 'orders' && !this.kit.ctx.orders.unlocked()) id = this.lastTab;
+    // [P5-W] The World Board only with a World server.
+    if (id === 'world' && !this.world) id = this.lastTab;
     const was = this.current;
     this.current = id;
-    if (id !== 'orders') this.lastTab = id;
+    if (id !== 'orders' && id !== 'world') this.lastTab = id;
     const sec = sectionOf(id);
     if (sec === 'shop') this.lastShop = id as TabId;
     else if (sec === 'pets') this.lastPets = id as TabId;
@@ -636,9 +683,16 @@ export class Hub {
     const onOrders = id === 'orders';
     this.orders.root.classList.toggle('dh-gone', !onOrders);
     this.syncOrdersPressed();
-    const tab = id === 'orders' ? this.orders : this.tab(id);
+    // [P5-W] the World rail tab and pane.
+    const onWorld = id === 'world';
+    if (this.worldRail) {
+      this.worldRail.btn.setAttribute('aria-selected', onWorld ? 'true' : 'false');
+      this.worldRail.selected.set(onWorld);
+    }
+    if (this.world) this.world.root.classList.toggle('dh-gone', !onWorld);
+    const tab: HubTab = id === 'orders' ? this.orders : id === 'world' && this.world ? this.world : this.tab(id as TabId);
     tab.root.classList.remove('dh-gone');
-    const label = id === 'orders' ? t('orders.title') : this.tabs.get(id)!.label;
+    const label = id === 'orders' ? t('orders.title') : id === 'world' ? t('world.title') : this.tabs.get(id)!.label;
     if (label !== this.paneLabel) {
       this.paneLabel = label;
       this.pane.setAttribute('aria-label', label);
@@ -1145,6 +1199,10 @@ export class Hub {
     this.updateOrdersButton();
     if (this.current === 'orders') {
       this.orders.refresh();
+      return;
+    }
+    if (this.current === 'world') {
+      if (this.world) this.world.refresh();
       return;
     }
     const slot = this.tabs.get(this.current);

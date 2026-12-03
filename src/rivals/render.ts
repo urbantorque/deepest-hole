@@ -16,6 +16,9 @@
  * Only the part within ±VIEW_ROWS of the camera is emitted; instances are packed every frame
  * (mesh.count), writing matrices/colours straight into the attribute arrays: zero allocations.
  * Built lazily on the first update (ctx.render.scene / createLitMaterial exist by then).
+ * Roadmap Phase 5 (lane W): a lane held by a real player (src.isReal) has no crew badge strip and
+ * a hard-hat yellow helmet (BALANCE.online.peerColor), and its lift follows the player's own lift
+ * (src.peerLift: phase + ride progress) instead of the render-only crew timetable.
  */
 import { BALANCE } from '../config/balance';
 import { BoxGeometry, Color, DynamicDrawUsage, Float32BufferAttribute, InstancedBufferAttribute, InstancedMesh, type Material } from 'three';
@@ -37,6 +40,13 @@ export interface RivalRender {
 export interface RivalSource {
   depthOf(i: number): number;
   crewIdOf(i: number): number;
+  /** Roadmap Phase 5 (lane W): lane i is a real player (no badge strip, hard-hat helmet). */
+  isReal?(i: number): boolean;
+  /**
+   * Roadmap Phase 5 (lane W): a real player's lift: phase (0 bottom, 1 up, 2 top, 3 down) and ride
+   * progress u (0..1) into `out`; false for an AI crew (the renderer's own lift timetable).
+   */
+  peerLift?(i: number, out: { phase: number; u: number }): boolean;
 }
 
 /** Gerald's cavern rows are open air: rival shafts stop at its roof and resume below its floor. */
@@ -88,6 +98,11 @@ export function createRivalRender(ctx: Ctx, src: RivalSource): RivalRender {
   const phase = new Uint8Array(N);
   const timer = new Float32Array(N);
   const rideS = new Float32Array(N);
+  /** Lane W: the lane is a real player this frame (their lift, their ride progress). */
+  const peerOn = new Uint8Array(N);
+  const peerU = new Float32Array(N);
+  const liftTmp = { phase: 0, u: 0 };
+  const peerColor = new Color(ctx.balance.online ? ctx.balance.online.peerColor : 0xffc531);
   let lcg = 0x2545f491;
   const rand = (): number => {
     lcg = (Math.imul(lcg, 1664525) + 1013904223) >>> 0;
@@ -164,15 +179,39 @@ export function createRivalRender(ctx: Ctx, src: RivalSource): RivalRender {
 
   function refreshColours(): void {
     let key = 7;
-    for (let i = 0; i < N; i++) key = (Math.imul(key, 31) + src.crewIdOf(i) + 1) | 0;
+    for (let i = 0; i < N; i++) key = (Math.imul(key, 31) + src.crewIdOf(i) + 1 + (peerOn[i] ? 64 : 0)) | 0;
     if (key === coloursFor) return;
     coloursFor = key;
     for (let i = 0; i < N; i++) {
+      if (peerOn[i]) {
+        crewR[i] = peerColor.r;
+        crewG[i] = peerColor.g;
+        crewB[i] = peerColor.b;
+        continue;
+      }
       const c = CREWS[src.crewIdOf(i)] ?? CREWS[i % CREWS.length];
       tmpColor.setHex(c.color);
       crewR[i] = tmpColor.r;
       crewG[i] = tmpColor.g;
       crewB[i] = tmpColor.b;
+    }
+  }
+
+  /**
+   * Lane W: who holds each lane this frame. A real player's lift comes from the network; a lane a
+   * player just left parks its crew's cage at the bottom and waits a fresh while (no stale ride).
+   */
+  function refreshPeers(): void {
+    for (let i = 0; i < N; i++) {
+      const real = !!src.peerLift && src.peerLift(i, liftTmp);
+      if (real) {
+        phase[i] = liftTmp.phase >= 0 && liftTmp.phase <= 3 ? liftTmp.phase : 0;
+        peerU[i] = liftTmp.u;
+      } else if (peerOn[i]) {
+        phase[i] = 0;
+        timer[i] = 4 + rand() * 20;
+      }
+      peerOn[i] = real ? 1 : 0;
     }
   }
 
@@ -244,7 +283,7 @@ export function createRivalRender(ctx: Ctx, src: RivalSource): RivalRender {
     const p = phase[i];
     if (p === 0) return bottom;
     if (p === 2) return top;
-    let u = rideS[i] > 0 ? 1 - Math.max(0, timer[i]) / rideS[i] : 1;
+    let u = peerOn[i] ? peerU[i] : rideS[i] > 0 ? 1 - Math.max(0, timer[i]) / rideS[i] : 1;
     u = u * u * (3 - 2 * u);
     return p === 1 ? bottom + (top - bottom) * u : top + (bottom - top) * u;
   }
@@ -291,6 +330,7 @@ export function createRivalRender(ctx: Ctx, src: RivalSource): RivalRender {
 
     onField(): void {
       coloursFor = -1;
+      peerOn.fill(0);
       tunOn.fill(0);
       tunHead = -1;
       wendyLive = false;
@@ -305,6 +345,7 @@ export function createRivalRender(ctx: Ctx, src: RivalSource): RivalRender {
       if (!build() || !dark || !crew) return;
       const step = dt > 0 && dt < 1 ? dt : 0;
       time += step;
+      refreshPeers();
       refreshColours();
       trackWendy();
       nDark = 0;
@@ -315,7 +356,7 @@ export function createRivalRender(ctx: Ctx, src: RivalSource): RivalRender {
 
       for (let i = 0; i < N; i++) {
         const depth = Math.max(0, src.depthOf(i));
-        updateLift(i, depth, step);
+        if (!peerOn[i]) updateLift(i, depth, step);
         const cx = laneCenterX(RIVAL_LANES[i]) + 0.5;
         const left = cx - SHAFT_W * 0.5;
         const right = cx + SHAFT_W * 0.5;
@@ -337,8 +378,8 @@ export function createRivalRender(ctx: Ctx, src: RivalSource): RivalRender {
           const k0 = Math.max(1, Math.ceil(-yTop / RUNG_EVERY));
           const k1 = Math.floor((-yBot - 1) / RUNG_EVERY);
           for (let k = k0; k <= k1; k++) darkBox(cx, -k * RUNG_EVERY, Z + 0.006, SHAFT_W - RIM_W * 2, 0.14, C_RUNG);
-          // Crew badge strip down the inner left edge.
-          crewBox(left + RIM_W + 0.06, cy, Z + 0.008, 0.1, h, 0.01, crewR[i], crewG[i], crewB[i]);
+          // Crew badge strip down the inner left edge (AI crews only: real players wear no badge).
+          if (!peerOn[i]) crewBox(left + RIM_W + 0.06, cy, Z + 0.008, 0.1, h, 0.01, crewR[i], crewG[i], crewB[i]);
         }
         }
         if (depth <= 0.05) continue;

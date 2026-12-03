@@ -11,6 +11,9 @@
  *    ?mockMuted=1 starts with the platform mute on.
  *  - locale from navigator.language; deviceType from a coarse-pointer media query, or
  *    ?mockDevice=desktop|tablet|mobile, which also acts as the SDK-reported type (sdkDeviceType).
+ *  - Roadmap Phase 5 (lane W), local World server tests: ?mockToken=<jwt> is the user token
+ *    (server/tools/devtoken.mjs makes one), ?online=<http(s) url | off> and ?shared=1|0 point the
+ *    game at a World server (onlineOverride; only the mock has it, never CrazyPlatform).
  */
 import type { AdCallbacks, Platform, PlatformUser } from '../core/contracts';
 import { SafeStore, browserEnv, detectDevice, queryParam, type BrowserEnv } from './env';
@@ -109,6 +112,19 @@ export class MockPlatform implements Platform {
 
   async getUser(): Promise<PlatformUser | null> {
     return this.user;
+  }
+
+  /** ?mockToken=<jwt> (local tests against a World server), else null: a guest. */
+  async getUserToken(): Promise<string | null> {
+    const tok = queryParam(this.env, 'mockToken');
+    return tok && tok.length < 8192 ? tok : null;
+  }
+
+  /** ?online=<url|off> and ?shared=1|0 (local tests only: CrazyPlatform has no such override). */
+  onlineOverride(): { url: string | null; shared: boolean | null } {
+    const url = queryParam(this.env, 'online');
+    const shared = queryParam(this.env, 'shared');
+    return { url: url === null ? null : url, shared: shared === '1' ? true : shared === '0' ? false : null };
   }
 
   locale(): string {

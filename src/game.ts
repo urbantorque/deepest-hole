@@ -27,6 +27,7 @@ import { createInspector } from './characters/inspector';
 import { createCharacters } from './characters/characters';
 import { createMuseum } from './museum/museum';
 import { createOrders } from './orders/orders';
+import { createOnline } from './online/online';
 import { createUi } from './ui/ui';
 import { createAudio } from './audio/audio';
 
@@ -105,6 +106,8 @@ export function createGame(opts: GameOptions): Game {
   ctx.characters = o.characters ? o.characters(ctx) : createCharacters(ctx);
   ctx.museum = createMuseum(ctx);
   ctx.orders = createOrders(ctx);
+  // Roadmap Phase 5 (lane W): the World server client. Off (no requests at all) unless a URL is set.
+  ctx.online = createOnline(ctx);
   ctx.audio = o.audio ? o.audio(ctx) : createAudio(ctx);
   ctx.ui = o.ui ? o.ui(ctx) : createUi(ctx);
 
@@ -130,6 +133,7 @@ export function createGame(opts: GameOptions): Game {
       ctx.inspector.update(dt);
       ctx.museum.update(dt);
       ctx.orders.update(dt);
+      ctx.online.update(dt);
       ctx.save.update(dt);
     },
     computeOffline() {

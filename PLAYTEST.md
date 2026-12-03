@@ -96,6 +96,11 @@ Use a saved game past 375 m, or jump there in the console (`__dh.setDepth(420)`,
 - **Finds in the rock** (`__dh.findAt(0)`): can they tell what the find is before digging it?
 - **Devices:** repeat the first 5 minutes on a Chromebook and an Android phone in the CrazyGames QA tool, and compare screenshots with a Windows desktop (`CUT_CORNERS.md` #45).
 
+## Phase 5 checks (World)
+
+- **Native speakers, one per language** (Spanish, Portuguese (BR), French, German, Turkish, Polish): 15 minutes each with `?lang=xx` (or their own CrazyGames locale). Note every line that sounds translated, any clipped label, and whether the Inspector is funny in their language. Ask them to read `store/<lang>.md` too.
+- **Online** (after `server/DEPLOY.md`): two signed-in accounts and a guest in the CrazyGames QA tool, same field: do they see each other on the Depth Board and in the world? Does the World section rank them? Unplug the network: the game keeps playing with AI crews.
+
 ## Results (fill in)
 
 | Player | Device | Q1 | Q2 | Q3 | Q4 | First sell | Rides | Top quote |

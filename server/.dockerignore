@@ -1,0 +1,6 @@
+data/
+test/
+tools/
+*.md
+*.sqlite*
+*.pem

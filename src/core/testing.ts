@@ -18,6 +18,7 @@ import type {
   InspectorApi,
   MechanicsApi,
   MuseumApi,
+  OnlineApi,
   OrdersApi,
   PetsApi,
   Platform,
@@ -383,6 +384,11 @@ export class FakePlatform implements Platform {
   async getUser() {
     return null;
   }
+  /** Roadmap Phase 5 (lane W): the user token tests hand out (null = a guest). */
+  token: string | null = null;
+  async getUserToken(): Promise<string | null> {
+    return this.token;
+  }
   locale(): string {
     return 'en-US';
   }
@@ -424,6 +430,14 @@ export function noopRivals(): RivalsApi {
     setPlayerIdentity: noop,
     frame: noop,
   };
+}
+
+/** Roadmap Phase 5 (lane W): the World server client, off (no URL): the game as before. */
+export function noopOnline(): OnlineApi {
+  const board: import('./contracts').WorldBoardView = {
+    status: 'off', busy: false, guest: null, endsAt: 0, total: 0, rows: [], count: 0, you: null, version: 0,
+  };
+  return { enabled: false, sharedFields: false, inRoom: false, update: noop, board: () => board, refreshBoard: noop, peers: () => [] };
 }
 
 export function noopEvents(): EventsApi {
@@ -491,6 +505,7 @@ export function createTestCtx(overrides: Partial<Ctx> = {}): Ctx & { clock: Test
     characters: noopCharacters(),
     museum: noopMuseum(),
     orders: noopOrders(),
+    online: noopOnline(),
     ui: noopUi(),
     audio: noopAudio(),
     ...overrides,

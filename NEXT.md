@@ -2,6 +2,8 @@
 
 Ranked by expected impact on retention and approval, highest first.
 
+> **Roadmap Phase 5 built #1, #2 and #5** (and Phase 3 built #3 and the merging part of #4): the six languages ship, and the World server and its client are built and tested locally but not deployed (`server/DEPLOY.md`, `CUT_CORNERS.md` #49–#51).
+
 1. **Real shared fields (small multiplayer server).** Replace the AI crews in your field with real players who
    joined in the last few minutes, via a tiny authoritative server (one room per field, depth + lift position
    at 2 Hz, no chat). The `LeaderboardSource` interface (`src/core/contracts.ts`) and the rival shaft renderer

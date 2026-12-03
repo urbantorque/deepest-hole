@@ -1,0 +1,5 @@
+# The board database and local dev keys: never commit them.
+data/
+*.sqlite
+*.sqlite-*
+*.pem

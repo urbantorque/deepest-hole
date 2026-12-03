@@ -173,7 +173,7 @@ Polish the 10-second loop, then the 2-minute loop, then add reasons to return, t
 ends at a gate with real players, because everything so far has been checked by scripts.
 
 **Status:**
-- **Phases 1 to 4 are built.** Their human gates have not run yet; run them with `PLAYTEST.md`.
+- **All five phases are built.** Their human gates have not run yet; run them with `PLAYTEST.md`.
 - **Phase 2 results:**
   - Control time rose from about 44% to 67–74% on the standard seed (71.5% for the greedy player). The floor is 60%, not the 70% planned.
   - The SPEC §4 windows hold for the greedy player.
@@ -189,7 +189,11 @@ ends at a gate with real players, because everything so far has been checked by 
   - The hatch plays in 3D on the egg pedestal with a rarity build-up; pets and finds have portraits rendered from their models; each Weird Find shows its own model in the rock.
   - New CrazyGames covers (1920x1080, 800x1200, 800x800) from `?capture=1&title=1` (`art/covers/`, `tools/covers.mjs`).
   - Screenshot parity checked in Chromium only (GPU and software WebGL); frame rate on software WebGL is level with Phase 3.
-- **Details:** `DECISIONS.md`, under "Roadmap Phase 1" to "Roadmap Phase 4".
+- **Phase 5 results:**
+  - The game ships in seven languages (English, Spanish, Portuguese (BR), French, German, Turkish, Polish), picked from the CrazyGames locale at boot, each fitting at 800x450; AI-written, not yet reviewed by native speakers (`CUT_CORNERS.md` #49).
+  - The weekly World Depth Board and real shared fields are built on a dependency-free Node server (`server/`), tested locally with two players, and off by default: nothing is deployed yet (the user's choice; `server/DEPLOY.md`).
+  - The gate ("non-English players get their own language at boot, and the board shows real names") is met for languages; real names on the board wait for the deploy.
+- **Details:** `DECISIONS.md`, under "Roadmap Phase 1" to "Roadmap Phase 5".
 
 | Phase | Weeks | Work | Gate before the next phase |
 |---|---|---|---|

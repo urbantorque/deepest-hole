@@ -16,6 +16,7 @@ import type {
   InspectorApi,
   MechanicsApi,
   MuseumApi,
+  OnlineApi,
   OrdersApi,
   PetsApi,
   Platform,
@@ -67,6 +68,8 @@ export interface Ctx {
   museum: MuseumApi;
   /** Roadmap Phase 3 (lane O). */
   orders: OrdersApi;
+  /** Roadmap Phase 5 (lane W): the World server client (off unless a server URL is configured). */
+  online: OnlineApi;
   ui: UiApi;
   audio: AudioApi;
 }

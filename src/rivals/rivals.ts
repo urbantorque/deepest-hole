@@ -22,11 +22,20 @@
  *    bonus when you pass a crew), rate-limited per crew and globally so the toasts stay readable.
  *    They are checked at 5 Hz (RIVAL_TUNING.overtakeCheckEveryS), not every step (QA R1-11).
  *  - Player hole depth = state.fieldMaxDepth (riding up to sell never drops you down the board).
+ *  - Roadmap Phase 5 (lane W), shared fields (ctx.online, its own flag): real players of your room
+ *    take rival lanes, nearest yours first, never the nemesis's lane. That lane's board row shows
+ *    their CrazyGames username (or "Guest 1234") without a crew badge, and its shaft their depth
+ *    (eased between the 2 Hz updates) and lift. AI crews keep every other lane and their badges,
+ *    and keep advancing underneath, so a lane a player leaves goes back to its crew. The nemesis is
+ *    always an AI crew: it exists to stay 5-15% ahead of YOU (SPEC §8), it races you to the Mother
+ *    Lode and "takes" the geode when you lose; a real person can do neither, and the race would
+ *    tell a lie about someone real. Overtakes count real players like crews. Offline catch-up is AI
+ *    only (nobody is in your room while you are away).
  * Allocation-free per step; rows() reuses its 8 row objects (read them, don't keep them).
  */
 import { BALANCE } from '../config/balance';
 import type { Ctx } from '../core/context';
-import type { BoardRow, PlatformUser, RivalsApi } from '../core/contracts';
+import type { BoardRow, OnlinePeer, PlatformUser, RivalsApi } from '../core/contracts';
 import type { GameEvents } from '../core/events';
 import { PLAYER_LANE, RIVAL_LANES, fieldSeed } from '../core/field';
 import { hash01, hash1 } from '../core/rng';
@@ -84,6 +93,14 @@ function adjacentRivals(): number[] {
 }
 /** Rival indices whose lane touches yours (lanes 2 and 4 -> rivals 2 and 3). */
 export const ADJACENT_RIVALS: readonly number[] = adjacentRivals();
+
+/**
+ * Roadmap Phase 5 (lane W): the order real players take rival lanes, nearest yours first (the
+ * left one first on a tie): the race next door is the one you watch.
+ */
+export const PEER_FILL_ORDER: readonly number[] = Array.from({ length: N }, (_, i) => i).sort(
+  (a, b) => Math.abs(RIVAL_LANES[a] - PLAYER_LANE) - Math.abs(RIVAL_LANES[b] - PLAYER_LANE) || a - b,
+);
 
 function finiteArr(a: unknown, n: number): a is number[] {
   if (!Array.isArray(a) || a.length !== n) return false;
@@ -206,7 +223,114 @@ export function createRivals(ctx: Ctx, opts: { render?: boolean } = {}): RivalsI
   const rowsOut: BoardRow[] = rowObjs.slice();
   const overtakeEv: GameEvents['rival:overtake'] = { crewId: 0, byPlayer: false, bonus: 0 };
 
-  const renderer: RivalRender | null = opts.render === false ? null : createRivalRender(ctx, { depthOf: (i) => depthOf(i), crewIdOf: (i) => crewIdOf(i) });
+  // ---- Roadmap Phase 5 (lane W): real players in rival lanes (shared fields) ----
+  /** Per lane: the ctx.online.peers() slot of the real player there, or -1 (the AI crew). */
+  const peerSlot = new Int8Array(N).fill(-1);
+  /** Per lane: that player's key (a slot reused by someone else is a different player). */
+  const peerKey = new Float64Array(N);
+  /** Per lane: the player's depth as shown (eased toward the 2 Hz updates). */
+  const peerShown = new Float64Array(N);
+  const peerColor = ctx.balance.online ? ctx.balance.online.peerColor : 0xffc531;
+
+  function peerList(): readonly OnlinePeer[] | null {
+    const o = ctx.online;
+    return o && o.sharedFields ? o.peers() : null;
+  }
+
+  /** The real player in lane i, or null (an AI crew holds it). */
+  function peerOf(i: number): OnlinePeer | null {
+    const s = peerSlot[i];
+    if (s < 0) return null;
+    const list = peerList();
+    const p = list ? list[s] : undefined;
+    return p && p.active && p.key === peerKey[i] ? p : null;
+  }
+
+  /** Lane i's depth: the real player's (shown) or the crew's. */
+  function effDepth(i: number, r: RivalState): number {
+    if (peerSlot[i] >= 0 && peerOf(i)) return peerShown[i];
+    const d = r.depths[i];
+    return typeof d === 'number' ? d : 0;
+  }
+
+  /** A lane changed hands: no overtake for the swap itself (the ahead flag restarts silently). */
+  function restartAhead(i: number, r: RivalState): void {
+    ahead[i] = Math.floor(effDepth(i, r)) > playerDepth() ? 1 : 0;
+    lastOvertakeS[i] = simS;
+  }
+
+  function releasePeers(): void {
+    peerSlot.fill(-1);
+    peerKey.fill(0);
+  }
+
+  /** Match lanes to the room's players: drop the ones gone, seat the new ones. Zero allocation. */
+  function syncPeers(r: RivalState): void {
+    const list = peerList();
+    for (let i = 0; i < N; i++) {
+      if (peerSlot[i] < 0) continue;
+      if (!list || i === r.nemesis || !peerOf(i)) {
+        peerSlot[i] = -1;
+        peerKey[i] = 0;
+        restartAhead(i, r);
+      }
+    }
+    if (!list) return;
+    for (let s = 0; s < list.length && s < 127; s++) {
+      const p = list[s];
+      if (!p.active) continue;
+      let seated = false;
+      for (let i = 0; i < N; i++) {
+        if (peerSlot[i] === s && peerKey[i] === p.key) {
+          seated = true;
+          break;
+        }
+      }
+      if (seated) continue;
+      for (let k = 0; k < PEER_FILL_ORDER.length; k++) {
+        const i = PEER_FILL_ORDER[k];
+        if (i === r.nemesis || peerSlot[i] >= 0) continue;
+        peerSlot[i] = s;
+        peerKey[i] = p.key;
+        peerShown[i] = p.depth;
+        restartAhead(i, r);
+        break;
+      }
+    }
+  }
+
+  /** Ease the shown depths toward the players' confirmed depths (render frames, or steps in tests). */
+  function easePeers(dt: number): void {
+    if (!(dt > 0)) return;
+    const lag = ctx.balance.online ? ctx.balance.online.peerEaseS : 0.45;
+    const k = lag > 0 ? 1 - Math.exp(-dt / lag) : 1;
+    for (let i = 0; i < N; i++) {
+      if (peerSlot[i] < 0) continue;
+      const p = peerOf(i);
+      if (!p) continue;
+      peerShown[i] += (p.depth - peerShown[i]) * k;
+      if (Math.abs(p.depth - peerShown[i]) < 0.01) peerShown[i] = p.depth;
+    }
+  }
+
+  const renderer: RivalRender | null =
+    opts.render === false
+      ? null
+      : createRivalRender(ctx, {
+          depthOf: (i) => depthOf(i),
+          crewIdOf: (i) => crewIdOf(i),
+          isReal: (i) => peerSlot[i] >= 0 && peerOf(i) !== null,
+          peerLift: (i, out) => {
+            const p = peerSlot[i] >= 0 ? peerOf(i) : null;
+            if (!p) return false;
+            out.phase = p.liftPhase;
+            const ride = p.liftPhase === 1 || p.liftPhase === 3;
+            // Carry the ride on between updates (the cage keeps moving at the rider's pace).
+            const u = ride ? p.liftT + Math.max(0, ctx.clock.now() - p.at) / 1000 / (p.liftRideS > 0 ? p.liftRideS : 1) : 0;
+            out.u = u < 0 ? 0 : u > 1 ? 1 : u;
+            return true;
+          },
+        });
   let framesDriven = false;
 
   function playerDepth(): number {
@@ -256,13 +380,13 @@ export function createRivals(ctx: Ctx, opts: { render?: boolean } = {}): RivalsI
     }
     leadPhase = hash01(seed, 0, 600, 5) * Math.PI * 2;
     anchorTau = paceTau = expectedTime(p);
+    // Real players are seated again against the new crews (lane W).
+    releasePeers();
     if (renderer) renderer.onField();
   }
 
   function depthOf(i: number): number {
-    const r = ensure();
-    const d = r.depths[i];
-    return typeof d === 'number' ? d : 0;
+    return effDepth(i, ensure());
   }
 
   function crewIdOf(i: number): number {
@@ -284,7 +408,7 @@ export function createRivals(ctx: Ctx, opts: { render?: boolean } = {}): RivalsI
 
   function detectOvertakes(r: RivalState, p: number, now: number): void {
     for (let i = 0; i < N; i++) {
-      const d = Math.floor(r.depths[i]);
+      const d = Math.floor(effDepth(i, r));
       let flip = 0;
       if (ahead[i] && d < p) flip = -1; // you passed them
       else if (!ahead[i] && d > p) flip = 1; // they passed you
@@ -359,6 +483,8 @@ export function createRivals(ctx: Ctx, opts: { render?: boolean } = {}): RivalsI
   const api: RivalsImpl = {
     update(dt: number): void {
       const r = ensure();
+      syncPeers(r);
+      if (!framesDriven) easePeers(dt);
       const p = playerDepth();
       if (dt > 0) simS += dt;
       const gs = simS;
@@ -379,6 +505,9 @@ export function createRivals(ctx: Ctx, opts: { render?: boolean } = {}): RivalsI
 
     frame(dt: number): void {
       framesDriven = true;
+      // Lanes follow the room in real time, also while the game is paused under a panel.
+      syncPeers(ensure());
+      easePeers(dt);
       if (renderer) renderer.update(dt);
     },
 
@@ -398,15 +527,27 @@ export function createRivals(ctx: Ctx, opts: { render?: boolean } = {}): RivalsI
       for (let i = 0; i < N; i++) {
         const row = rowObjs[i + 1];
         const crew = CREWS[r.crewIds[i]] ?? CREWS[i % CREWS.length];
+        const peer = peerSlot[i] >= 0 ? peerOf(i) : null;
         row.id = i;
-        row.name = names[i];
         row.avatarUrl = null;
-        row.depth = Math.floor(r.depths[i]);
         row.isPlayer = false;
-        row.isNemesis = i === r.nemesis;
-        row.color = crew.color;
         row.lane = RIVAL_LANES[i];
-        row.rebirths = 0;
+        if (peer) {
+          // A real player (lane W): their name, no crew badge, never the nemesis.
+          row.name = peer.name;
+          row.depth = Math.floor(peerShown[i]);
+          row.isNemesis = false;
+          row.color = peerColor;
+          row.rebirths = peer.rebirths;
+          row.real = true;
+        } else {
+          row.name = names[i];
+          row.depth = Math.floor(r.depths[i]);
+          row.isNemesis = i === r.nemesis;
+          row.color = crew.color;
+          row.rebirths = 0;
+          row.real = false;
+        }
       }
       // Insertion sort (8 rows, zero alloc): deeper first; on a tie the one that got there first.
       for (let a = 1; a < rowsOut.length; a++) {
@@ -430,7 +571,8 @@ export function createRivals(ctx: Ctx, opts: { render?: boolean } = {}): RivalsI
 
     nameOf(i: number): string {
       ensure();
-      return names[i] ?? '';
+      const peer = peerSlot[i] >= 0 ? peerOf(i) : null;
+      return peer ? peer.name : (names[i] ?? '');
     },
 
     get nemesis(): number {
@@ -538,6 +680,7 @@ export function createRivals(ctx: Ctx, opts: { render?: boolean } = {}): RivalsI
       st.rivals = r;
       bound = null;
       lastAnyOvertakeS = -1e9;
+      releasePeers();
       ensure();
     },
 

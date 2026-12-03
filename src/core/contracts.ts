@@ -500,6 +500,19 @@ export interface Platform {
    * exist). Optional: absent means "not known".
    */
   isOfflineMode?(): boolean;
+  /**
+   * Roadmap Phase 5 (lane W): a fresh CrazyGames user token (SDK v3 `user.getUserToken`, a JWT the
+   * World server verifies), or null for a guest / no account system / any error. Never stored:
+   * ask each time (the SDK refreshes it; it lives one hour). MockPlatform, and CrazyPlatform in the
+   * SDK's 'local' environment: `?mockToken=` (server/tools/devtoken.mjs makes one).
+   */
+  getUserToken(): Promise<string | null>;
+  /**
+   * Roadmap Phase 5 (lane W), local tests only: `?online=<url>` (or `off`) and `?shared=1|0`, read
+   * by MockPlatform and by CrazyPlatform in the SDK's 'local' environment (localhost) only, so on
+   * CrazyGames no URL can point the game, or a real token, at another server.
+   */
+  onlineOverride?(): { url: string | null; shared: boolean | null };
 }
 
 export interface GameplayApi {
@@ -567,6 +580,11 @@ export interface BoardRow {
   color: number;
   lane: number;
   rebirths: number;
+  /**
+   * Roadmap Phase 5 (lane W): a real player of your shared field holds this lane (name = their
+   * CrazyGames username or "Guest 1234"; no crew badge). Absent or false: an AI crew.
+   */
+  real?: boolean;
 }
 
 /** A real backend can replace the AI later (SPEC §8). */
@@ -668,6 +686,76 @@ export interface OrdersApi {
   claim(slot: number): boolean;
   /** Debug (__dh): act as if the local date moved on by `days`. */
   debugAdvanceDays(days: number): void;
+}
+
+// =====================================================================================
+// Roadmap Phase 5, lane W: the World server client (src/online). Off unless a server URL is set.
+// =====================================================================================
+
+/** One row of the weekly World Depth Board (reused objects: read them, don't keep them). */
+export interface WorldBoardRow {
+  rank: number;
+  name: string;
+  depth: number;
+  rebirths: number;
+  /** Your own row (signed in). */
+  you: boolean;
+}
+
+export interface WorldBoardView {
+  /** 'off': no server configured; 'idle': never fetched; 'loading' (first fetch); 'ok'; 'error'. */
+  status: 'off' | 'idle' | 'loading' | 'ok' | 'error';
+  /** A fetch is running (a refresh keeps the old rows on screen). */
+  busy: boolean;
+  /** No signed-in CrazyGames account: can read the board, cannot join it. null = not known yet. */
+  guest: boolean | null;
+  /** Wall ms (UTC) when this week's board closes (next Monday 00:00 UTC); 0 = unknown. */
+  endsAt: number;
+  /** Players on this week's board. */
+  total: number;
+  /** The top rows; only the first `count` are valid. */
+  readonly rows: readonly WorldBoardRow[];
+  count: number;
+  /** Your place this week, or null (guest, or no record sent yet). */
+  you: { rank: number; depth: number; rebirths: number } | null;
+  /** Bumps on every change, so the UI rewrites only then. */
+  version: number;
+}
+
+/** A real player in your shared field room (reused slots: check `active`; read, don't keep). */
+export interface OnlinePeer {
+  active: boolean;
+  /** Stable per player for this session of the client (lane assignment key). */
+  key: number;
+  /** Display name: the CrazyGames username, or the localised "Guest 1234". */
+  name: string;
+  guest: boolean;
+  /** Their hole depth (m), as the server last confirmed it. */
+  depth: number;
+  rebirths: number;
+  /** Their lift, as rival render phases: 0 at the bottom, 1 riding up, 2 at the top (lawn), 3 riding down. */
+  liftPhase: number;
+  /** Ride progress 0..1 when it was sent, the ride's length (s), and when it arrived (clock.now() ms). */
+  liftT: number;
+  liftRideS: number;
+  at: number;
+}
+
+export interface OnlineApi {
+  /** A World server URL is configured (BALANCE.online.url, VITE_DH_ONLINE_URL or ?online= on the mock). */
+  readonly enabled: boolean;
+  /** Real shared fields are switched on too (their own flag). */
+  readonly sharedFields: boolean;
+  /** Fixed step (only starts the network timers on first call; never sends per step). */
+  update(dt: number): void;
+  /** The World Board as last fetched. */
+  board(): WorldBoardView;
+  /** Fetch the board now (the hub's World section opened); skipped while fresh or already running. */
+  refreshBoard(): void;
+  /** Shared fields: up to 7 peer slots (fixed array; check `active`). Empty when off or offline. */
+  peers(): readonly OnlinePeer[];
+  /** In a shared field room that answers (false: AI crews only). */
+  readonly inRoom: boolean;
 }
 
 export interface MuseumApi {

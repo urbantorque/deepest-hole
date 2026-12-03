@@ -243,7 +243,13 @@ export class HubSigns {
     const margin = Math.round(SIGN_EM.margin * fs + 4);
     const height = Math.max(this.tap, SIGN_EM.minHeight * fs) + SIGN_EM.post * fs;
     for (const s of this.signs) {
-      if (s.halfW <= 0) s.halfW = Math.ceil(((SIGN_EM.fixed + SIGN_EM.perChar * s.chars) * fs) / 2);
+      if (s.halfW <= 0) {
+        // Lead (Phase 5): measure the rendered sign once per label change; the per-character estimate
+        // ran short in German and French and let the sell sign slide under the sheet. The estimate
+        // stays as the fallback where there is no layout (tests, a sign not yet rendered).
+        const w = typeof s.btn.offsetWidth === 'number' ? s.btn.offsetWidth : 0;
+        s.halfW = w > 0 ? Math.ceil(w / 2) + 1 : Math.ceil(((SIGN_EM.fixed + SIGN_EM.perChar * s.chars) * fs) / 2);
+      }
       const a = PLACE_ANCHORS[s.id];
       let on = false;
       if (s.avail && projectPlace(render, a.x, a.y, a.z, this.pt)) on = placeSign(this.pt.x, this.pt.y, s.halfW, height, openW, screenH, margin, this.spot).on;

@@ -771,3 +771,33 @@ run it on a Chromebook yet. The human playtest gate (`PLAYTEST.md`) is still to 
 ### Lane F: finds in the rock
 - **Each find shows its own Museum model** (`buildFindModel`), scaled to about half a cell, half buried in a dent of darker rock behind a lip, in a ring of its tier colour; three edge-on models (the sundial, the black hole, the map) turn to face the camera; a gentle rock and breath, a harder rattle while it is dug (off with reduced motion and in the hero shot) (`CUT_CORNERS.md` "Simplified" #2).
 - **Cost:** a pool of 8 count-1 `InstancedMesh` on the shared content material (no new program, no per-pixel cost); only finds on screen get one: 0 draw calls with none on screen (before: 1 whenever a find was in the loaded chunks), 1 per find on screen, 182–394 triangles each; geometry built once per find in idle time. The lawn plinths are byte-identical (a golden checksum test).
+
+## Roadmap Phase 5: World (lead, six translation lanes, lane W)
+
+**Goal:** reach more players and make the race real (`ROADMAP.md` opportunity 5: localisation first, then a weekly global board, then real shared fields).
+
+**The user's decision on the server:** build and test everything locally, online features off by default; nothing is deployed until the user picks a host (`server/DEPLOY.md`).
+
+**Gate status:** the human playtest gates of Phases 1–4 have still not run; no native speaker has reviewed the translations yet. Phase 5 is checked by unit tests (every table complete and consistent), a layout pass in every language at 800x450, a local two-player run against the local server, and `npm run verify`.
+
+### Lead: the localisation contract
+- **Seven languages:** English plus Spanish, Portuguese (BR), French, German, Turkish and Polish (`NEXT.md` #5, the largest CrazyGames audiences). Each non-English table is its own lazily loaded chunk (`src/ui/i18n/index.ts` `loadLocale`, awaited once at boot), so English players download nothing extra; the language comes from the CrazyGames locale, `?lang=xx` overrides it, and a missing key falls back to English.
+- **Plurals:** with a numeric `n` param, `t()` first looks up `<key>#<Intl.PluralRules category>`, so Polish says 1 jajo / 2 jaja / 5 jaj while English keeps its plain keys (Polish carries 86 variants, French 12, German 6, Portuguese 5, Spanish 3, Turkish none: nouns stay singular after numbers).
+- **Numbers:** the language's decimal and grouping separators (`setNumberLocale`: German "1,2K" and "1.050 m"); the K/M/B suffixes stay.
+- **Font:** a second Nunito face for Latin Extended-A (Turkish ğ ş İ, Polish ą ć ę ł ń ś ź ż), 35 KB inline, used only where a string needs it.
+- **Checks** (`tests/p5-i18n.test.ts`): every table has exactly English's keys (plus plural variants only where English counts with `{n}`), the same placeholders, no empty strings, no em or en dashes, Inspector lines at most 18 words (English: 14).
+- **Cross-language rulings:**
+  - The space bar is named in each language (Espacio, Espaço, Espace, Leertaste, Boşluk tuşu, Spacja); letter keys and arrows stay. On AZERTY keyboards the hints are right as they are: the key map falls back to the key's label, so the keys marked A and W work as well as the QWERTY positions (a test pins it).
+  - Hub titles drop the article ("Superficie", "Oberfläche"...) and the Polish rebirth rail tab is "Pobudka" (wake-up call, like the French "Réveil"): the longer forms clipped at 800x450.
+  - The Turkish Truffle Pig is "Trüf Avcısı" (truffle hunter), named by its job for a Turkish audience.
+  - Lawn signposts measure their rendered width instead of estimating it from the label length (German and French labels slid under the sheet).
+- **Translations are AI-written, one writer per language,** told to transcreate the Inspector (keep each joke's idea and rhythm, rebuild puns in the language) and keep UI labels near English length. Examples: Spanish "Eso fue más un hola que un hoyo", German "Fleißbienchen" and "Gefährdungsbeurteilung", French "Peut mieux faire" and the formal "vous" for the fussy Inspector, Portuguese "Câmbio" and "Fundo do Poço", Turkish "tutanak" and old school grades as stamps, Polish "Geralda się nie budzi" in office-regulation style. Each also wrote the CrazyGames store text (`store/<lang>.md`).
+
+### Lane W: the World server and its client
+- **A dependency-free Node server** (`server/`: `node:http`, `node:crypto`, `node:sqlite`, which needs no flag on Node 24), one process, `PORT` / `DATA_DIR` / `CG_GAME_ID` / `ALLOWED_ORIGINS` env vars, a Dockerfile, CORS limited to CrazyGames origins by default, 4 KB bodies, per-IP, per-user and per-session rate limits.
+- **Identity:** the CrazyGames user token (SDK `user.getUserToken`, `IN_GAME_AUTH`), verified server-side with RS256 against CrazyGames' JWKS (`userportal.crazygames.com/.well-known/jwks.json`, cached 6 h), checking `exp`/`iat`/`nbf` and the mandatory `gameId` (every token is refused while `CG_GAME_ID` is unset). Players see each other by a per-session id and their CrazyGames username, never the CrazyGames id; guests get a server-picked "Guest 1234".
+- **The weekly World Depth Board** (`NEXT.md` #2): one submit endpoint and one read endpoint over one SQLite table, the best record depth of each signed-in player this UTC ISO week (then rebirths, then who got there first), plausibility checks, rows pruned after 2 weeks. Guests can read it but are not on it. In the hub it is a "World" rail section (only when a server is configured).
+- **Real shared fields** (`NEXT.md` #1), behind their own flag: rooms of 7 (you plus 6), polled at 2 Hz (portable, one round trip a tick); real players take the lanes nearest yours on the Depth Board and as shafts in the world, with their names and a hard hat instead of a crew badge; AI crews fill the rest. *Why rooms of 7, not 8: the nemesis is always an AI crew. It exists to stay just ahead of you and race you to the Mother Lode, which would tell a lie about a real person.* Network failures fall back to AI crews silently, with back-off.
+- **Off by default:** with no URL (`BALANCE.online.url`, or a build env var), nothing subscribes, times or requests. `?online=`, `?shared=` and `?mockToken=` work only on the mock platform and in the SDK's local environment, so no link can send a real player's token elsewhere.
+- **Costs:** the board alone is about 1 request per player per minute; shared fields add about 120 (a 0.5 s tick, ~150 B up, ~100 B per other player down).
+- **Checked locally:** two signed-in players (Spanish and German) and a guest shared a field and saw each other; the World section in Spanish ranked them; blocking the server fell back to AI crews and rejoined afterwards.

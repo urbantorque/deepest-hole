@@ -4,6 +4,33 @@
  */
 const UNITS = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi'];
 
+/**
+ * Roadmap Phase 5: the language's decimal and grouping separators ("1,2K" and "12.345" in German).
+ * The K/M/B suffixes stay: they read the same in every shipped language's game UIs.
+ */
+let decimalSep = '.';
+let groupSep = ',';
+
+/** Set by i18n's loadLocale/setLocale. Falls back to "." and "," without Intl. */
+export function setNumberLocale(lang: string): void {
+  decimalSep = '.';
+  groupSep = ',';
+  try {
+    const parts = new Intl.NumberFormat(lang).formatToParts(12345.6);
+    for (const p of parts) {
+      if (p.type === 'decimal') decimalSep = p.value;
+      else if (p.type === 'group') groupSep = p.value;
+    }
+  } catch {
+    /* keep the defaults */
+  }
+}
+
+/** The grouping separator for exact integers (ui/logic/core.ts groupInt). */
+export function numberGroupSep(): string {
+  return groupSep;
+}
+
 export function formatNumber(n: number): string {
   if (!Number.isFinite(n)) return '0';
   const neg = n < 0;
@@ -20,6 +47,7 @@ export function formatNumber(n: number): string {
     s = '1';
     u++;
   }
+  if (decimalSep !== '.') s = s.replace('.', decimalSep);
   return (neg ? '-' : '') + s + UNITS[u];
 }
 

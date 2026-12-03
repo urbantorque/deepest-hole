@@ -96,6 +96,8 @@ Debug hooks (only when the SDK environment is not `crazygames`): `window.__dh.se
       > crystals that sing in combos, magma heat and the low-gravity Void. Hatch pets that dig with you, fill a
       > Museum with the strange things people lost underground, and when you are ready, wake Gerald.
 - [ ] Tags: digging, idle, simulator, mining, casual, pets.
+- [ ] Languages: the game ships in English, Spanish, Portuguese (BR), French, German, Turkish and Polish; the localized store texts (name, short description, controls, tags) are in `store/<lang>.md`.
+- [ ] Online (optional): the World Board and shared fields need the server in `server/` deployed first (`server/DEPLOY.md`); without it the game plays offline exactly as before.
 - [ ] Cover art: the three covers CrazyGames asks for (landscape 1920x1080, portrait 800x1200, square 800x800, title only) are in `art/covers/`; reshoot them with `node tools/covers.mjs` (it uses `?capture=1&title=1`).
 
 ## Project docs
