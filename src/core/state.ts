@@ -159,6 +159,8 @@ export interface GameState {
   /** One-time happytime() flags (SPEC §14). */
   happy: { mythic: boolean; fossilSet: boolean; rebirth: boolean; motherLode: boolean };
   muted: boolean;
+  /** Roadmap Phase 6: the Music toggle (the score is off; sounds and the Singing Hole still play). */
+  musicOff: boolean;
   /** Wall ms when the game was last seen running (offline earnings). */
   lastSeen: number;
   trip: TripStats;
@@ -254,6 +256,7 @@ export function createInitialState(nowMs: number): GameState {
     hints: {},
     happy: { mythic: false, fossilSet: false, rebirth: false, motherLode: false },
     muted: false,
+    musicOff: false,
     lastSeen: nowMs,
     trip: newTrip(0),
     stats: { trips: 0, blocksBroken: 0, oreMined: 0, caveIns: 0, rumblesEscaped: 0, ordersClaimed: 0, merges: 0, lodesWon: 0, finales: 0 },

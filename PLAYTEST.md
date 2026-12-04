@@ -101,6 +101,22 @@ Use a saved game past 375 m, or jump there in the console (`__dh.setDepth(420)`,
 - **Native speakers, one per language** (Spanish, Portuguese (BR), French, German, Turkish, Polish): 15 minutes each with `?lang=xx` (or their own CrazyGames locale). Note every line that sounds translated, any clipped label, and whether the Inspector is funny in their language. Ask them to read `store/<lang>.md` too.
 - **Online** (after `server/DEPLOY.md`): two signed-in accounts and a guest in the CrazyGames QA tool, same field: do they see each other on the Depth Board and in the world? Does the World section rank them? Unplug the network: the game keeps playing with AI crews.
 
+## Phase 6 checks (the Deep Score; one person, 20 minutes, speakers and then headphones)
+
+Before playing, listen to the previews: `node tools/music.mjs` writes them to `audio-previews/` (`descent.wav` walks the lawn down to the Void, `cues.wav` plays every cue, `lawn-fields.wav` plays the lawn across rebirths, `place-<name>.wav` climbs one place from Breath to Peak with ore notes from the Pulse).
+
+- **The question that matters:** after 20 minutes of normal play, "would you turn it off?" Ask it, then ask why.
+- **Each place:** does the mood fit (sunny lawn, bouncy Topsoil, folky Clay, echoing Stone, tense Basalt, glassy Crystal, heroic Magma, sleepy Gerald, floating Void)? Jump with `__dh.setDepth(30 | 80 | 180 | 380 | 680 | 1001)`.
+- **The motif:** after the second layer, hum the lawn's tune back. Do they recognise it in Stone or Magma?
+- **Levels:** dig for 20 s without stopping: does the music build? Stop for 15 s: does it settle? Is the Peak (`__dh.triggerEvent('goldRush')`) exciting or too busy?
+- **The Singing Hole:** do ore notes sound like part of the band, and stay clearly louder than it?
+- **Cues:** a lift ride each way (does the new place start as you land?), a rumble (dig in Stone until one comes; escape one and lose one to a cave-in), Wendy (`__dh.triggerEvent('wormMigration')`), Crystal Rain (`__dh.triggerEvent('crystalRain')`), a hatch and a new layer (does the music dip under the sting?).
+- **Gerald:** at 1,000 m, does the waltz breathe with his snore?
+- **Small speakers:** on a laptop or phone, can you hear the bass line in Basalt and Magma?
+- **The Music button** (top right, the notes icon): off keeps every sound effect; the setting survives a reload.
+
+`__dh.score()` in the console shows the place, level and voice count. Note anything that grates, with the place and level.
+
 ## Results (fill in)
 
 | Player | Device | Q1 | Q2 | Q3 | Q4 | First sell | Rides | Top quote |

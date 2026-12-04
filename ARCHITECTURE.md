@@ -38,6 +38,8 @@ your lane (e.g. a local helper) and keep the contract compiling.
 
 **Roadmap Phase 5** added the language tables `src/ui/i18n/{es,pt,fr,de,tr,pl}.ts` (lazily loaded chunks; `loadLocale` at boot), `src/online/` (`ctx.online`: the World Board client and shared fields, off unless a server URL is configured) and `server/` (the dependency-free Node World server, deployed separately; `server/DEPLOY.md`).
 
+**Roadmap Phase 6** added the Deep Score in `src/audio/score/` (Lane D): `themes.ts` (nine places: key, tempo, form, four stems), `theory.ts` (chords, voicing, the motif), `conductor.ts` (pure musical decisions written into a pooled event buffer, two decks for crossfades), `players.ts` (the instrument recipes), `score.ts` (`ScoreRuntime`: its own graph, hall and voice budget, joined to the engine at `masterIn()`), `director.ts` (reads the game and the bus: place, level, cues) and `sync.ts` (ore notes on the chord and the grid). `createAudio` builds both and runs `director.update(dt)` then `score.update()` each frame (notes queue and are built over the frames before they start and in the one audio idle callback, with the score's own `SoundBank` for drums and plucked notes); `src/audio/dev/scoreRender.ts` and `tools/music.mjs` render it offline.
+
 Lanes may add any files inside their own directories. Tests go in `tests/<lane-letter>-*.test.ts`
 (e.g. `tests/a-mesher.test.ts`); each lane writes only its own test files.
 
@@ -244,7 +246,7 @@ fossils, rooms, certificates `cert.<depth>.title/.body`, grade verdicts `grade.<
 When `environment !== 'crazygames'`, main exposes `window.__dh`:
 `setDepth(m)` (B `player.teleport` + `debug` breaks), `grant(coins)` (C `addCoins('grant')`),
 `triggerEvent(name)` (E `events.trigger`), `spawnFind(id)` (F `museum.grantFind`),
-`fillBackpack()` (C `debugFillBackpack`), Roadmap Phase 3's `orders.{list,advanceDays,complete,claim,unlock}`, `lode()`, `eggTokens(n)`, `finale(snacks)`, `twist(id)`, `void(m, lamp)`, `voidPreview(kind)`, `voidFx(name, note)`, Roadmap Phase 4's `hatch(kind, rarity, species, sticker)`, `portraits(show)`, `findAt(id)`, `findsHere(ids)`, `findStats()`, Roadmap Phase 5's `online.{status,submit,board}`, plus `ctx`, `loop`, `forceAdErrors(on)`, `advance(s)`, the perf probe, `clearNews()` and `audioMix()` (Roadmap Phase 1: renders every sound alone through the mix chain and checks it against `src/audio/dev/measure.ts` targets; loaded on demand as its own chunk).
+`fillBackpack()` (C `debugFillBackpack`), Roadmap Phase 3's `orders.{list,advanceDays,complete,claim,unlock}`, `lode()`, `eggTokens(n)`, `finale(snacks)`, `twist(id)`, `void(m, lamp)`, `voidPreview(kind)`, `voidFx(name, note)`, Roadmap Phase 4's `hatch(kind, rarity, species, sticker)`, `portraits(show)`, `findAt(id)`, `findsHere(ids)`, `findStats()`, Roadmap Phase 5's `online.{status,submit,board}`, Roadmap Phase 6's `score()` (place, level, voices, notes stolen, bakes), `scoreScenes()`, `scoreRender(name, wav, seconds)` and `scoreInstruments()` (offline renders and measurements of the score, loaded on demand as their own chunk; `tools/music.mjs` drives them), plus `ctx`, `loop`, `forceAdErrors(on)`, `advance(s)`, the perf probe, `clearNews()` and `audioMix()` (Roadmap Phase 1: renders every sound alone through the mix chain and checks it against `src/audio/dev/measure.ts` targets; loaded on demand as its own chunk).
 
 ## 11. Shared pure helpers (lead-owned, use them; don't re-implement)
 
@@ -281,6 +283,7 @@ When `environment !== 'crazygames'`, main exposes `window.__dh`:
 `lift-button`, `ride-overlay`, `return-card`, `return-collect`, `return-double`, `cavein-panel`,
 `cavein-ad`, `cavein-pay`, `cavein-letgo`, `event-chip`, `board`, `journal-entry-<findKey>` (with
 `data-found="true|false"`), `toast`, `touch-left`, `touch-right`, `touch-lift`, `touch-float`, `ad-busy`, `hub-inspector` (the hub's Inspector strip).
+Roadmap Phase 6: `music-button` (`aria-pressed="true"` while the music is off).
 Roadmap Phase 5: `hub-section-world`, `world-panel`, `world-you`, `world-status`, `world-retry`, `world-mine` (only when a World server is configured).
 Roadmap Phase 4: `hub-section-<shop|pets>` (the rail; `shop-tab-museum` and `shop-tab-rebirth` are rail tabs too; `shop-tab-tools|upgrades|eggs|pets` are the two-pill switches), `hub-place-<museum|eggs|ride|sell|shop>` (lawn signposts).
 Roadmap Phase 3: `hub-orders`, `orders-panel`, `order-claim-<slot>`, `pet-merge-<petId>`, `pet-merge-confirm`, `pet-merge-cancel`, `shop-token-egg-<kind>`, `rebirth-twist-<0|1>`, `rebirth-wake`, `lode-race`, `finale`, `finale-action`, `finale-skip`, `finale-left`, `finale-right`, `finale-card`, `finale-continue`.

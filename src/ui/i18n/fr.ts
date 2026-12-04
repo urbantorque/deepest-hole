@@ -180,6 +180,8 @@ export const fr: Record<string, string> = {
   'hud.sound.on': 'Son activé',
   'hud.sound.off': 'Son coupé',
   'hud.sound.platform': 'Le son est coupé par les réglages du site',
+  'hud.music.on': 'Musique activée',
+  'hud.music.off': 'Musique coupée',
   'hud.rumble': 'ÇA GRONDE ! REMONTE !',
 
   // --- Depth Board ---

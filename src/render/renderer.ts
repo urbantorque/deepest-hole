@@ -1125,7 +1125,7 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
 
     stats() {
       const info = gl ? gl.info.render : null;
-      return { drawCalls: info ? info.calls : 0, triangles: info ? info.triangles : 0, dpr, chunks: chunks.count };
+      return { drawCalls: info ? info.calls : 0, triangles: info ? info.triangles : 0, dpr, chunks: chunks.count, lowPower: dprDropped };
     },
   };
   return api;

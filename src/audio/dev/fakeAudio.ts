@@ -112,6 +112,13 @@ export class FakeConvolver extends FakeNode {
   }
 }
 
+export class FakeDelay extends FakeNode {
+  readonly delayTime = new FakeParam(0);
+  constructor(ctx: FakeAudioContext, readonly maxDelayTime: number) {
+    super(ctx, 'delay');
+  }
+}
+
 export class FakeSource extends FakeNode {
   started = -1;
   stopped = -1;
@@ -208,6 +215,9 @@ export class FakeAudioContext {
   }
   createConvolver(): FakeConvolver {
     return new FakeConvolver(this);
+  }
+  createDelay(max = 1): FakeDelay {
+    return new FakeDelay(this, max);
   }
   get createStereoPanner(): (() => FakePanner) | undefined {
     return this.hasPanner ? () => new FakePanner(this) : undefined;

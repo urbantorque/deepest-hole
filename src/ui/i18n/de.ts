@@ -178,6 +178,8 @@ export const de: Record<string, string> = {
   'hud.sound.on': 'Ton an',
   'hud.sound.off': 'Ton aus',
   'hud.sound.platform': 'Der Ton ist in den Website-Einstellungen stumm',
+  'hud.music.on': 'Musik an',
+  'hud.music.off': 'Musik aus',
   'hud.rumble': 'BEBEN! NACH OBEN!',
 
   // --- Depth Board ---

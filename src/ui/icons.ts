@@ -36,6 +36,21 @@ export const ICON_SOUND_OFF = sv(
     `<path d="M21 12 L28 20 M28 12 L21 20" stroke="#ff6b5a" stroke-width="3" stroke-linecap="round"/>`,
 );
 
+/** Roadmap Phase 6: the Music toggle (two beamed notes; off = dimmed with a red slash). */
+const NOTES = (fill: string): string =>
+  `<path d="M11.6 22 V8.4 L24.6 5 V18.6" fill="none" stroke="${INK}" stroke-width="5.2" stroke-linejoin="round" stroke-linecap="round"/>` +
+  `<path d="M11.6 22 V8.4 L24.6 5 V18.6" fill="none" stroke="${fill}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>` +
+  `<ellipse cx="8.4" cy="22.6" rx="4.4" ry="3.3" transform="rotate(-22 8.4 22.6)" fill="${fill}" ${st()}/>` +
+  `<ellipse cx="21.4" cy="19.2" rx="4.4" ry="3.3" transform="rotate(-22 21.4 19.2)" fill="${fill}" ${st()}/>`;
+
+export const ICON_MUSIC_ON = sv(NOTES('#fff4e2'));
+
+export const ICON_MUSIC_OFF = sv(
+  NOTES('#cbb79b') +
+    `<path d="M5.5 27 L27 5.5" stroke="${INK}" stroke-width="5.4" stroke-linecap="round"/>` +
+    `<path d="M5.5 27 L27 5.5" stroke="#ff6b5a" stroke-width="3" stroke-linecap="round"/>`,
+);
+
 export const ICON_LIFT = sv(
   `<path d="M16 2 V7" stroke="#fff4e2" stroke-width="2.4"/>` +
     `<rect x="6" y="7" width="20" height="22" rx="3" fill="#7a5a3c" ${st()}/>` +

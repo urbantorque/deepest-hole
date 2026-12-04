@@ -576,6 +576,26 @@ function installDebugHooks(ctx: Ctx, loop: FixedLoop, probe: PerfProbe, requestS
       console.info(`[audio] ${rows.length} sounds, ${off.length} off target, ${(m.bakedBytes(rows) / 1048576).toFixed(2)} MB if every recipe were baked`);
       return { rows, off };
     },
+    /**
+     * Roadmap Phase 6: render a score scene offline (nothing plays) and measure it; with wav, also
+     * return it as base64 16-bit WAV (tools/music.mjs saves the previews). Names: scoreScenes().
+     */
+    async scoreRender(name: string, wav = false, seconds?: number) {
+      const m = await import('./audio/dev/scoreRender');
+      return m.renderAndMeasure(name, wav, seconds);
+    },
+    async scoreInstruments() {
+      const m = await import('./audio/dev/scoreRender');
+      return m.instrumentLevels();
+    },
+    async scoreScenes() {
+      const m = await import('./audio/dev/scoreRender');
+      return m.sceneNames();
+    },
+    /** Roadmap Phase 6: the score's state now (place, level, voices, notes). */
+    score() {
+      return (ctx.audio as { stats?: () => { score: unknown } }).stats?.().score ?? null;
+    },
 
     // ---- Roadmap Phase 3 debug hooks: each lane adds below its own marker (Edit only) ----
     // [P3-O debug]

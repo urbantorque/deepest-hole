@@ -100,6 +100,8 @@ describe('Phase 4 perf: baked sounds (SoundBank)', () => {
   it('bakes run only from idle time, while the idle period has room', () => {
     const queued: ((d: { didTimeout: boolean; timeRemaining(): number }) => void)[] = [];
     const r = rig({ idle: (fn) => queued.push(fn) });
+    // Music off: the score's notes and bakes share the idle callback (p6-score tests them).
+    r.ctx.state.musicOff = true;
     r.step(1 / 60);
     const pending = r.audio.bank.pending;
     expect(pending).toBeGreaterThan(10);

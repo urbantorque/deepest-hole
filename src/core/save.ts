@@ -209,6 +209,8 @@ export function serializeState(state: GameState): string {
     twistPick: s.twistPick,
     keepsakes: encodeBits(s.keepsakes),
     templeSolved: s.templeSolved,
+    // Roadmap Phase 6 (older saves read music on).
+    musicOff: s.musicOff,
   };
   return JSON.stringify(out);
 }
@@ -437,6 +439,7 @@ function readCurrent(raw: Raw, nowMs: number): GameState | null {
   const happy = decodeBits(raw.happy, 4);
   s.happy = { mythic: happy[0], fossilSet: happy[1], rebirth: happy[2], motherLode: happy[3] };
   s.muted = bool(raw.muted, false);
+  s.musicOff = bool(raw.musicOff, false);
   s.lastSeen = num(raw.lastSeen, nowMs);
 
   const trip = numArr(raw.trip);

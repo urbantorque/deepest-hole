@@ -440,9 +440,12 @@ describe('Lane D audio: sounds and voices', () => {
     expect(r.audio.engine.created).toBe(0);
   });
 
-  it('runs the P2 drone underground only', () => {
+  it('runs the P2 drone underground only, while Music is off (Roadmap Phase 6)', () => {
     const r = unlocked();
     r.ctx.player.teleport(25, 100);
+    for (let i = 0; i < 40; i++) r.step(1 / 60);
+    expect(r.audio.stats().droneLayer).toBe(-1);
+    r.audio.setMusic(false);
     for (let i = 0; i < 40; i++) r.step(1 / 60);
     expect(r.audio.stats().droneLayer).toBe(LAYER.Stone);
     r.ctx.player.teleport(25, -1);

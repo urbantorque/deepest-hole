@@ -23,7 +23,7 @@ import { layerOfRow } from '../core/field';
 import { COOLDOWN } from '../core/state';
 import { Flag, NumSlot, Replay, TextSlot, VarSlot, Vis, add, button, h, hex, icon, testid } from './dom';
 import {
-  ICON_BACKPACK, ICON_BOOST, ICON_COIN, ICON_HEAT, ICON_LIFT, ICON_SHIELD, ICON_SHOP, ICON_SOUND_OFF, ICON_SOUND_ON, ICON_WORM,
+  ICON_BACKPACK, ICON_BOOST, ICON_COIN, ICON_HEAT, ICON_LIFT, ICON_SHIELD, ICON_SHOP, ICON_MUSIC_OFF, ICON_MUSIC_ON, ICON_SOUND_OFF, ICON_SOUND_ON, ICON_WORM,
 } from './icons';
 import { t } from './i18n';
 import { CountUp, groupInt } from './logic/core';
@@ -95,6 +95,11 @@ export class Hud {
   private readonly soundOn: HTMLElement;
   private readonly soundOff: HTMLElement;
   private soundShown: boolean | null = null;
+  /** Roadmap Phase 6: the Music toggle (state.musicOff). */
+  private readonly musicBtn: HTMLButtonElement;
+  private readonly musicOnIcon: HTMLElement;
+  private readonly musicOffIcon: HTMLElement;
+  private musicShown: boolean | null = null;
 
   private readonly liftVis: Vis;
   private readonly liftFull: Flag;
@@ -258,7 +263,16 @@ export class Hud {
     this.soundOn = icon(doc, ICON_SOUND_ON);
     this.soundOff = icon(doc, ICON_SOUND_OFF);
     add(this.soundBtn, this.soundOn, this.soundOff);
-    add(row, this.chip, this.soundBtn);
+    this.musicBtn = button(doc, 'dh-iconbtn', null, () => {
+      this.ctx.audio.setMusic(!this.ctx.audio.musicOn);
+      this.musicShown = null;
+      this.refreshMusic();
+    }, kit.unlock);
+    testid(this.musicBtn, 'music-button');
+    this.musicOnIcon = icon(doc, ICON_MUSIC_ON);
+    this.musicOffIcon = icon(doc, ICON_MUSIC_OFF);
+    add(this.musicBtn, this.musicOnIcon, this.musicOffIcon);
+    add(row, this.chip, this.musicBtn, this.soundBtn);
 
     this.liftWrap = h(doc, 'div', 'dh-liftwrap');
     this.liftBtn = button(doc, 'dh-btn--primary dh-lift', null, () => {
@@ -475,6 +489,18 @@ export class Hud {
     this.soundBtn.setAttribute('title', label);
   }
 
+  private refreshMusic(): void {
+    const off = !this.ctx.audio.musicOn;
+    if (off === this.musicShown) return;
+    this.musicShown = off;
+    this.musicOnIcon.classList.toggle('dh-gone', off);
+    this.musicOffIcon.classList.toggle('dh-gone', !off);
+    this.musicBtn.setAttribute('aria-pressed', off ? 'true' : 'false');
+    const label = off ? t('hud.music.off') : t('hud.music.on');
+    this.musicBtn.setAttribute('aria-label', label);
+    this.musicBtn.setAttribute('title', label);
+  }
+
   /** <= 10 Hz: every HUD text and class. */
   update10(): void {
     const ctx = this.ctx;
@@ -515,6 +541,7 @@ export class Hud {
 
     this.updateChip(now);
     this.refreshSound();
+    this.refreshMusic();
 
     // lift + shop
     const underground = !atSurface && !riding && p.y >= 0 && p.mode !== 'autoWalk';

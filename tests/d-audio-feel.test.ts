@@ -25,6 +25,8 @@ interface Rig {
 
 function rig(baking = false): Rig {
   const ctx = createTestCtx();
+  // These tests count the effects' nodes and sources: the score (Roadmap Phase 6) stays off.
+  ctx.state.musicOff = true;
   const fake = new FakeAudioContext();
   const gestures = new EventTarget();
   const audio = createAudio(ctx, {

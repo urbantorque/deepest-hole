@@ -202,7 +202,7 @@ export function noopRender(): RenderApi {
     petPortrait: () => null,
     findPortrait: () => null,
     createLitMaterial: () => new THREE.MeshLambertMaterial({ vertexColors: true }),
-    stats: () => ({ drawCalls: 0, triangles: 0, dpr: 1, chunks: 0 }),
+    stats: () => ({ drawCalls: 0, triangles: 0, dpr: 1, chunks: 0, lowPower: false }),
   };
 }
 
@@ -469,7 +469,7 @@ export function noopUi(): UiApi {
 }
 
 export function noopAudio(): AudioApi {
-  return { init: noop, unlock: noop, muted: false, setMuted: noop, setAdMuted: noop, update: noop };
+  return { init: noop, unlock: noop, muted: false, setMuted: noop, musicOn: true, setMusic: noop, setAdMuted: noop, update: noop };
 }
 
 /**

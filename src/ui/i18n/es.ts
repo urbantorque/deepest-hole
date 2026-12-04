@@ -175,6 +175,8 @@ export const es: Record<string, string> = {
   'hud.sound.on': 'Sonido activado',
   'hud.sound.off': 'Sonido desactivado',
   'hud.sound.platform': 'Sonido silenciado por la configuración del sitio',
+  'hud.music.on': 'Música activada',
+  'hud.music.off': 'Música desactivada',
   'hud.rumble': '¡TEMBLOR! ¡SUBE!',
 
   // --- Depth Board ---

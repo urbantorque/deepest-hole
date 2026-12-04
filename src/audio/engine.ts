@@ -304,6 +304,14 @@ export class AudioEngine {
     }
   }
 
+  /**
+   * The master input (null before the graph exists, and in bake mode). Roadmap Phase 6: the score
+   * (src/audio/score/score.ts) mixes here, after the buses and before mute, compressor and limiter.
+   */
+  masterIn(): GainNode | null {
+    return this.master;
+  }
+
   /** Bus input node (null before the context exists). */
   bus(id: BusId): GainNode | null {
     return this.buses[id] ?? null;

@@ -206,3 +206,12 @@ Set by the lead before the three lanes started (S: the shop and the lawn, H: the
 - `src/core/format.ts`: `setNumberLocale(lang)` and `numberGroupSep()`; `formatNumber` and `groupInt` use the language's separators.
 - `src/ui/font.ts`: a second `@font-face` for Latin Extended-A.
 - Lane W: `Platform.getUserToken()` (required) and `Platform.onlineOverride?()`, `BoardRow.real?`, `OnlineApi` on `ctx.online` (with `WorldBoardView`, `WorldBoardRow`, `OnlinePeer`), `noopOnline()` and `FakePlatform.token` in `src/core/testing.ts`; `ctx.online.update(dt)` runs after `orders.update`; `BALANCE.online` (`url` empty = off, `sharedFields`); strings in `src/ui/i18n/en.p5w.ts`; styles in `src/ui/styles.p5w.ts`.
+
+## Roadmap Phase 6 (applied; additive)
+
+- `AudioApi.musicOn` / `setMusic(on)`: the Music toggle. Off silences the score only (the Singing Hole and every effect still play; the per-layer drone returns). Saved as `state.musicOff` (`src/core/state.ts`, default false; `src/core/save.ts` reads a missing field as false, so old saves keep music on). `noopAudio()` in `src/core/testing.ts` has both.
+- `RenderApi.stats().lowPower?`: true once the frame-time guard has dropped the resolution; the score's director switches to the lighter mix. Optional, so stand-ins may leave it out.
+- Event `'lift:rideStart'` gains `toRow?` (the row the ride ends on; `SURFACE_Y` going up), so the score can start the destination's theme as the cage lands.
+- `AudioEngine.masterIn()`: the master input node (null before unlock), where the score's graph joins the engine, before the mute, compressor and limiter.
+- New modules in Lane D's `src/audio/score/` (`themes`, `theory`, `conductor`, `players`, `score`, `director`, `sync`) and the dev-only `src/audio/dev/scoreRender.ts`; `__dh.scoreRender`, `scoreInstruments`, `scoreScenes` and `score` in `src/main.ts`; `tools/music.mjs`.
+- HUD: a Music button (`data-testid="music-button"`) left of the sound toggle; strings `hud.music.on` / `hud.music.off` in all seven tables.

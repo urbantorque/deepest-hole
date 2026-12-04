@@ -176,7 +176,11 @@ export interface RenderApi {
   findPortrait(findId: number): string | null;
   /** A vertex-colour Lambert material that also darkens outside the lamp radius (characters, props). */
   createLitMaterial(opts?: { emissive?: number; transparent?: boolean }): THREE.Material;
-  stats(): { drawCalls: number; triangles: number; dpr: number; chunks: number };
+  /**
+   * lowPower (Roadmap Phase 6): the frame-time guard dropped the resolution (a slow device); the
+   * score then plays its lighter mix. Optional so stand-ins may leave it out (= false).
+   */
+  stats(): { drawCalls: number; triangles: number; dpr: number; chunks: number; lowPower?: boolean };
   /**
    * Split of the last render() call in ms (QA R2-16, Lane A render): jsMs = scene-update JS (chunk
    * jobs, contents, particles, camera, lights), drawMs = the three.js WebGLRenderer.render call.
@@ -790,6 +794,12 @@ export interface AudioApi {
   unlock(): void;
   readonly muted: boolean;
   setMuted(on: boolean): void;
+  /**
+   * Roadmap Phase 6: the Music toggle (state.musicOff, saved). Off silences the score only; the
+   * Singing Hole and every sound effect still play, and the old per-layer drone comes back.
+   */
+  readonly musicOn: boolean;
+  setMusic(on: boolean): void;
   /** Mute while an ad plays (only on adStarted). */
   setAdMuted(on: boolean): void;
   update(dt: number): void;

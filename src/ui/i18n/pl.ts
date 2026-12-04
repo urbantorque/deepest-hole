@@ -191,6 +191,8 @@ export const pl: Record<string, string> = {
   'hud.sound.on': 'Dźwięk włączony',
   'hud.sound.off': 'Dźwięk wyłączony',
   'hud.sound.platform': 'Dźwięk wyciszony w ustawieniach strony',
+  'hud.music.on': 'Muzyka włączona',
+  'hud.music.off': 'Muzyka wyłączona',
   'hud.rumble': 'WSTRZĄS! W GÓRĘ!',
 
   // --- Depth Board ---

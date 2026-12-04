@@ -11,6 +11,10 @@
  *                    plays as one buffer source instead of 5-100 live nodes; bakes run in idle time,
  *                    the live recipe plays until a bake is ready.
  *  - dev/measure.ts  mix measurement (`__dh.audioMix()`), dev only, never imported by the game.
+ *  - score/          Roadmap Phase 6, the Deep Score: an adaptive soundtrack (theory, themes,
+ *                    conductor, players, score runtime, director). Its own voice budget and hall;
+ *                    ore notes snap to its chord and land on its beat, the cadence resolves to its
+ *                    chord, and the old drone only plays while Music is off (state.musicOff).
  *
  * Phase 1 "Feel" (Lane S): a dig hit layers the tool in hand (state.tool.tier at the hit) on the
  * hit's own voice; a player's break weighs the time the block took (louder, lower thump when
@@ -34,13 +38,16 @@ import { SPECIAL } from '../core/ids';
 import { IDLE_AUDIO, idleMeter, idleNow } from '../render/idle';
 import { Drone } from './ambient';
 import { BAKED, BREAK_VARIANTS, HIT_VARIANTS, SELL_MAX, SELL_MIN, SHOWER_MAX, SHOWER_MIN, type BakedRef } from './baked';
-import { SoundBank, defaultOfflineFactory, type OfflineFactory } from './bank';
+import { BANK_RATE, SoundBank, defaultOfflineFactory, type OfflineFactory } from './bank';
 import { AudioEngine, defaultContextFactory, type ContextFactory, type Voice } from './engine';
 import { MuteState } from './mute';
 import * as sfx from './sfx';
 import * as sfxP3P from './sfx.p3p'; // [P3-P audio] recipes (hooks below the [P3-P audio] marker)
 import * as sfxP3G from './sfx.p3g'; // [P3-G audio] recipes (hooks below the [P3-G audio] marker)
 import * as sfxP4H from './sfx.p4h'; // [P4-H audio] hatch recipes (hooks below the [P4-H audio] marker)
+import { Director } from './score/director';
+import { SCORE_BANK_BYTES, ScoreRuntime, type ScoreStats } from './score/score';
+import { syncCadence, syncOreNote } from './score/sync';
 import { SingingHole, newCadenceOut, newComboOut, newNoteOut, staggerSlot, type CadenceOut, type ComboOut, type NoteOut } from './singing';
 
 /** Where the one-time unlock listeners go (window in the browser). */
@@ -93,6 +100,8 @@ export interface AudioStats {
   /** Baked sounds ready / waiting (QA R1-11). */
   baked: number;
   bakesPending: number;
+  /** Roadmap Phase 6: the score. */
+  score: ScoreStats;
 }
 
 /** AudioApi plus inspection hooks (tests, debug). */
@@ -102,6 +111,8 @@ export interface AudioImpl extends AudioApi {
   readonly singing: SingingHole;
   readonly mute: MuteState;
   readonly bank: SoundBank;
+  readonly score: ScoreRuntime;
+  readonly director: Director;
   stats(): AudioStats;
 }
 
@@ -133,11 +144,17 @@ const GESTURES: readonly string[] = ['pointerdown', 'touchend', 'mousedown', 'ke
 
 export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
   const engine = new AudioEngine(opts.createContext ?? defaultContextFactory);
-  const bank = new SoundBank(opts.createOffline !== undefined ? opts.createOffline : defaultOfflineFactory());
+  const offline = opts.createOffline !== undefined ? opts.createOffline : defaultOfflineFactory();
+  const bank = new SoundBank(offline);
+  /** Roadmap Phase 6: the score's drums and plucks, with their own memory cap (SCORE_BANK_BYTES). */
+  const scoreBank = new SoundBank(offline, BANK_RATE, SCORE_BANK_BYTES);
   const idle: IdleScheduler | null = opts.idle !== undefined ? opts.idle : defaultIdle();
   const singing = new SingingHole();
   const mute = new MuteState();
   const drone = new Drone(engine);
+  const score = new ScoreRuntime(engine, scoreBank);
+  const director = new Director(ctx, score, () => engine.now());
+  score.setMusic(!ctx.state.musicOff);
   const noteOut: NoteOut = newNoteOut();
   const cadOut: CadenceOut = newCadenceOut();
   const comboOut: ComboOut = newComboOut();
@@ -287,22 +304,42 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
     return bank.enabled && !mute.user && !mute.platform;
   }
 
+  /**
+   * One idle callback at a time. Roadmap Phase 6: the score's waiting notes go first (they start
+   * within SCORE.lookaheadS), then its hall impulse a chunk at a time. Then bakes, the score's before
+   * the effects' (a score bake was asked for by a note that just played live). Building a recipe costs
+   * about what playing it live did: bake while the idle period has room, and one when the scheduler
+   * timed out (a page that is never idle still gets there).
+   */
   function onIdle(deadline: { didTimeout: boolean; timeRemaining(): number }): void {
     idleQueued = false;
-    if (!bakeAllowed()) return;
-    // Building a recipe costs about what playing it live did: bake while the idle period has room,
-    // and at least one when the scheduler timed out (a page that is never idle still gets there).
     const t0 = idleNow();
-    const before = bank.pending;
-    if (deadline.didTimeout) bank.pump();
-    else while (bank.pending > 0 && deadline.timeRemaining() > 4) bank.pump();
+    const room = (ms: number): boolean => !deadline.didTimeout && deadline.timeRemaining() > ms;
+    const hall = score.hallPending();
+    const warm = !score.warmed && score.music;
+    if (warm) score.warm();
+    const before = score.pendingNotes() + bank.pending + scoreBank.pending;
+    score.noteWork(() => room(3));
+    if (hall) score.hallWork(() => room(3));
+    if (bakeAllowed()) {
+      const next = (): SoundBank => (scoreBank.pending > 0 ? scoreBank : bank);
+      if (deadline.didTimeout) next().pump();
+      else while (scoreBank.pending + bank.pending > 0 && room(4)) next().pump();
+    }
     // Perf probe (QA R3-02): idle work is outside the frame timings.
-    if (bank.pending !== before) idleMeter.record(IDLE_AUDIO, idleNow() - t0);
+    if (hall || warm || score.pendingNotes() + bank.pending + scoreBank.pending !== before) {
+      idleMeter.record(IDLE_AUDIO, idleNow() - t0);
+    }
   }
 
-  /** Per frame: start pending bakes from idle time (or every few frames without an idle scheduler). */
-  function pumpBakes(): void {
-    if (bank.pending === 0 || !bakeAllowed()) return;
+  /**
+   * Per frame: queue the idle work (the score's notes and hall, bakes). Without an idle scheduler the
+   * frames build the score's notes (score.ts drain) and its hall here, and bake every few frames.
+   */
+  function pumpIdle(): void {
+    const bakes = bakeAllowed() && scoreBank.pending + bank.pending > 0;
+    const notes = score.pendingNotes() > 0 || score.hallPending() || (!score.warmed && score.music);
+    if (!bakes && !notes) return;
     if (idle) {
       if (!idleQueued) {
         idleQueued = true;
@@ -310,9 +347,11 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
       }
       return;
     }
-    if (++pumpSkip >= 3) {
+    if (score.hallPending()) score.hallWork(() => false);
+    if (!score.warmed && score.music) score.warm();
+    if (bakes && ++pumpSkip >= 3) {
       pumpSkip = 0;
-      bank.pump();
+      (scoreBank.pending > 0 ? scoreBank : bank).pump();
     }
   }
 
@@ -346,8 +385,10 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
   function playOreNote(n: NoteOut): void {
     if (!engine.running || engine.isMuted()) return;
     if (!n.melodic && n.sparkle === 0) return;
-    const t = n.melodic ? slot() : engine.t0();
+    let t = n.melodic ? slot() : engine.t0();
     if (t < 0) return;
+    // Roadmap Phase 6: the Singing Hole plays along with the score (score/sync.ts).
+    if (score.music) t = syncOreNote(score.conductor, n, t);
     sfx.oreNote(engine, n, t);
   }
 
@@ -362,6 +403,8 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
     if (!engine.running || engine.isMuted()) return;
     const t = slot();
     if (t < 0) return;
+    // Roadmap Phase 6: the cadence resolves to the root of the chord that is playing.
+    if (score.music) syncCadence(score.conductor, c, t);
     sfx.cadence(engine, c, t);
   }
 
@@ -459,6 +502,7 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
     const i = (n < SELL_MIN ? SELL_MIN : n > SELL_MAX ? SELL_MAX : n) - SELL_MIN;
     if (baked(BAKED.sell[i], 0, 1, rate) === undefined) sfx.sell(engine, p.count, semis);
     if (!sellMem.record) return;
+    score.duck(0.5, 1.6);
     const at = sfx.SELL_KACHING_S / rate;
     if (baked(BAKED.sellRecord, at, 1, rate) === undefined) sfx.sellRecord(engine, at, semis);
   });
@@ -818,6 +862,8 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
     singing,
     mute,
     bank,
+    score,
+    director,
 
     init(): void {
       if (initDone) return;
@@ -857,6 +903,7 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
       if (!engine.ensure()) return;
       engine.setMuted(mute.effective);
       if (!mute.hidden) engine.resume();
+      score.ensure();
     },
 
     get muted(): boolean {
@@ -875,6 +922,19 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
       mute.user = v;
       apply();
       if (changed) ctx.bus.emit('save:request', { reason: 'mute' });
+    },
+
+    get musicOn(): boolean {
+      return !ctx.state.musicOff;
+    },
+
+    setMusic(on: boolean): void {
+      const off = !on;
+      const s = ctx.state;
+      const changed = s.musicOff !== off;
+      s.musicOff = off;
+      score.setMusic(on);
+      if (changed) ctx.bus.emit('save:request', { reason: 'music' });
     },
 
     setAdMuted(on: boolean): void {
@@ -899,7 +959,11 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
       }
       if (singing.poll(wallS(), cadOut)) playCadence(cadOut);
       engine.reclaim();
-      drone.update(dt, droneLayer(), true);
+      // Roadmap Phase 6: the score (a load or a rebirth may have replaced state.musicOff).
+      if (score.music === !!ctx.state.musicOff) score.setMusic(!ctx.state.musicOff);
+      director.update(dt);
+      score.update();
+      drone.update(dt, droneLayer(), !score.music);
       // Bakes: queue the sounds of the player's layer (and the next) and the tool in hand's layer
       // (a purchase changes it), start them from idle time.
       if (bakeAllowed()) {
@@ -909,7 +973,7 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
         const fam = sfx.toolFamily(ctx.state.tool.tier);
         if (fam !== prewarmTool) prewarmToolLayer(fam);
       }
-      pumpBakes();
+      pumpIdle();
     },
 
     stats(): AudioStats {
@@ -923,6 +987,7 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
         droneLayer: drone.layer,
         baked: bank.ready,
         bakesPending: bank.pending,
+        score: score.stats(),
       };
     },
   };

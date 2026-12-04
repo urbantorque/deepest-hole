@@ -688,6 +688,8 @@ export const en: Record<string, string> = {
   'hud.sound.on': 'Sound on',
   'hud.sound.off': 'Sound off',
   'hud.sound.platform': 'Sound is muted by the site settings',
+  'hud.music.on': 'Music on',
+  'hud.music.off': 'Music off',
   'hud.rumble': 'RUMBLE! RIDE UP!',
 
   // --- World Depth Board (SPEC §8) ---

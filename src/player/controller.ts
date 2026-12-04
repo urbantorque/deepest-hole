@@ -128,7 +128,7 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
 
   const movedEv: GameEvents['player:moved'] = { x: 0, y: 0 };
   const calledEv: GameEvents['lift:called'] = { fromDepth: 0 };
-  const rideStartEv: GameEvents['lift:rideStart'] = { dir: 'up', durationS: 0 };
+  const rideStartEv: GameEvents['lift:rideStart'] = { dir: 'up', durationS: 0, toRow: SURFACE_Y };
   const skippedEv: GameEvents['lift:rideSkipped'] = { dir: 'up' };
   const arrivedEv: GameEvents['lift:arrived'] = { where: 'surface', depth: 0 };
   const surfaceArrivedEv: GameEvents['surface:arrived'] = { depthGained: 0, oreValue: 0, finds: 0, maxDepth: 0 };
@@ -459,6 +459,7 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
     moveMode = 'idle';
     rideStartEv.dir = 'down';
     rideStartEv.durationS = dur;
+    rideStartEv.toRow = rideTargetY;
     ctx.bus.emit('lift:rideStart', rideStartEv);
   }
 
@@ -666,6 +667,7 @@ export function createPlayer(ctx: Ctx): PlayerImpl {
       moveMode = 'idle';
       rideStartEv.dir = 'up';
       rideStartEv.durationS = dur;
+      rideStartEv.toRow = SURFACE_Y;
       ctx.bus.emit('lift:rideStart', rideStartEv);
       return true;
     },

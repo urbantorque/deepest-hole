@@ -180,6 +180,8 @@ export const tr: Record<string, string> = {
   'hud.sound.on': 'Ses açık',
   'hud.sound.off': 'Ses kapalı',
   'hud.sound.platform': 'Ses, site ayarlarından kapatılmış',
+  'hud.music.on': 'Müzik açık',
+  'hud.music.off': 'Müzik kapalı',
   'hud.rumble': 'GÜMBÜRTÜ! YUKARI ÇIK!',
 
   // --- Depth Board ---

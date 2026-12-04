@@ -109,7 +109,8 @@ export interface GameEvents {
 
   // ---- lift (SPEC §5) -------------------------------------------------------------------
   'lift:called': { fromDepth: number };
-  'lift:rideStart': { dir: 'up' | 'down'; durationS: number };
+  /** toRow (Roadmap Phase 6): the row the ride ends on (SURFACE_Y going up), for the score. */
+  'lift:rideStart': { dir: 'up' | 'down'; durationS: number; toRow?: number };
   'lift:rideSkipped': { dir: 'up' | 'down' };
   'lift:arrived': { where: 'surface' | 'depth'; depth: number };
   /** Miner finished auto-walking to the sell stand. tripSummary feeds the Hole Grade. */

@@ -801,3 +801,80 @@ run it on a Chromebook yet. The human playtest gate (`PLAYTEST.md`) is still to 
 - **Off by default:** with no URL (`BALANCE.online.url`, or a build env var), nothing subscribes, times or requests. `?online=`, `?shared=` and `?mockToken=` work only on the mock platform and in the SDK's local environment, so no link can send a real player's token elsewhere.
 - **Costs:** the board alone is about 1 request per player per minute; shared fields add about 120 (a 0.5 s tick, ~150 B up, ~100 B per other player down).
 - **Checked locally:** two signed-in players (Spanish and German) and a guest shared a field and saw each other; the World section in Spanish ranked them; blocking the server fell back to AI crews and rejoined afterwards.
+
+## Roadmap Phase 6: The Deep Score
+
+**Goal:** a lush, warm score that knows where the player is and what they are doing, from the lawn to the Void (`ROADMAP2.md` Phase 6), synthesised like every other sound (`SPEC.md` §14: no audio files).
+
+**Gate status:** no one has heard it. It is checked by unit tests (`tests/p6-score.test.ts`), by `tools/music.mjs` (every place at every level rendered offline in Chromium and measured) and by `npm run verify`. The WAV previews in `audio-previews/` (git-ignored, not shipped) are for the user to listen to before it goes live; `PLAYTEST.md` has the listening pass.
+
+### How it is built
+- **Four parts, one direction of data:** the director (`director.ts`) reads the game and the bus and sets the place, the level and the cues; the conductor (`conductor.ts`) makes every musical decision and writes notes and stem-gain changes into a pooled event buffer, with no WebAudio; the runtime (`score.ts`) turns those into sound; the players (`players.ts`) are the instrument recipes. The conductor is pure, so the same events drive the unit tests, the game and the offline previews.
+- **Nine places** (`themes.ts`): each has a key, mode, tempo, meter, an AABA form of A and B chord sections, and four stems (Breath, Pulse, Groove, Peak). The motif (four bars of the pentatonic, `theory.ts`) is restated in every place.
+- **Scheduling:** `audio.update` runs the director, then the runtime asks the conductor for everything starting in the next 0.4 s. Stem-gain changes apply at once; notes wait in a queue and are built at least 0.1 s before they start. Each frame builds its share of the queue, spread evenly over the frames left before each note is due (one note a frame at 60 fps), and idle time builds the rest when the page has any (see "Frame cost"). A note more than 0.12 s late (a stalled tab) is dropped, not played in a burst. Nothing allocates per frame once the voice pool and event buffers are warm (AudioNodes are made per note, as for every other sound).
+- **Its own graph,** joined to the engine at `masterIn()`, so the engine's mute (CrazyGames `muteAudio`, ads, the sound button), compressor and limiter apply to it: per-deck stem gains → stem sums (the pads also through a two-delay chorus) → a 2.6 s hall convolver for music only (effects keep the cave reverb) → a 38 Hz highpass → the duck → the Music toggle → the score level.
+- **Its own voice budget:** 40 voices (22 in the lighter mix), apart from the effects' 24. When full, the lowest-priority stem loses its oldest note (the cue and the motif last longest, then the pads).
+- **Baked notes:** the score has its own SoundBank (5 MB cap, apart from the effects' 6 MB). Drums are baked once. The plucked and struck instruments (nylon guitar, kalimba, felt piano, music box, celesta, glockenspiel, pluck synth, harp) are baked per octave and in two brightness bands, the first time a note needs one, and replayed at the note's pitch (at most 6 semitones from the baked C) as one buffer source. The live recipe plays until the bake is ready. Pads, bass and leads stay live: their length changes note to note.
+- **Two decks:** a new place starts on the next downbeat (the next beat if the bar line is more than 1.2 s away) on the other deck while the old one fades out. On a lift ride the destination is asked for 0.5 s before the cage arrives (`'lift:rideStart'` now carries `toRow`), so the new place starts as you land.
+
+### Rulings
+- **Levels** (stems fade in on bar lines): Breath when idle; Pulse while digging; Groove after 20 s of steady digging, for 12 s after a fault chain, a gas blast or a ×3 combo, or with a rival within 5 m; Peak during Gold Rush, the Mother Lode race, or for 10 s after a ×5 combo. One level down per 8 s without digging. The lawn rests at Groove, Gerald and the Void at Pulse; an open shop on the lawn holds it at Pulse.
+- **The Singing Hole plays with the band** (`sync.ts`): an ore note moves to the nearest tone of the chord that is playing, and starts on the next 16th when that is at most 60 ms away; the cadence resolves to the chord's root.
+- **Cues:** risers on lift rides; a rumble cuts all but the pads to a heartbeat, an escape resolves on a bright chord, a cave-in gets four falling tuba notes; Wendy's tuba; Gold Rush swings; the Mother Lode race plays 8% faster; Crystal Rain adds a glass shimmer; the finale's reward, a won race and certificates get a harp flourish; the rebirth cinematic plays the motif's answer on music box over I, IV, V sus4, I add9 for 6 s.
+- **Ducks** under the big stings: a first layer entry, a Buried Room, an egg and a hatch reveal, a fossil set, Gerald seen, a certificate, a record sell, and the whole finale.
+- **Gerald's tempo is 80 bpm in 3/4, not the roadmap's 66,** so two bars (4.5 s) are one snore. The conductor shifts his downbeat onto the snore's loudest moment (1.05 s after `gerald:snore`): the first lock jumps, later ones move it at most 0.15 s a bar.
+- **The Void runs at 60 bpm with the motif at half speed, not in free time:** the ore notes need a grid to land on, and at 60 bpm with long pads it still floats.
+- **The motif's instruments differ from the roadmap's table:** whistle, ocarina, wooden flute, electric piano (Stone and Basalt), music box (Crystal and Gerald), horn and celesta. Topsoil's ostinato is a kalimba (no marimba recipe; the kalimba already reads as a mallet).
+- **Variety:** each section picks its patterns from a seeded generator and notes are humanised (±6 ms, ±7% velocity); after 3 minutes in one place a Groove-or-lower arrangement thins to the pads for four bars. Rebirths: even-numbered fields swap the counter-melody instruments; fields 3–4, 7–8 and so on raise the lawn a tone.
+- **The Music toggle is its own HUD button** (a notes icon beside the sound toggle), not the roadmap's small menu: one tap, no popover to build or to fit at 800x450, and it reads like the sound toggle next to it. Both are saved (`state.musicOff`).
+- **The per-layer drone** (SPEC §14 P2) now plays only while Music is off: under the score it muddied the pads.
+- **The lighter mix** starts when `render.stats().lowPower` is true (the frame-time guard dropped the resolution): 22 voices, no chorus, the costliest partials left out.
+
+### The mix (measured, not heard)
+- **How it is measured** (`src/audio/dev/scoreRender.ts`, `tools/music.mjs`): each scene renders in an `OfflineAudioContext` in headless Chromium, which suspends every 0.25 s so the score is scheduled as in play. Loudness is K-weighted (the BS.1770 pre-filter, so the bass does not swamp it) over 400 ms windows.
+- **The checks:**
+  - sample peak at most −1 dBFS;
+  - no drop-out longer than 2.5 s;
+  - each level no quieter than the one below (1 dB tolerance);
+  - the Singing Hole's loudest moments at least 3 dB over the Groove's median;
+  - the low end (under ~120 Hz) at least 3 dB under the whole;
+  - at most 2% of notes stealing a voice.
+- **Instrument trims** (`INST_TRIM`): each instrument alone, one note at velocity 1, set to the same K-weighted loudness, then pads −4 dB, small percussion −6 dB and wood −3 dB, so a theme's velocities mean the same thing for every instrument.
+- **Stems:**
+  - The Breath (pads and a held bass) drowned the levels above it, so the stems sit at 0.42, 1, 1.6 and 1.3, and the score level at 0.36.
+  - The deep layers' sub bass carried most of the raw power. Muting it took Magma's low end from −1.9 to −12 dB of the whole.
+  - So the bass is 5–7 dB lower in Topsoil, Basalt, Magma and Gerald, and Magma's taiko is 2 dB lower. The sub has second and third harmonics, so laptop and phone speakers still hear the line.
+- **Render speed is printed, not checked.** In headless Chromium it is mostly the suspend round trips: an empty graph renders at about 5× real time, and two identical runs measured 3.1× and 1.6×. The cost guards are the voice budget and the perf probe (`CUT_CORNERS.md` #56).
+- **Size:** the score adds about 50 KB minified to the main chunk (1441 → 1491 KB), not the roadmap's estimated 20 KB: nine themes, 33 instrument recipes, the conductor's rules and the note queue. The build is 1890 KB against the 3072 KB budget. The offline renderer is its own chunk (7.8 KB), loaded only by the debug hooks, like Phase 1's `audioMix()`.
+
+### Frame cost (the perf probe)
+- **The first build cost too much:** the e2e perf probe (10 s of digging in Stone under a 4× CPU throttle) measured the audio part of the frame at p95 3.2 ms, against Phase 5's 0.3 ms, and a 34 ms first-dig frame: the 2.6 s hall impulse and the whole opening chord were built in the frame of the first key press. Under the throttle a live pad or bass note costs about 1 ms to build, a baked note 0.2–0.3 ms, and a per-note stereo panner added 0.3–0.7 ms.
+- **What changed:**
+  - The hall impulse is built in idle time, 8192 samples a chunk, and attached when it is done (the score plays dry for its first second or two).
+  - The note queue spreads chord starts over the frames before them (above). Live, the first place starts 0.3 s after the first frame that plays it, so its opening chord queues too.
+  - One shared StereoPanner per deck, stem and pan position (41 steps of 0.05), made once, instead of one per note.
+  - The plucked and struck instruments are baked (above).
+  - At boot, in idle time before the first key press, a scratch conductor runs once (its first fill cost 6–8 ms of compiling) and the drum bakes are queued.
+  - One idle callback does the score's notes first, then its hall, then both banks' bakes (the score's first).
+- **Measured** with the probe and a same-session A/B that runs it with Music on and off (a scratch script, not in the repo). The machine was busy: with Music off the audio part measured p95 0.6 ms, against Phase 5's 0.2–0.3 ms.
+  - The first frame after the unlocking key: 8–10 ms of audio, was 30–38 ms.
+  - The audio part, p95: 2.5–3.1 ms with Music on, 0.6 ms off.
+  - Game JS per frame, average: 0.4–1.5 ms higher with Music on (three pairs of runs; the noise is about as large).
+  - The verify run on a quieter machine (`logs/verify-phase6.txt`): the audio part p95 0.70 ms (Phase 5: 0.30 ms), game JS average 2.51 ms; audio is at most 1.5 ms in any of the five worst frames.
+- **What is left** is about 1 ms per live sustained note under the throttle, one or two a frame. The lighter mix leaves out partials on a low-power device. A real Chromebook has not been measured (`CUT_CORNERS.md` #56).
+
+**Results** (`node tools/music.mjs --levels-only`, 24 s a scene; median K-weighted loudness in dB, about LUFS momentary + 0.7):
+
+| Place | Breath | Pulse | Groove | Peak | Ore notes, loudest | Ore over Groove | Low end, worst | Loudest peak |
+|---|---|---|---|---|---|---|---|---|
+| Lawn | -33.2 | -29.6 | -24.2 | -24.2 | none (no ore) | — | -5.0 | -7.3 dBFS |
+| Topsoil | -33.7 | -30.4 | -28.3 | -24.8 | -23.1 | 5.2 | -4.0 | -6.1 dBFS |
+| Clay | -33.8 | -30.9 | -28.0 | -24.8 | -24.2 | 3.8 | -4.9 | -8.2 dBFS |
+| Stone | -30.9 | -28.6 | -27.3 | -24.9 | -21.3 | 6.0 | -3.7 | -6.4 dBFS |
+| Basalt | -34.3 | -30.7 | -27.4 | -24.4 | -19.7 | 7.7 | -3.1 | -4.3 dBFS |
+| Crystal | -30.0 | -29.2 | -26.6 | -25.6 | -20.4 | 6.2 | -3.7 | -5.8 dBFS |
+| Magma | -33.5 | -30.4 | -26.7 | -23.3 | -22.6 | 4.1 | -3.1 | -6.9 dBFS |
+| Gerald | -35.2 | -31.4 | -31.1 | -31.1 | -20.4 | 10.7 | -4.1 | -13.0 dBFS |
+| Void | -31.3 | -31.2 | -31.2 | -30.7 | -20.4 | 10.8 | -3.7 | -14.1 dBFS |
+
+No voice was stolen in any level scene at 40 voices (the cues preview stole 11 of its 816 notes, 1.3%), and no scene dropped out. The lawn and Gerald measure the same at Groove and Peak: their motif already plays at Groove. The Void barely changes with level, by design: its stems are sparse.

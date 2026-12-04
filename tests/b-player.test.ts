@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { CellInfo, EconomyApi } from '../src/core/contracts';
 import type { Ctx } from '../src/core/context';
 import type { GameEvents } from '../src/core/events';
-import { DIG_MAX_X, DIG_MIN_X, SPAWN_X, SURFACE_LAYOUT } from '../src/core/field';
+import { DIG_MAX_X, DIG_MIN_X, SPAWN_X, SURFACE_LAYOUT, SURFACE_Y } from '../src/core/field';
 import { SPECIAL } from '../src/core/ids';
 import { BALANCE } from '../src/config/balance';
 import { hash01 } from '../src/core/rng';
@@ -402,7 +402,7 @@ describe('lift (SPEC §5)', () => {
     expect(r.player.lift.state).toBe('up');
     expect(r.ctx.state.player.returnY).toBe(11);
     expect(named(r, 'lift:called')[0].payload).toEqual({ fromDepth: 12 });
-    expect(named(r, 'lift:rideStart')[0].payload).toEqual({ dir: 'up', durationS: 12 / 5 });
+    expect(named(r, 'lift:rideStart')[0].payload).toEqual({ dir: 'up', durationS: 12 / 5, toRow: SURFACE_Y });
     // Frozen during the ride: input does nothing.
     r.input.setVirtual('left', true);
     r.step(143); // the ride starts moving on the step after the call
@@ -431,7 +431,7 @@ describe('lift (SPEC §5)', () => {
     r.player.teleport(SPAWN_X, 499);
     expect(r.player.callLift()).toBe(true);
     const cap = BALANCE.lift.maxRideS;
-    expect(named(r, 'lift:rideStart')[0].payload).toEqual({ dir: 'up', durationS: cap });
+    expect(named(r, 'lift:rideStart')[0].payload).toEqual({ dir: 'up', durationS: cap, toRow: SURFACE_Y });
     r.step(cap * 60 - 1);
     expect(r.player.lift.state).toBe('up');
     r.step(1);
@@ -457,7 +457,7 @@ describe('lift (SPEC §5)', () => {
     r.until(() => r.player.lift.state === 'down');
     expect(r.player.x).toBe(SPAWN_X);
     // Roadmap Phase 2: down is twice as fast (noop economy: 12 m / (5 m/s x 2) = 1.2 s).
-    expect(named(r, 'lift:rideStart')[0].payload).toEqual({ dir: 'down', durationS: 12 / 10 });
+    expect(named(r, 'lift:rideStart')[0].payload).toEqual({ dir: 'down', durationS: 12 / 10, toRow: 11 });
     expect(r.player.atSurface).toBe(false);
     const n = r.until(() => r.player.lift.state === 'none');
     expect(n).toBe(72);
@@ -635,7 +635,7 @@ describe('lawn dig after the hub (QA R2-03)', () => {
     expect(named(r, 'surface:left').length).toBe(1);
     expect(r.ctx.state.trip.startDepth).toBe(12);
     r.until(() => named(r, 'lift:arrived').length === 1);
-    expect(named(r, 'lift:rideStart')[0].payload).toEqual({ dir: 'down', durationS: 12 / 10 }); // Roadmap Phase 2: down is twice as fast
+    expect(named(r, 'lift:rideStart')[0].payload).toEqual({ dir: 'down', durationS: 12 / 10, toRow: 11 }); // Roadmap Phase 2: down is twice as fast
     expect(r.player).toMatchObject({ x: SPAWN_X, y: 11 });
     // Not a single lawn block was dug on the way: no parallel shaft at the sell stand.
     expect(r.world.breaks.slice(breaks).every((b) => b.y > 11)).toBe(true);
@@ -695,7 +695,7 @@ describe('lawn dig after the hub (QA R2-03)', () => {
     r.input.setVirtual('dig', true);
     r.step(1);
     expect(r.player.mode).toBe('lift');
-    expect(named(r, 'lift:rideStart').map((e) => e.payload)).toEqual([{ dir: 'down', durationS: BALANCE.lift.maxRideDownS }]);
+    expect(named(r, 'lift:rideStart').map((e) => e.payload)).toEqual([{ dir: 'down', durationS: BALANCE.lift.maxRideDownS, toRow: bottom }]);
     r.until(() => named(r, 'lift:arrived').length === 1);
     expect(r.player).toMatchObject({ x: SPAWN_X, y: bottom });
     expect(r.ctx.state.trip.startDepth).toBe(bottom + 1);
