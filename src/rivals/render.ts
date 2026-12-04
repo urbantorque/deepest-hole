@@ -19,6 +19,13 @@
  * Roadmap Phase 5 (lane W): a lane held by a real player (src.isReal) has no crew badge strip and
  * a hard-hat yellow helmet (BALANCE.online.peerColor), and its lift follows the player's own lift
  * (src.peerLift: phase + ride progress) instead of the render-only crew timetable.
+ * Roadmap Phase 8: on your ride up, one AI crew next door paces you in its shaft. Its cage waits at
+ * its shaft bottom until yours comes past (or starts beside you when it is deeper), follows a couple
+ * of rows below and eases level; while level its miner waves (the crew is ahead of you on the
+ * board) or shakes a fist (you are ahead), and 'rival:pace' fires once so the UI can name the crew.
+ * Who is ahead is read as it comes level (crews dig on while you ride), so the wave agrees with the
+ * board on screen. At the top it waits a moment and rides back down on its usual timetable.
+ * Render-only.
  */
 import { BALANCE } from '../config/balance';
 import { BoxGeometry, Color, DynamicDrawUsage, Float32BufferAttribute, InstancedBufferAttribute, InstancedMesh, type Material } from 'three';
@@ -73,6 +80,15 @@ const C_TUNNEL = new Color(0x150f0b);
 const C_BODY = new Color(0x4b5563);
 const C_STEEL = new Color(0x9aa4ae);
 const C_CABLE = new Color(0x2b2f35);
+const C_SKIN = new Color(0xe0b48a);
+/** Roadmap Phase 8: the pacing cage starts this many rows below yours and eases level at PACE_EASE /s. */
+const PACE_START_OFF = -2.4;
+const PACE_EASE = 1.4;
+/** Level enough to gesture (rows), and your cage's centre above its floor (world). */
+const PACE_LEVEL = 0.9;
+const YOUR_CAGE_DY = 0.55;
+/** Shortest ride up that gets a pacer (s). */
+const PACE_MIN_RIDE_S = 2.5;
 
 export function createRivalRender(ctx: Ctx, src: RivalSource): RivalRender {
   let dark: InstancedMesh | null = null;
@@ -118,14 +134,53 @@ export function createRivalRender(ctx: Ctx, src: RivalSource): RivalRender {
 
   const tmpColor = new Color();
 
-  // SPEC §5: while you ride, the crews next door ride too now and then, so lifts pass in their shafts.
-  ctx.bus.on('lift:rideStart', () => {
-    if (!built) return;
+  // Roadmap Phase 8: the crew pacing your ride up (see the header). -1 = none.
+  let pace = -1;
+  let paceOff = 0;
+  let paceAhead = false;
+  let paceSaid = false;
+  const paceEv = { lane: 0, crewId: 0, ahead: false, diffM: 0, x: 0, y: 0 };
+
+  function endPace(): void {
+    if (pace < 0) return;
+    const i = pace;
+    pace = -1;
+    // At the top it waits, then rides down on the usual timetable.
+    phase[i] = 2;
+    timer[i] = 2.5 + rand() * 2;
+    rideS[i] = Math.min(ctx.balance.lift.maxRideS, Math.max(2, Math.max(0, src.depthOf(i)) / ctx.balance.lift.baseSpeed));
+  }
+
+  function pickPacer(durationS: number): void {
+    if (!(durationS >= PACE_MIN_RIDE_S)) return;
+    let pick = -1;
+    let seen = 0;
     for (let i = 0; i < N; i++) {
-      if (Math.abs(RIVAL_LANES[i] - PLAYER_LANE) !== 1) continue;
+      if (Math.abs(RIVAL_LANES[i] - PLAYER_LANE) !== 1 || peerOn[i] || src.depthOf(i) < 3) continue;
+      // Waiting at the bottom or parked: free to pace (a cage mid-ride keeps its own ride).
+      if (phase[i] === 1 || phase[i] === 3) continue;
+      seen++;
+      if (rand() * seen < 1) pick = i;
+    }
+    if (pick < 0) return;
+    pace = pick;
+    paceOff = PACE_START_OFF;
+    paceSaid = false;
+    phase[pick] = 1;
+  }
+
+  // SPEC §5: while you ride, the crews next door ride too now and then, so lifts pass in their shafts.
+  ctx.bus.on('lift:rideStart', (p) => {
+    if (!built) return;
+    endPace();
+    if (p && p.dir === 'up') pickPacer(p.durationS);
+    for (let i = 0; i < N; i++) {
+      if (i === pace || Math.abs(RIVAL_LANES[i] - PLAYER_LANE) !== 1) continue;
       if (phase[i] === 0 && timer[i] > 2 && rand() < 0.75) timer[i] = 0.3 + rand() * 1.5;
     }
   });
+  ctx.bus.on('lift:arrived', () => endPace());
+  ctx.bus.on('lift:rideSkipped', () => endPace());
 
   function build(): boolean {
     if (built) return true;
@@ -280,6 +335,11 @@ export function createRivalRender(ctx: Ctx, src: RivalSource): RivalRender {
   function cageY(i: number, depth: number): number {
     const bottom = -depth + 0.6;
     const top = 0.6;
+    if (i === pace) {
+      // Roadmap Phase 8: level with your cage (paceOff rows below while it eases in), inside its shaft.
+      const y = ctx.player.lift.cageY + YOUR_CAGE_DY + paceOff;
+      return y < bottom ? bottom : y > top ? top : y;
+    }
     const p = phase[i];
     if (p === 0) return bottom;
     if (p === 2) return top;
@@ -330,6 +390,7 @@ export function createRivalRender(ctx: Ctx, src: RivalSource): RivalRender {
 
     onField(): void {
       coloursFor = -1;
+      pace = -1;
       peerOn.fill(0);
       tunOn.fill(0);
       tunHead = -1;
@@ -354,9 +415,16 @@ export function createRivalRender(ctx: Ctx, src: RivalSource): RivalRender {
       const viewTop = camY + VIEW_ROWS;
       const viewBot = camY - VIEW_ROWS;
 
+      // Roadmap Phase 8: the pacer eases level once its cage has left its shaft bottom.
+      if (pace >= 0 && (peerOn[pace] || ctx.player.lift.state !== 'up')) endPace();
+      if (pace >= 0) {
+        const bottom = -Math.max(0, src.depthOf(pace)) + 0.6;
+        if (ctx.player.lift.cageY + YOUR_CAGE_DY + paceOff > bottom) paceOff += (0 - paceOff) * (1 - Math.exp(-PACE_EASE * step));
+      }
+
       for (let i = 0; i < N; i++) {
         const depth = Math.max(0, src.depthOf(i));
-        if (!peerOn[i]) updateLift(i, depth, step);
+        if (!peerOn[i] && i !== pace) updateLift(i, depth, step);
         const cx = laneCenterX(RIVAL_LANES[i]) + 0.5;
         const left = cx - SHAFT_W * 0.5;
         const right = cx + SHAFT_W * 0.5;
@@ -422,6 +490,31 @@ export function createRivalRender(ctx: Ctx, src: RivalSource): RivalRender {
         if (my - 0.4 <= viewTop && my + 0.5 >= viewBot) {
           crewBox(mx, my, Z + 0.03, 0.38, 0.6, 0.12, C_BODY.r, C_BODY.g, C_BODY.b);
           crewBox(mx, my + 0.36, Z + 0.035, 0.46, 0.16, 0.14, crewR[i], crewG[i], crewB[i]);
+          // Roadmap Phase 8: level with you, the pacing crew waves (ahead) or shakes a fist (behind).
+          if (i === pace && paceOff > -PACE_LEVEL) {
+            // The stance is settled as they come level (crews dig on while you ride), so the tag
+            // agrees with the depth board you see at that moment; it then holds for the pass.
+            if (!paceSaid) paceAhead = Math.floor(Math.max(0, src.depthOf(i))) > Math.floor(Math.max(0, ctx.state.fieldMaxDepth || 0));
+            if (paceAhead) {
+              const sway = Math.sin(time * 9) * 0.09;
+              crewBox(mx - 0.27 + sway * 0.5, my + 0.42, Z + 0.04, 0.09, 0.36, 0.08, C_BODY.r, C_BODY.g, C_BODY.b);
+              crewBox(mx - 0.27 + sway, my + 0.64, Z + 0.045, 0.13, 0.13, 0.1, C_SKIN.r, C_SKIN.g, C_SKIN.b);
+            } else {
+              const jab = Math.abs(Math.sin(time * 16)) * 0.08;
+              crewBox(mx - 0.27, my + 0.3 + jab * 0.5, Z + 0.04, 0.09, 0.26, 0.08, C_BODY.r, C_BODY.g, C_BODY.b);
+              crewBox(mx - 0.27, my + 0.48 + jab, Z + 0.045, 0.16, 0.15, 0.12, C_SKIN.r, C_SKIN.g, C_SKIN.b);
+            }
+            if (!paceSaid) {
+              paceSaid = true;
+              paceEv.lane = RIVAL_LANES[i];
+              paceEv.crewId = src.crewIdOf(i);
+              paceEv.ahead = paceAhead;
+              paceEv.diffM = Math.floor(Math.max(0, src.depthOf(i))) - Math.floor(Math.max(0, ctx.state.fieldMaxDepth || 0));
+              paceEv.x = mx;
+              paceEv.y = cyCage + 0.9;
+              ctx.bus.emit('rival:pace', paceEv);
+            }
+          }
         }
       }
       drawTunnels(viewTop, viewBot);

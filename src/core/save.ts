@@ -213,6 +213,8 @@ export function serializeState(state: GameState): string {
     musicOff: s.musicOff,
     // Roadmap Phase 7 (older saves read an empty meter).
     fever: Math.round(s.fever * 100) / 100,
+    // Roadmap Phase 8 (older saves read none).
+    bestGradeScore: Math.round(s.bestGradeScore * 1000) / 1000,
   };
   return JSON.stringify(out);
 }
@@ -468,6 +470,9 @@ function readCurrent(raw: Raw, nowMs: number): GameState | null {
       lodesWon: int(st.lodesWon, 0, 0),
       finales: int(st.finales, 0, 0),
       fevers: int(st.fevers, 0, 0),
+      // Roadmap Phase 8 (older saves read 0).
+      catches: int(st.catches, 0, 0),
+      catchesPerfect: int(st.catchesPerfect, 0, 0),
     };
   }
 
@@ -497,6 +502,8 @@ function readCurrent(raw: Raw, nowMs: number): GameState | null {
   s.templeSolved = bool(raw.templeSolved, false);
   // Roadmap Phase 7.
   s.fever = num(raw.fever, 0, 0, BALANCE.fever.full);
+  // Roadmap Phase 8: no best grade yet in an older save (its next stamp is a full one).
+  s.bestGradeScore = num(raw.bestGradeScore, -1, -1, 1e6);
   return s;
 }
 

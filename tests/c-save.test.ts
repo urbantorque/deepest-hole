@@ -54,7 +54,8 @@ function heavyState(rows: number, pets: number): GameState {
   s.muted = true;
   s.lastSeen = NOW - 3600_000;
   s.trip = { startDepth: 500, maxDepth: 900, oreValue: 4_567_890, finds: 2, reviveOffered: true, rewardedWatched: false };
-  s.stats = { trips: 812, blocksBroken: 40_123, oreMined: 9_999, caveIns: 4, rumblesEscaped: 51, ordersClaimed: 17, merges: 3, lodesWon: 2, finales: 1, fevers: 6 };
+  s.stats = { trips: 812, blocksBroken: 40_123, oreMined: 9_999, caveIns: 4, rumblesEscaped: 51, ordersClaimed: 17, merges: 3, lodesWon: 2, finales: 1, fevers: 6, catches: 23, catchesPerfect: 7 };
+  s.bestGradeScore = 0.734;
   s.sessionCount = 41;
   s.playTimeS = 61_234.5;
   s.firstSessionPlayS = 1234.5;

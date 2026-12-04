@@ -178,6 +178,9 @@ export interface GameState {
     finales: number;
     /** Roadmap Phase 7: Dig Fevers fired. */
     fevers: number;
+    /** Roadmap Phase 8: Ride Catch items caught, and of those perfect. */
+    catches: number;
+    catchesPerfect: number;
   };
 
   // ---- Roadmap Phase 3: reasons to return ---------------------------------------------
@@ -204,6 +207,11 @@ export interface GameState {
   templeSolved: boolean;
   /** Roadmap Phase 7: Dig Fever meter points (0..BALANCE.fever.full). Kept across trips and rebirths. */
   fever: number;
+  /**
+   * Roadmap Phase 8: the best Hole Grade score stamped so far (-1 = none yet). A trip that beats it
+   * gets the full stamp; others a short one. Kept across rebirths.
+   */
+  bestGradeScore: number;
 }
 
 /** Cooldown keys stored in state.cooldowns (wall ms). */
@@ -263,7 +271,7 @@ export function createInitialState(nowMs: number): GameState {
     musicOff: false,
     lastSeen: nowMs,
     trip: newTrip(0),
-    stats: { trips: 0, blocksBroken: 0, oreMined: 0, caveIns: 0, rumblesEscaped: 0, ordersClaimed: 0, merges: 0, lodesWon: 0, finales: 0, fevers: 0 },
+    stats: { trips: 0, blocksBroken: 0, oreMined: 0, caveIns: 0, rumblesEscaped: 0, ordersClaimed: 0, merges: 0, lodesWon: 0, finales: 0, fevers: 0, catches: 0, catchesPerfect: 0 },
     orders: newOrdersState(),
     eggTokens: 0,
     tokenEggs: new Array(EGG_KIND_COUNT).fill(0),
@@ -274,6 +282,7 @@ export function createInitialState(nowMs: number): GameState {
     keepsakes: new Array(KEEPSAKE_COUNT).fill(false),
     templeSolved: false,
     fever: 0,
+    bestGradeScore: -1,
   };
 }
 

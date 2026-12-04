@@ -5,7 +5,9 @@
  * (one profile only), `--verbose`
  * (trip log), `--seeds a,b,c` (seed sweep: one summary line per checked profile, or `--profile`, and seed),
  * `--tune N` (deterministic hill-climb over BALANCE knobs for both checked profiles;
- * prints the best `--set` list, which is then copied into src/config/balance.ts).
+ * prints the best `--set` list, which is then copied into src/config/balance.ts; `--tune-seed N`
+ * walks the same knobs another way, so several tuners can run at once from one start;
+ * `--tune-canonical` scores the canonical seed only, a quick polish after a full tune).
  *
  * Simulated players play the REAL world, economy and pets code: createWorld (src/world, i.e.
  * generateCell(fieldSeed(1), x, y, out) plus the real placement of rooms, finds, fossils, eggs and
@@ -54,8 +56,11 @@
  *      lamp; frost geodes while hot; Wendy's castings.
  *   2. Falling through open cells (rooms, blast holes, Wendy's tunnel) skips the rows in between.
  *   3. Backpack full, or a Rumble starts -> call the lift and ride up (always escapes the rumble).
- *   4. Surface: walk to the stand + grade stamp + hub (BALANCE.economy.surfaceOverheadS per visit,
- *      +1 s per purchase, +3 s per hatch). Sell. The first egg is bought as soon as coins reach its
+ *   4. Surface (Roadmap Phase 8): the ore sells on arrival; walk, the short stamp's hold and the
+ *      hub's one tap (BALANCE.economy.surfaceOverheadS per visit), plus the big stamp's hold
+ *      (inspector.gradeStampS - shortHoldS) on the first trip and on record trips (the trip's grade
+ *      score beats the best so far, inspector.ts scoreTrip), +1 s per purchase after the first (the
+ *      first is the hub's one-tap Buy and ride down), +3 s per hatch. The first egg is bought as soon as coins reach its
  *      price (the FTUE hint, SPEC §13). Then shop greedily: score every shop item and egg as
  *      (relative earning-rate gain from economy/rate.ts) / cost and buy the best affordable one;
  *      further buys that visit only while their score is at least half the best score of anything
@@ -64,6 +69,11 @@
  *      collection) get a small fixed value. Hatched pets auto-equip or replace the weakest. Never
  *      watches ads (midgame ad time is not counted).
  *   5. Ride back down to the deepest point (economy.rideSeconds).
+ *   Rides up (Roadmap Phase 8, Ride Catch): a ride offering Skip (longer than lift.skipRideMinS)
+ *   holds the catch back for lift.skipOfferS (the policy player never watches ads and waits the
+ *   offer out); the rest of the ride carries catchCount items, caught at POLICY.catchRate (a share
+ *   POLICY.perfectShare of them perfect), paid at schedule.ts expectedCatchValue. A ride up with at
+ *   least one item counts as control from the catch's opening ('rideCatch').
  *
  *  §3.1 mechanics at their expected rates, matching Lane B's DECISIONS: worms (+50% dig speed 5 s),
  *  pots (10 x the expected ore value of the layer), fault lines (0.9 lines/100 cells, 4-8 long, the
@@ -113,6 +123,8 @@ import { isLodeSlot } from '../src/events/schedule';
 import { solveTemple, templeLayout } from '../src/mechanics/temple';
 import { createWorld } from '../src/world/world';
 import { FeverMeter, feverRate } from '../src/fever/meter';
+import { catchCount, expectedCatchValue } from '../src/catch/schedule';
+import { scoreTrip } from '../src/characters/inspector';
 import type { FeverApi } from '../src/core/contracts';
 
 // =====================================================================================
@@ -144,8 +156,11 @@ const WATCH_DEPTHS: readonly number[] = [...new Set([75, 175, 375, 1000, ...BUYA
  * every checked profile. The roadmap aimed at 70%; 60% is the floor that holds together with the
  * SPEC §4 windows and purchase gaps across seeds (DECISIONS "Roadmap Phase 2": longer trips raise
  * control time but stretch the first-hour purchase gaps). Before Phase 2 every profile sat near 44%.
+ * Roadmap Phase 8: 75%, with quicker surface visits and rides up with Ride Catch counting as play.
  */
-const CONTROL_MIN_PCT = 60;
+const CONTROL_MIN_PCT = 75;
+/** Roadmap Phase 8: the mean surface visit (seconds), every checked profile. The roadmap's target is ~8 s. */
+const VISIT_MAX_S = 10;
 
 /**
  * Roadmap Phase 3 "done when": past 375 m, something new (a goal or a set piece, see Sim.moments)
@@ -309,6 +324,9 @@ const POLICY = {
   comfortGain: 0.015,
   /** Column profile (e2e mirror): seconds per surface visit (stamp, sell, buy, ride down clicks). */
   e2eSurfaceS: 4,
+  /** Roadmap Phase 8: share of Ride Catch items caught, and the share of catches that are perfect. */
+  catchRate: 0.75,
+  perfectShare: 0.3,
 };
 
 // =====================================================================================
@@ -604,7 +622,7 @@ class Sim {
     return (this.t < this.boostUntil ? 1 + this.b.mechanics.worm.digSpeedBonus : 1) * (this.slowed ? this.b.mechanics.heat.slowMult : 1) * (this.fever.active ? this.b.fever.powerMult : 1);
   }
 
-  /** Roadmap Phase 7: the Fever meter fills (after the first trip, like the game). */
+  /** Roadmap Phase 7: the Fever meter fills (after fever.unlockTrips trips, like the game). */
   feverOn(): boolean {
     return this.state.stats.trips >= this.b.fever.unlockTrips || this.fever.fired > 0;
   }
@@ -664,13 +682,19 @@ class Sim {
   // ---- time --------------------------------------------------------------------------------
   /** Advance time. mode: 'dig' (heat builds), 'move' (underground, heat drains), 'ride', 'surface'. */
   private ticks = 0;
-  timeBy = { dig: 0, move: 0, ride: 0, surface: 0 };
+  timeBy = { dig: 0, move: 0, ride: 0, rideCatch: 0, surface: 0 };
+  /** Roadmap Phase 8: surface visits, full stamps among them, and Ride Catch items / coins. */
+  visits = 0;
+  fullStamps = 0;
+  bestGrade = -1;
+  catchItems = 0;
+  catchCoins = 0;
   breaksBy: Record<string, number> = {};
   oreBy: Record<string, number> = {};
   rowsFallen = 0;
   blocksDug = 0;
   deadline = Infinity;
-  elapse(dt: number, mode: 'dig' | 'move' | 'ride' | 'surface'): void {
+  elapse(dt: number, mode: 'dig' | 'move' | 'ride' | 'rideCatch' | 'surface'): void {
     if ((++this.ticks & 4095) === 0 && Date.now() > this.deadline) throw new Error('sim watchdog');
     if (!Number.isFinite(dt) || dt < 0) throw new Error('sim: bad dt ' + dt + ' (' + mode + ')');
     this.timeBy[mode] += dt;
@@ -701,8 +725,9 @@ class Sim {
         this.fever.rate = feverRate(this.b, this.pets.strength('digger'));
         this.fever.digging(step);
       }
-      this.player.mode = underground ? (mode === 'dig' ? 'dig' : 'walk') : mode === 'ride' ? 'lift' : 'idle';
-      this.player.atSurface = !underground && mode !== 'ride';
+      const riding = mode === 'ride' || mode === 'rideCatch';
+      this.player.mode = underground ? (mode === 'dig' ? 'dig' : 'walk') : riding ? 'lift' : 'idle';
+      this.player.atSurface = !underground && !riding;
       if (underground) this.pets.update(step);
       const slot = this.slotOf(this.t);
       if (slot !== this.lastSlot) {
@@ -1236,7 +1261,7 @@ class Sim {
       const pet = (this.reseed(this.state.pets.length, 7, 0x53), this.pets.hatch(egg.id));
       if (pet) this.placePet(pet.id);
       if (this.firstEgg === null) this.firstEgg = this.t;
-      this.elapse(POLICY.hatchS, 'surface');
+      this.hatchMoment();
       this.purchaseTimes.push(this.t);
       this.boughtNames.push(`egg:${eggPick}`);
       bought++;
@@ -1274,13 +1299,14 @@ class Sim {
         const pet = (this.reseed(this.state.pets.length, 7, 0x53), this.pets.hatch(egg.id));
         if (pet) this.placePet(pet.id);
         if (this.firstEgg === null) this.firstEgg = this.t;
-        this.elapse(POLICY.hatchS, 'surface');
+        this.hatchMoment();
       } else {
         const tierBefore = s.tool.tier;
         if (!this.eco.buy(bestAff.kind as 'tool' | UpgradeKind)) break;
         if (s.tool.tier > tierBefore) this.moment(`tool ${BALANCE.tools.tiers[s.tool.tier].id}`);
         if (this.firstUpgrade === null) this.firstUpgrade = this.t;
-        this.elapse(POLICY.purchaseS, 'surface');
+        // Roadmap Phase 8: the visit's first purchase is the hub's one-tap Buy and ride down.
+        if (bought > 0) this.elapse(POLICY.purchaseS, 'surface');
       }
       this.purchaseTimes.push(this.t);
       this.boughtNames.push(bestAff.kind === 'egg' ? `egg:${bestAff.egg}` : bestAff.kind);
@@ -1290,9 +1316,51 @@ class Sim {
     for (const egg of s.eggs.slice()) {
       const pet = (this.reseed(this.state.pets.length, 7, 0x53), this.pets.hatch(egg.id));
       if (pet) this.placePet(pet.id);
-      this.elapse(POLICY.hatchS, 'surface');
+      this.hatchMoment();
     }
     return bought;
+  }
+
+  // ---- Roadmap Phase 8: rides up and the grade stamp ------------------------------------------
+  /** Total seconds of surface visits (mean = visitS / visits), and of pet hatches among them. */
+  visitS = 0;
+  hatchS = 0;
+
+  /** A pet hatch watched before skipping (its own moment: the visit's waiting is counted apart). */
+  hatchMoment(): void {
+    this.elapse(POLICY.hatchS, 'surface');
+    this.hatchS += POLICY.hatchS;
+  }
+
+  /** This trip's Hole Grade score, as the Inspector stamps it on arrival (inspector.ts scoreTrip). */
+  tripGrade(): number {
+    const s = this.state;
+    const d = this.depth();
+    const trip = { depthGained: Math.max(0, d - s.trip.startDepth), oreValue: s.trip.oreValue, finds: s.trip.finds, maxDepth: d };
+    const v = scoreTrip(trip, d, this.eco, this.b);
+    return Number.isFinite(v) ? v : 0;
+  }
+
+  /**
+   * A ride up with Ride Catch (see the header): the Skip offer's hold, then the catch's items over
+   * the rest of the ride, paid at the expected value of the policy's catch and perfect rates.
+   */
+  rideUp(rideS: number): void {
+    const b = this.b;
+    const hold = rideS > b.lift.skipRideMinS ? Math.min(b.lift.skipOfferS, rideS) : 0;
+    const left = rideS - hold;
+    const n = catchCount(b, left);
+    if (n <= 0) {
+      this.elapse(rideS, 'ride');
+      return;
+    }
+    if (hold > 0) this.elapse(hold, 'ride');
+    const rate = this.eco.earningRatePerS();
+    this.elapse(left, 'rideCatch');
+    const coins = n * expectedCatchValue(b, rate, POLICY.catchRate, POLICY.perfectShare);
+    this.catchItems += n;
+    this.catchCoins += coins;
+    this.eco.addCoins(coins, 'catch');
   }
 
   // ---- whole run -------------------------------------------------------------------------------
@@ -1328,20 +1396,32 @@ class Sim {
         this.log.push(`ABORTED: ${(err as Error).message} at sim time ${fmt(this.t)}, depth ${this.depth()} m, row ${p.y}`);
         break;
       }
-      // Ride up.
+      // Ride up (Roadmap Phase 8: with Ride Catch).
       s.player.returnY = p.y;
       const rideS = this.eco.rideSeconds(this.depth(), 'up');
-      this.elapse(rideS, 'ride');
+      const gradeScore = this.tripGrade();
+      this.rideUp(rideS);
       // The game counts a trip on arriving at the surface (controller); the overflow unlocks after the first.
       s.stats.trips += 1;
       this.heat = 0;
       this.slowed = false;
       p.y = SURFACE_Y;
       this.trips++;
-      // Surface: walk to the stand + grade stamp + hub.
+      // Surface (Roadmap Phase 8): the ore sells on arrival; the big stamp only on the first trip
+      // and record trips (inspector.ts), the short one otherwise; the hub's one tap.
+      const visitAt = this.t;
       const surfaceS = COLUMN_PROFILES.includes(this.profile) ? POLICY.e2eSurfaceS : this.b.economy.surfaceOverheadS;
-      this.elapse(surfaceS * 0.6, 'surface');
+      const full = this.bestGrade < 0 || gradeScore > this.bestGrade + 1e-9;
+      // The walk from the lift to the sell stand, where the backpack sells itself.
+      this.elapse(surfaceS * 0.2, 'surface');
       const got = this.eco.sellAll();
+      if (full) {
+        this.bestGrade = gradeScore;
+        this.fullStamps++;
+        if (!COLUMN_PROFILES.includes(this.profile)) this.elapse(Math.max(0, this.b.inspector.gradeStampS - this.b.inspector.shortHoldS), 'surface');
+      }
+      // The short stamp's hold and a look at the hub (the one-tap buy is the first purchase).
+      this.elapse(surfaceS * 0.4, 'surface');
       this.lastTripCoins = got;
       if (got > 0) {
         this.sellTimes.push(this.t);
@@ -1350,6 +1430,8 @@ class Sim {
       if (got > 0 && this.firstSell === null) this.firstSell = this.t;
       const n = this.shop();
       this.elapse(surfaceS * 0.4, 'surface');
+      this.visits++;
+      this.visitS += this.t - visitAt;
       if (this.verbose)
         this.log.push(`${fmt(this.t)} trip ${this.trips} depth ${depthOfRow(s.player.returnY)} m sold ${got} bought ${n} coins ${Math.floor(s.coins)} tool ${s.tool.tier}+${s.tool.level} bp ${this.eco.backpackCapacity()} pets ${s.pets.length} lamp ${s.upgrades.lamp} [${this.boughtNames.join(' ')}]`);
       if (this.depthAt.has(1000) && voidUntil === Infinity) voidUntil = this.t + voidMinutes * 60;
@@ -1453,14 +1535,22 @@ export function runSim(opts: SimOptions = {}): SimResult {
     rows.push({ key: `egg.${kind}`, label: `${kind} egg (${formatNumber(e.price)}) earned after unlock`, t, min: 0, max: EGG_AFFORD_MAX_S, pass: t !== null && t <= EGG_AFFORD_MAX_S });
   }
   // Roadmap Phase 2: the share of play time with control (digging, walking, falling) against lift
-  // rides and the surface. Checked for every checked profile; whole run.
+  // rides and the surface. Checked for every checked profile; whole run. Roadmap Phase 8: rides up
+  // with Ride Catch items count as control from the catch's opening.
   {
     const tb = sim.timeBy;
-    const total = tb.dig + tb.move + tb.ride + tb.surface;
-    const share = total > 0 ? (tb.dig + tb.move) / total : 0;
+    const total = tb.dig + tb.move + tb.ride + tb.rideCatch + tb.surface;
+    const share = total > 0 ? (tb.dig + tb.move + tb.rideCatch) / total : 0;
     const pct = Math.round(share * 1000) / 10;
     const floor = CONTROL_MIN_PCT;
     rows.push({ key: 'control', label: 'Control time (share of play)', t: pct, min: floor, max: 100, pass: pct >= floor, valueText: pct.toFixed(1) + '%', targetText: '≥ ' + floor + '%' });
+  }
+  // Roadmap Phase 8: the mean surface visit (arrival to riding down) without the pet hatches (a
+  // hatch is its own moment, watched by choice), every checked profile.
+  {
+    const mean = sim.visits > 0 ? (sim.visitS - sim.hatchS) / sim.visits : 0;
+    const v = Math.round(mean * 10) / 10;
+    rows.push({ key: 'visit', label: 'Mean surface visit (pet hatches aside)', t: v, min: 0, max: VISIT_MAX_S, pass: v <= VISIT_MAX_S, valueText: v.toFixed(1) + ' s', targetText: '≤ ' + VISIT_MAX_S + ' s' });
   }
   // Roadmap Phase 3: the longest stretch past 375 m without a new goal or set piece.
   const cadence = cadenceOf(sim);
@@ -1548,7 +1638,10 @@ export function runSim(opts: SimOptions = {}): SimResult {
       `coins ${Math.floor(s.coins)}, earned ${Math.floor(s.totalEarned)}`,
   );
   const tb = sim.timeBy;
-  lines.push(`Time budget: digging ${fmt(tb.dig)} · walking/falling ${fmt(tb.move)} · lift rides ${fmt(tb.ride)} · surface ${fmt(tb.surface)} · ${sim.blocksDug} blocks dug by the player`);
+  lines.push(`Time budget: digging ${fmt(tb.dig)} · walking/falling ${fmt(tb.move)} · lift rides ${fmt(tb.ride)} · rides with Ride Catch ${fmt(tb.rideCatch)} · surface ${fmt(tb.surface)} · ${sim.blocksDug} blocks dug by the player`);
+  lines.push(
+    `Surface visits: ${sim.visits} (mean ${(sim.visits > 0 ? sim.visitS / sim.visits : 0).toFixed(1)} s, ${(sim.visits > 0 ? (sim.visitS - sim.hatchS) / sim.visits : 0).toFixed(1)} s without the ${Math.round(sim.hatchS / POLICY.hatchS)} pet hatches; ${sim.fullStamps} big stamps) · Ride Catch: ${sim.catchItems} items, ${formatNumber(Math.floor(sim.catchCoins))} coins (${s.totalEarned > 0 ? ((100 * sim.catchCoins) / s.totalEarned).toFixed(1) : '0.0'}% of earnings)`,
+  );
   lines.push(
     'Layer mechanic met (meetings, mean s, longest gap): ' +
       met
@@ -1696,13 +1789,26 @@ const KNOBS: readonly Knob[] = [
   // Roadmap Phase 7: how hard the layer mechanics gather on the lane (the "mechanic met" check).
   { path: 'path.every.3', min: 12, max: 30, int: true },
   { path: 'path.every.1', min: 10, max: 24, int: true },
-  { path: 'path.faultMult', min: 1.3, max: 2.4 },
+  { path: 'path.faultMult', min: 1.3, max: 3 },
   { path: 'path.lane.0', min: 1, max: 1.5 },
+  // Roadmap Phase 8: quicker surface visits leave more of every minute for digging, so the depth
+  // windows lean on how hard the rock is (the greedy player is limited by dig time, Phase 7), and
+  // on how soon Dig Fever starts filling in the opening (the first egg's window).
+  { path: 'layers.2.hp', min: 10, max: 16 },
+  { path: 'layers.3.hp', min: 26, max: 42 },
+  { path: 'layers.4.hp', min: 62, max: 100 },
+  { path: 'layers.5.hp', min: 150, max: 230 },
+  { path: 'fever.unlockTrips', min: 1, max: 3, int: true },
 ];
 
 // Roadmap Phase 2: six seeds, so the tuner looks for a balance that holds across seeds, not one.
 const TUNE_SEEDS = [20261129, 777, 4242, 1, 5, 12];
-/** Loss over every checked profile: the canonical seed in full, two more seeds at half weight. */
+/**
+ * Roadmap Phase 8: `--tune-canonical` scores the canonical seed only (what `npm run sim` and the
+ * tests run): a quick polish after a full tune, to bring its last rows into their windows.
+ */
+let tuneCanonicalOnly = false;
+/** Loss over every checked profile: the canonical seed in full, the other seeds at half weight. */
 function tuneLoss(): { L: number; res: SimResult[] } {
   const res: SimResult[] = [];
   let L = 0;
@@ -1710,7 +1816,7 @@ function tuneLoss(): { L: number; res: SimResult[] } {
     const r = runSim({ seed: TUNE_SEEDS[0], maxHours: 5.6, voidMinutes: 10, profile });
     res.push(r);
     L += simLoss(r);
-    for (let i = 1; i < TUNE_SEEDS.length; i++) L += 0.5 * simLoss(runSim({ seed: TUNE_SEEDS[i], maxHours: 5.6, voidMinutes: 10, profile }));
+    if (!tuneCanonicalOnly) for (let i = 1; i < TUNE_SEEDS.length; i++) L += 0.5 * simLoss(runSim({ seed: TUNE_SEEDS[i], maxHours: 5.6, voidMinutes: 10, profile }));
   }
   return { L, res };
 }
@@ -1748,13 +1854,20 @@ export function simLoss(res: SimResult): number {
   }
   if (res.secPerBlock > 2.6) L += 4 * (res.secPerBlock - 2.6) ** 2;
   if (res.petBreakShare > 0.35) L += 40 * (res.petBreakShare - 0.35) ** 2;
+  // Roadmap Phase 8: the guard rails tests/c-sim.test.ts asserts count as failed checks.
+  if (res.secPerBlock >= 3.4) L += 40;
+  if (res.petBreakShare >= 0.4) L += 40;
   return L;
 }
 
 function tune(iterations: number, seed: number): void {
   const rng = new Rng(seed);
-  const cur = KNOBS.map((k) => getPath(k.path));
-  const apply = (vals: number[]) => KNOBS.forEach((k, i) => setPath(k.path, k.int ? Math.round(vals[i]) : vals[i]));
+  // Roadmap Phase 8: every value is scored as printed (three significant digits), because the sim is
+  // chaotic enough that the rounding alone can move a milestone by minutes.
+  const q = (k: Knob, v: number): number => (k.int ? Math.round(v) : Number(v.toPrecision(3)));
+  const cur = KNOBS.map((k) => q(k, getPath(k.path)));
+  const apply = (vals: number[]) => KNOBS.forEach((k, i) => setPath(k.path, q(k, vals[i])));
+  const overrides = (vals: readonly number[]) => KNOBS.map((k, i) => `--set ${k.path}=${q(k, vals[i])}`).join(' ');
   apply(cur);
   let best = cur.slice();
   let { L: bestL, res: bestRes } = tuneLoss();
@@ -1774,6 +1887,7 @@ function tune(iterations: number, seed: number): void {
       const step = (rng.next() * 2 - 1) * span * (0.05 + 0.2 * rng.next());
       cand[i] = Math.min(k.max, Math.max(k.min, cand[i] * Math.exp(step)));
     }
+    for (let j = 0; j < cand.length; j++) cand[j] = q(KNOBS[j], cand[j]);
     apply(cand);
     const { L, res } = tuneLoss();
     if (L < bestL) {
@@ -1786,10 +1900,12 @@ function tune(iterations: number, seed: number): void {
             .map((x) => `[${x.profile}] ` + x.rows.filter((r) => !r.pass || r.key.startsWith('d') || r.key.startsWith('first')).map((r) => `${r.key}=${fmt(r.t)}${r.pass ? '' : '!'}`).join(' ') + ` s/blk ${x.secPerBlock.toFixed(2)} pet ${(x.petBreakShare * 100).toFixed(0)}%`)
             .join(' '),
       );
+      // The best so far, so a climb stopped early still leaves its result.
+      console.log('  now: ' + overrides(best));
     }
   }
   apply(best);
-  console.log('\nbest overrides:\n' + KNOBS.map((k, i) => `--set ${k.path}=${k.int ? Math.round(best[i]) : Number(best[i].toPrecision(3))}`).join(' '));
+  console.log('\nbest overrides:\n' + overrides(best));
   console.log('\n' + bestRes.map((x) => x.report).join('\n\n'));
 }
 
@@ -1812,7 +1928,10 @@ export async function main(argv: readonly string[] = []): Promise<{ ok: boolean 
   const t0 = Date.now();
   const ti = argv.indexOf('--tune');
   if (ti >= 0) {
-    tune(Number(argv[ti + 1]) || 100, 7);
+    // --tune-seed n: another walk through the same knobs (run several at once from one start).
+    const tsi = argv.indexOf('--tune-seed');
+    tuneCanonicalOnly = argv.includes('--tune-canonical');
+    tune(Number(argv[ti + 1]) || 100, tsi >= 0 ? Number(argv[tsi + 1]) || 7 : 7);
     return { ok: true };
   }
   const hi = argv.indexOf('--hours');

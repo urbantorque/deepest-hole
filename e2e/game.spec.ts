@@ -4,6 +4,7 @@
  * exercised in the CrazyGames QA tool). Debug hooks: window.__dh (environment !== 'crazygames').
  */
 import { expect, test, type Page } from '@playwright/test';
+import { setWallClock } from './wallClock';
 
 type Dh = {
   ctx: any;
@@ -76,7 +77,7 @@ test.describe('Deepest Hole e2e', () => {
     await page.screenshot({ path: `${SHOTS}/boot.png` });
   });
 
-  test('FTUE: dig 20 s, ride up, grade, sell, buy Pickaxe, reload restores', async ({ page }) => {
+  test('FTUE: dig 20 s, ride up, sold on arrival, grade, buy Pickaxe, reload restores', async ({ page }) => {
     const errors = await boot(page);
     let bubbleSeen = false;
     // QA R3-01: a new player tries the walk keys first. Tap D on the fresh lawn (~400 ms), then hold
@@ -132,13 +133,15 @@ test.describe('Deepest Hole e2e', () => {
     await page.keyboard.press('KeyE');
     await expect(page.getByTestId('grade-stamp')).toBeVisible({ timeout: 45_000 });
     await page.screenshot({ path: `${SHOTS}/grade-stamp.png` });
+    // Roadmap Phase 8: the ore sold itself on arrival; the hub's one tap is Buy and ride down.
+    const sold = await state(page);
+    console.log(`coins after the arrival sale: ${sold.coins}`);
+    expect(sold.backpack.count).toBe(0);
+    expect(sold.coins).toBeGreaterThan(0);
     await waitSurfaceHub(page);
     await page.screenshot({ path: `${SHOTS}/hub.png` });
-    await page.getByTestId('sell-all').click();
-    await page.waitForTimeout(400);
-    const coins = (await state(page)).coins;
-    console.log(`coins after first sell: ${coins}`);
-    expect(coins).toBeGreaterThan(0);
+    await expect(page.getByTestId('sell-all')).toBeHidden();
+    await expect(page.getByTestId('buy-ride')).toBeVisible();
     await page.getByTestId('shop-tab-tools').click();
     await page.getByTestId('shop-buy-tool').click();
     await page.waitForTimeout(300);
@@ -216,7 +219,7 @@ test.describe('Deepest Hole e2e', () => {
       }
       if (s.hub) {
         await page.keyboard.up('Space');
-        await page.getByTestId('sell-all').click().catch(() => {});
+        // Roadmap Phase 8: the ore sold itself on arrival.
         // Buy whatever the shop offers first (tool, then the cheapest upgrade), like a new player would.
         const bought = await page.evaluate(() => {
           const c = window.__dh.ctx;
@@ -265,7 +268,7 @@ test.describe('Deepest Hole e2e', () => {
 
   test('offline 3 h: return card shows capped offline earnings', async ({ page }) => {
     const t0 = new Date('2026-06-01T10:00:00Z').getTime();
-    await page.clock.install({ time: t0 });
+    await setWallClock(page, t0);
     await boot(page);
     // Equip a pet so there is something to earn offline.
     await page.evaluate(() => {
@@ -281,7 +284,7 @@ test.describe('Deepest Hole e2e', () => {
     expect(expected).toBeGreaterThan(0);
     // Close the game (pagehide saves lastSeen), come back 3 h later.
     await page.goto('about:blank');
-    await page.clock.setSystemTime(t0 + 3 * 3600 * 1000 + 60_000);
+    await setWallClock(page, t0 + 3 * 3600 * 1000 + 60_000);
     await page.goto('/');
     await page.waitForFunction(() => !!window.__dh && !!window.__dh.ctx, null, { timeout: 30_000 });
     const card = page.getByTestId('return-card');
@@ -452,7 +455,7 @@ test.describe('Deepest Hole e2e', () => {
     const context = await browser.newContext({ viewport: { width: 800, height: 450 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
     const page = await context.newPage();
     const t0 = new Date('2026-06-01T10:00:00Z').getTime();
-    await page.clock.install({ time: t0 });
+    await setWallClock(page, t0);
     const errors = await boot(page);
     /** Visible text in the UI layer rendered below minPx CSS pixels (SPEC §15: nothing below about 12 px at 800x450). */
     const tinyText = (minPx: number) =>
@@ -494,7 +497,7 @@ test.describe('Deepest Hole e2e', () => {
       c.save.save('e2e', true);
     });
     await page.goto('about:blank');
-    await page.clock.setSystemTime(t0 + 3 * 3600 * 1000 + 60_000);
+    await setWallClock(page, t0 + 3 * 3600 * 1000 + 60_000);
     await page.goto('/');
     await page.waitForFunction(() => !!window.__dh && !!window.__dh.ctx, null, { timeout: 30_000 });
     await expect(page.getByTestId('return-card')).toBeVisible({ timeout: 15_000 });
@@ -614,7 +617,7 @@ test.describe('Deepest Hole e2e', () => {
   test('Dig Fever: F fires it, the big button fires it, the score jumps to Peak, the meter survives a reload', async ({ page }) => {
     const errors = await boot(page);
     await page.evaluate(() => {
-      window.__dh.ctx.state.stats.trips = 1; // the meter unlocks after the first trip
+      window.__dh.ctx.state.stats.trips = window.__dh.ctx.balance.fever.unlockTrips; // the meter unlocks after unlockTrips trips
       window.__dh.setDepth(40);
     });
     await page.waitForTimeout(500);
@@ -672,7 +675,7 @@ test.describe('Deepest Hole e2e', () => {
   test('perf probe: 4x CPU throttle, 10 s of Dig Fever in Basalt (3-wide tunnel, gas, sparkles)', async ({ page, context }) => {
     await boot(page);
     await page.evaluate(() => {
-      window.__dh.ctx.state.stats.trips = 1;
+      window.__dh.ctx.state.stats.trips = window.__dh.ctx.balance.fever.unlockTrips;
       window.__dh.setDepth(200);
       window.__dh.grant(5_000_000);
     });
@@ -703,6 +706,157 @@ test.describe('Deepest Hole e2e', () => {
     );
     test.info().annotations.push({ type: 'perf-fever', description: JSON.stringify(r) });
     expect(fv.fired).toBeGreaterThanOrEqual(2);
+    expect.soft(r.avgUpdate).toBeLessThan(8);
+    expect.soft(r.avgGameJs ?? 0).toBeLessThan(8);
+  });
+
+  // ---- Roadmap Phase 8: less waiting, more playing ----
+
+  test('Phase 8: the ore sells on arrival; a later, plainer trip gets the short stamp in the corner; Buy and ride down', async ({ page }) => {
+    const errors = await boot(page);
+    // First trip: 12 m with a full backpack. Sold on arrival, the first stamp ever is the big one.
+    await page.evaluate(() => {
+      window.__dh.setDepth(12);
+      window.__dh.fillBackpack();
+      type S = { __sales: number[]; __stamps: { full?: boolean; record?: boolean }[] };
+      const w = window as unknown as S;
+      w.__sales = [];
+      w.__stamps = [];
+      window.__dh.ctx.bus.on('sell', (p: { amount: number }) => w.__sales.push(p.amount));
+      window.__dh.ctx.bus.on('grade:stamped', (p: { full?: boolean; record?: boolean }) => w.__stamps.push({ full: p.full, record: p.record }));
+    });
+    await page.waitForTimeout(400);
+    await page.keyboard.press('KeyE');
+    await expect(page.getByTestId('grade-stamp')).toBeVisible({ timeout: 30_000 });
+    const s1 = await state(page);
+    expect(s1.backpack.count).toBe(0);
+    expect(s1.coins).toBeGreaterThan(0);
+    await waitSurfaceHub(page);
+    await expect(page.getByTestId('sell-all')).toBeHidden();
+    const buy = page.getByTestId('buy-ride');
+    await expect(buy).toBeVisible();
+    await page.screenshot({ path: `${SHOTS}/p8-hub-buy-ride.png` });
+
+    // Second trip: no new depth, a backpack of the same ore. Not a record: the short stamp.
+    await page.getByTestId('ride-down').click();
+    await page.waitForFunction(() => !window.__dh.ctx.player.atSurface && window.__dh.ctx.player.lift.state === 'none', null, { timeout: 20_000 });
+    await page.evaluate(() => window.__dh.fillBackpack());
+    const t0 = Date.now();
+    await page.keyboard.press('KeyE');
+    await expect(page.getByTestId('grade-chip')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('grade-stamp')).toBeHidden();
+    await expect(page.getByTestId('hub')).toBeVisible({ timeout: 5_000 });
+    await page.screenshot({ path: `${SHOTS}/p8-short-stamp.png` });
+    const r = await page.evaluate(() => {
+      const w = window as unknown as { __sales: number[]; __stamps: { full?: boolean }[] };
+      return { __sales: w.__sales, __stamps: w.__stamps };
+    });
+    console.log(`arrival sales ${JSON.stringify(r.__sales)}, stamps ${JSON.stringify(r.__stamps)}, ride + visit to hub ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    expect(r.__sales.length).toBe(2);
+    expect(r.__stamps.map((s) => s.full)).toEqual([true, false]);
+    // The chip goes on its own; the hub stays.
+    await expect(page.getByTestId('grade-chip')).toBeHidden({ timeout: 6_000 });
+    await expect(page.getByTestId('hub')).toBeVisible();
+
+    // One tap: buy the Best buy (when one is affordable) and ride down.
+    await page.evaluate(() => window.__dh.grant(5_000));
+    await expect(buy).toBeEnabled({ timeout: 3_000 });
+    const coinsBefore = (await state(page)).coins;
+    await buy.click();
+    await page.waitForFunction(() => window.__dh.ctx.player.lift.state === 'down' || !window.__dh.ctx.player.atSurface, null, { timeout: 10_000 });
+    expect((await state(page)).coins).toBeLessThan(coinsBefore);
+    await expect(page.getByTestId('hub')).toBeHidden();
+    expect(errors, errors.join('\n')).toEqual([]);
+  });
+
+  test('Phase 8: Ride Catch: an item drifts past the cage on a ride up, Space at the crossing catches it', async ({ page }) => {
+    const errors = await boot(page);
+    await page.evaluate(() => {
+      window.__dh.setDepth(25); // a 5 s ride: two items, no Skip offer (rides over 6 s)
+      type C = { __caught: { perfect: boolean; value: number }[]; __spawned: number; __coinsBefore: number };
+      const w = window as unknown as C;
+      w.__caught = [];
+      w.__spawned = 0;
+      const ctx = window.__dh.ctx;
+      ctx.bus.on('catch:spawn', () => w.__spawned++);
+      ctx.bus.on('catch:caught', (p: { perfect: boolean; value: number }) => w.__caught.push({ perfect: p.perfect, value: p.value }));
+      // Press Space (a real keydown on window, through the game's input) as the first item crosses:
+      // the page's own frame loop times it (a round trip from the test would add its latency).
+      const loop = (): void => {
+        const rc = ctx.rideCatch;
+        const it = rc && rc.items[0];
+        if (it && it.on && it.state === 0 && ctx.clock.gameS >= it.crossAt - 0.02) {
+          window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ' }));
+          window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', key: ' ' }));
+          return;
+        }
+        requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+    });
+    await page.waitForTimeout(400);
+    const coins0 = (await state(page)).coins;
+    await page.keyboard.press('KeyE');
+    await page.waitForFunction(() => (window as unknown as { __spawned: number }).__spawned > 0, null, { timeout: 10_000 });
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: `${SHOTS}/p8-ride-catch.png` });
+    await page.waitForFunction(() => (window as unknown as { __caught: unknown[] }).__caught.length > 0, null, { timeout: 10_000 });
+    const caught = await page.evaluate(() => (window as unknown as { __caught: { perfect: boolean; value: number }[] }).__caught);
+    console.log(`caught ${JSON.stringify(caught)}`);
+    expect(caught[0].value).toBeGreaterThan(0);
+    const s = await state(page);
+    expect(s.stats.catches).toBeGreaterThanOrEqual(1);
+    expect(s.coins).toBeGreaterThanOrEqual(coins0 + caught[0].value);
+    expect(errors, errors.join('\n')).toEqual([]);
+  });
+
+  test('perf probe: 4x CPU throttle, rides up with Ride Catch (items, catch bursts, a pacing crew)', async ({ page, context }) => {
+    await boot(page);
+    await page.evaluate(() => {
+      window.__dh.ctx.state.stats.trips = 3;
+      window.__dh.grant(50_000);
+    });
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+    await page.evaluate(() => {
+      window.__dh.perfStart();
+      const ctx = window.__dh.ctx;
+      (window as unknown as { __n: number }).__n = 0;
+      ctx.bus.on('catch:caught', () => (window as unknown as { __n: number }).__n++);
+      // Catch every item at its crossing (the page's frame loop, as in the catch test).
+      const loop = (): void => {
+        const rc = ctx.rideCatch;
+        if (rc) for (const it of rc.items)
+          if (it.on && it.state === 0 && ctx.clock.gameS >= it.crossAt - 0.02) {
+            window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ' }));
+            window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', key: ' ' }));
+            break;
+          }
+        requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+    });
+    for (let i = 0; i < 2; i++) {
+      await page.evaluate(() => window.__dh.setDepth(28));
+      await page.waitForTimeout(600);
+      await page.evaluate(() => window.__dh.ctx.player.callLift());
+      await page.waitForFunction(() => window.__dh.ctx.player.atSurface && window.__dh.ctx.player.lift.state === 'none', null, { timeout: 30_000 });
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(400);
+    }
+    const r = await page.evaluate(() => window.__dh.perfStop());
+    const worst = await page.evaluate(() => window.__dh.perfWorst(3));
+    const n = await page.evaluate(() => (window as unknown as { __n: number }).__n);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    const f = (v: number | undefined) => (typeof v === 'number' ? v.toFixed(2) : 'n/a');
+    console.log(
+      `PERF CATCH (4x throttle): catches ${n}; frames ${r.frames}; sim update avg ${f(r.avgUpdate)} ms p95 ${f(r.p95Update)} ms max ${f(r.maxUpdate)} ms; ` +
+        `game JS avg ${f(r.avgGameJs)} ms p95 ${f(r.p95GameJs)} ms max ${f(r.maxGameJs)} ms; three.js draw avg ${f(r.avgDraw)} ms p95 ${f(r.p95Draw)} ms; ` +
+        `particles p95/max ${f(r.p95RenderParticles)}/${f(r.maxRenderParticles)}; ui hud p95/max ${f(r.p95UiHud)}/${f(r.maxUiHud)}; frames over 16 ms ${r.over16Total}`,
+    );
+    console.log(`PERF CATCH worst frames: ${JSON.stringify(worst)}`);
+    test.info().annotations.push({ type: 'perf-catch', description: JSON.stringify(r) });
+    expect(n).toBeGreaterThanOrEqual(2);
     expect.soft(r.avgUpdate).toBeLessThan(8);
     expect.soft(r.avgGameJs ?? 0).toBeLessThan(8);
   });

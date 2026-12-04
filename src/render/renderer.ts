@@ -43,6 +43,7 @@ import { Particles, type AmbientKind } from './particles';
 import { Surface } from './surface';
 import { createVoidDebug, type VoidDebugApi, type VoidDebugTarget } from './voiddebug';
 import { BEACON_QUADS, CellFx, LodeBeacon, VoidDebris } from './voidfx';
+import { CATCH_CHUNKS, CATCH_QUADS, CatchFx } from './catchfx';
 import { Showcase } from './showcase'; // [P4-H setup] the hatch stage and the model portraits
 
 const EMPTY: readonly never[] = [];
@@ -216,8 +217,10 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
   // finds draw in contents.group on the gems' material). `jobs` is created below; this runs later.
   contents.finds.idle = (job: () => void): void => jobs.add(job);
   const lodeBeacon = new LodeBeacon(VA.lode.pulseS, VA.lode.urgentPulseS, VA.lode.sparkleS);
-  const particles = new Particles(B.perf.maxParticles, voidDebris.rocks, voidDebris.motes + BEACON_QUADS);
-  particles.extras = [voidDebris, lodeBeacon];
+  // Roadmap Phase 8: Ride Catch items draw in the same reserved capacity.
+  const catchFx = new CatchFx();
+  const particles = new Particles(B.perf.maxParticles, voidDebris.rocks + CATCH_CHUNKS, voidDebris.motes + BEACON_QUADS + CATCH_QUADS);
+  particles.extras = [voidDebris, lodeBeacon, catchFx];
   scene.add(particles.mesh, particles.glow);
   // Debris floors: one closure for the session (no per-frame allocation).
   particles.setSolid((x: number, y: number) => ctx.world.isSolid(x, y));
@@ -335,6 +338,7 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     voidDebris.enabled = !on;
     lodeBeacon.calm = on;
     cellFx.calm = on;
+    catchFx.calm = on;
   }
 
   /** Temple chime lighting: notes < `step` lit, every note once state.templeSolved. */
@@ -585,6 +589,19 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
   });
   bus.on('fault:chain', () => rig.shake(0.1, 0.3));
   bus.on('pot:burst', (p) => particles.coins(p.x + 0.5, -(p.y + 0.5), 14));
+  // Roadmap Phase 8: a caught item bursts at the cage (a ring and sparkles; a perfect catch a
+  // bigger, brighter ring and a few coins).
+  bus.on('catch:caught', (p) => {
+    if (capture) return;
+    const wy = lift.y + 0.55;
+    const col = p.kind === 1 ? 0xffc83a : 0xfff2b0;
+    particles.ring(lift.x, wy, p.perfect ? 0xffffff : col, p.perfect ? 1.7 : 1.15, p.perfect ? 0.55 : 0.4);
+    particles.sparkle(lift.x, wy, col, p.perfect ? 12 : 6);
+    if (p.perfect) particles.coins(lift.x, wy, 6);
+  });
+  bus.on('catch:whiff', () => {
+    if (!capture) particles.burst(lift.x, lift.y + 0.55, 0xbfb6a8, 3, 0.5);
+  });
   bus.on('worm:boost', (p) => particles.sparkle(p.x + 0.5, -(p.y + 0.5), 0x7dff5a, 10));
   bus.on('ore:collected', (p) => {
     if (capture) return;
@@ -939,6 +956,7 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     // written into the particle meshes by particles.update (extras).
     voidDebris.update(fxDt, v, lamp.x, lamp.y, lamp.radius, !capture && centerRow >= voidSkyRow - DEBRIS_FROM_ROWS_ABOVE_FLOOR);
     lodeBeacon.update(dt, ctx.clock.now(), v, capture ? null : particles);
+    catchFx.update(fxDt, ctx.clock.gameS, ctx.rideCatch ?? null, lift.x, lift.y, lift.z);
     particles.update(fxDt);
     timings.particlesMs = now() - p0;
 
@@ -1125,6 +1143,7 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
       rig.snap();
       // Roadmap Phase 3: no floating debris or geode beacon in the hero shot either (at once, no fade).
       lodeBeacon.hidden = on;
+      catchFx.hidden = on; // Roadmap Phase 8
       if (on) {
         // No juice in the hero shot: empty pools, no cracks, kick or hold.
         particles.clear();

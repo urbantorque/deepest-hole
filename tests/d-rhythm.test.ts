@@ -434,6 +434,17 @@ describe('Lane U2: ride timing (Phase 2: up capped at maxRideS, down faster and 
     expect(isShown(skipBtn(h))).toBe(false);
   });
 
+  it('Roadmap Phase 8: Skip shows for the first skipOfferS of a ride up only, then Ride Catch has the rest', () => {
+    const h = harness({ adsVisible: true });
+    const D = L.maxRideS;
+    setLift(h, { state: 'up', t: (L.skipOfferS - 0.5) / D, durationS: D, cageY: 0, remainingS: D - (L.skipOfferS - 0.5) });
+    h.frames(0.2);
+    expect(isShown(skipBtn(h))).toBe(true);
+    setLift(h, { state: 'up', t: (L.skipOfferS + 0.2) / D, durationS: D, cageY: 0, remainingS: D - (L.skipOfferS + 0.2) });
+    h.frames(0.2);
+    expect(isShown(skipBtn(h))).toBe(false);
+  });
+
   it("the hub's Ride down keeps no SDK hold: a ride down is estimated with the 'down' timing", () => {
     const h = harness({ adsVisible: true });
     const held = new Set<string>();

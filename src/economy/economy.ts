@@ -9,6 +9,7 @@
  *  - 'ore:pulled' (Void drift, Magnet pets) -> collectOre.
  *  - 'offline:collected' -> adds the (already doubled) coins once, source 'offline'.
  *  - 'reward:granted' {oreBoost} -> startOreBoost() (idempotent, so UI may also call it).
+ *  - 'surface:arrived' (Roadmap Phase 8) -> sellAll(): ore sells on arrival at the sell stand.
  * Emits: ore:collected, ore:lost, backpack:full, coins:changed, sell, purchase, oreBoost:changed,
  *  egg:found, happytime{mythic}.
  * Roadmap Phase 3 (lane G) Field twists, read through twistFx(state) (src/content/twists.ts):
@@ -360,6 +361,12 @@ export function createEconomy(ctx: Ctx): EconomyApi {
 
   ctx.bus.on('reward:granted', (p) => {
     if (p.placement === 'oreBoost') api.startOreBoost();
+  });
+
+  // Roadmap Phase 8: ore sells on its own when the miner reaches the sell stand after a ride up
+  // ('sell' as before: the UI plays the coin shower from the stand, the Inspector his first-sell line).
+  ctx.bus.on('surface:arrived', () => {
+    if (ctx.state.backpack.count > 0) api.sellAll();
   });
 
   return api;

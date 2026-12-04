@@ -620,6 +620,21 @@ function installDebugHooks(ctx: Ctx, loop: FixedLoop, probe: PerfProbe, requestS
       ctx.fever.debugSet(1);
       return ctx.fever.fire();
     },
+    /**
+     * Roadmap Phase 8: Ride Catch's state: open on this ride, the items (copies, game seconds), the
+     * game second now, and the catches so far (stats).
+     */
+    rideCatch() {
+      const rc = ctx.rideCatch;
+      return {
+        active: rc.active(),
+        nowS: ctx.clock.gameS,
+        items: rc.items.filter((it) => it.on).map((it) => ({ ...it })),
+        catches: ctx.state.stats.catches,
+        perfect: ctx.state.stats.catchesPerfect,
+        bestGrade: ctx.state.bestGradeScore,
+      };
+    },
 
     // ---- Roadmap Phase 3 debug hooks: each lane adds below its own marker (Edit only) ----
     // [P3-O debug]

@@ -33,7 +33,7 @@ export const BALANCE = {
      * §13; earlier band ore made it swing 3:18-13:10 across sim seeds).
      * Crystal's spawn-column window is 3 (was 4) for the pure hold-Space player's gap (QA R2-17).
      */
-    spawnVein: { everyByLayer: [3, 2, 3, 4, 3, 2, 4], bandCols: 2, sideFromRow: 30, sideEveryByLayer: [0, 4, 3, 4, 3, 2, 4] },
+    spawnVein: { everyByLayer: [3, 2, 3, 4, 3, 3, 6], bandCols: 2, sideFromRow: 30, sideEveryByLayer: [0, 4, 3, 4, 3, 2, 4] },
   },
 
   /** SPEC §3 table. startDepth in metres (= row index of the first row of the layer). */
@@ -41,13 +41,14 @@ export const BALANCE = {
     // minTool (Roadmap Phase 2): the tool tier (index into tools.tiers) this rock needs; below it,
     // breaking a block takes dig.underToolHpMult times longer (economy.gateMult). 0 = no gate.
     // Roadmap Phase 7: hp from Stone down about x1.5 (was 8 / 20 / 50 / 120 / 300), so Dig Fever's
-    // burst does not pull every milestone early (DECISIONS.md, Roadmap Phase 7).
+    // burst does not pull every milestone early (DECISIONS.md, Roadmap Phase 7). Roadmap Phase 8: Stone
+    // to Magma retuned by the sim with the shorter surface visits (12.4 / 31.2 / 79.9 / 177).
     { id: 'topsoil', startDepth: 0, hp: 1, valueMult: 1, minTool: 0 },
     { id: 'clay', startDepth: 25, hp: 3, valueMult: 3, minTool: 0 },
-    { id: 'stone', startDepth: 75, hp: 12, valueMult: 10, minTool: 0 },
-    { id: 'basalt', startDepth: 175, hp: 31, valueMult: 30, minTool: 3 },
-    { id: 'crystal', startDepth: 375, hp: 75, valueMult: 100, minTool: 0 },
-    { id: 'magma', startDepth: 675, hp: 175, valueMult: 300, minTool: 5 },
+    { id: 'stone', startDepth: 75, hp: 12.4, valueMult: 10, minTool: 0 },
+    { id: 'basalt', startDepth: 175, hp: 31.2, valueMult: 30, minTool: 3 },
+    { id: 'crystal', startDepth: 375, hp: 79.9, valueMult: 100, minTool: 0 },
+    { id: 'magma', startDepth: 675, hp: 177, valueMult: 300, minTool: 5 },
     { id: 'void', startDepth: 1000, hp: 442, valueMult: 1000, minTool: 6 },
   ],
   /** Void HP grows +10% per 50 m below its start (SPEC §3). */
@@ -100,7 +101,7 @@ export const BALANCE = {
     /** 'block:hit' cadence while holding dig on one block (crack stages + dig-hit sfx). */
     hitIntervalS: 0.15,
     /** Roadmap Phase 2 tool gate: a block of a layer whose minTool is above your tool tier takes this many times longer. */
-    underToolHpMult: 1.43,
+    underToolHpMult: 1.4,
   },
 
   movement: {
@@ -116,33 +117,36 @@ export const BALANCE = {
     tiers: [
       { id: 'shovel', power: 1, cost: 0 },
       { id: 'pickaxe', power: 3, cost: 6 },
-      { id: 'ironDrill', power: 8, cost: 4_260 },
+      { id: 'ironDrill', power: 8, cost: 5_080 },
       { id: 'steelDrill', power: 20, cost: 43_700 },
-      { id: 'diamondDrill', power: 50, cost: 920_000 },
-      { id: 'plasmaDrill', power: 130, cost: 6_000_000 },
-      { id: 'laser', power: 350, cost: 34_500_000 },
-      { id: 'voidLaser', power: 900, cost: 250_000_000 },
+      { id: 'diamondDrill', power: 50, cost: 782_000 },
+      { id: 'plasmaDrill', power: 130, cost: 2_460_000 },
+      { id: 'laser', power: 350, cost: 224_000_000 },
+      { id: 'voidLaser', power: 900, cost: 404_000_000 },
     ],
+    // Roadmap Phase 8: retuned by the sim with the shorter surface visits. The Laser is about an
+    // hour of Void earnings (Phase 4 aimed at ~15 min): at 120M or less the greedy player buys it
+    // before 1000 m and meets Gerald before SPEC §4's 3 h (DECISIONS.md, Roadmap Phase 8).
     levelsPerTier: 5,
     /** Additive: level L gives power x (1 + levelPowerBonus x L). */
     levelPowerBonus: 0.15,
     /** The starter Shovel has no levels: the first tool purchase is always the Pickaxe (SPEC §13). */
     starterLevels: 0,
     /** Level-up cost within a tier = levelBaseFrac * nextTierCost(or tier cost * lastTierNextCostMult) * growth^level. */
-    levelBaseFrac: 0.055,
+    levelBaseFrac: 0.0477,
     lastTierNextCostMult: 6,
     costGrowth: 1.55,
   },
 
   /** SPEC §4 upgrades. cost(level) = base * growth^level. value(level) per kind below. */
   upgrades: {
-    backpack: { base: 150, growth: 3.2, max: 30, start: 10, earlyStep: 5, earlyLevels: 1, lateStepFrac: 0.08 },
-    liftSpeed: { base: 63.3, growth: 2.3, max: 25, start: 5, step: 1 },
-    lamp: { base: 40, growth: 1.74, max: 7, start: 3, step: 1, cap: 10 },
+    backpack: { base: 150, growth: 3.2, max: 30, start: 10, earlyStep: 5, earlyLevels: 1, lateStepFrac: 0.0755 },
+    liftSpeed: { base: 85, growth: 2.3, max: 25, start: 5, step: 1 },
+    lamp: { base: 40, growth: 1.63, max: 7, start: 3, step: 1, cap: 10 },
     /** Luck = chance (0..1) that a collected ore is bumped one rarity tier (DECISIONS: Lane C). */
-    luck: { base: 150, growth: 1.35, max: 40, step: 0.0075 },
-    supports: { base: 90, growth: 1.41, max: 40, step: 0.015, cap: 0.6 },
-    cooling: { base: 200_000, growth: 1.6, max: 15, step: 0.06, cap: 0.85, unlockDepth: 600 },
+    luck: { base: 150, growth: 1.2, max: 40, step: 0.0075 },
+    supports: { base: 66.6, growth: 1.41, max: 40, step: 0.015, cap: 0.6 },
+    cooling: { base: 54_400, growth: 1.6, max: 15, step: 0.06, cap: 0.85, unlockDepth: 600 },
     nightShift: { base: 5_000, growth: 12, max: 2, capsHours: [2, 4, 8] },
     petSlots: { base: 2_500, growth: 8, max: 2, start: 3, cap: 5 },
   },
@@ -150,7 +154,9 @@ export const BALANCE = {
   /** SPEC §5. */
   // Roadmap Phase 2: rides up are capped at 10 s (was 25; SPEC §5 deviation, DECISIONS "Roadmap Phase 2");
   // rides down go downSpeedMult times faster, capped at maxRideDownS.
-  lift: { baseSpeed: 5, maxRideS: 10, maxRideDownS: 5, downSpeedMult: 2, skipRideMinS: 6, autoWalkCellsPerS: 5 },
+  // Roadmap Phase 8: the rewarded Skip is offered for the first skipOfferS of a ride up (then, or on a
+  // decline or a catch press, the Ride Catch opens for the rest of the ride; never both at once).
+  lift: { baseSpeed: 5, maxRideS: 10, maxRideDownS: 5, downSpeedMult: 2, skipRideMinS: 6, autoWalkCellsPerS: 5, skipOfferS: 3 },
 
   /** SPEC §3.1 signature mechanics. */
   mechanics: {
@@ -159,7 +165,7 @@ export const BALANCE = {
     fault: { linesPer100Cells: 0.9, minLen: 4, maxLen: 8, rippleMs: 50 },
     gas: { chance: 0.02, fuseS: 1, radius: 1, shoveRange: 2 },
     crystal: { chance: 0.06, colours: 4, comboWindowS: 4, maxMult: 5, lampBonus: 2, nearRadius: 1 },
-    heat: { gainPerDigS: 0.029, drainPerS: 0.25, surfaceDrainPerS: 1, slowMult: 0.5, coolBelow: 0.35, frostDrainRange: 2 },
+    heat: { gainPerDigS: 0.0236, drainPerS: 0.25, surfaceDrainPerS: 1, slowMult: 0.5, coolBelow: 0.35, frostDrainRange: 2 },
     frost: { everyM: 15 },
     /** First-seen scan (rows of the lamp window per step) and proximity re-check period. */
     scan: { firstRowsPerStep: 3, proximityS: 0.1 },
@@ -178,7 +184,7 @@ export const BALANCE = {
   rumble: {
     minDepth: 30,
     minFill: 0.5,
-    baseChancePerBreak: 0.019,
+    baseChancePerBreak: 0.0183,
     layerChanceMult: [0, 1, 1.2, 1.4, 1.6, 1.8, 2],
     firstSessionGraceS: 300,
     minIntervalS: 240,
@@ -189,10 +195,10 @@ export const BALANCE = {
   /** SPEC §7. */
   pets: {
     eggs: {
-      dirt: { price: 450, unlockDepth: 0 },
-      stone: { price: 3_000, unlockDepth: 75 },
-      crystal: { price: 100_000, unlockDepth: 375 },
-      void: { price: 2_500_000, unlockDepth: 1000 },
+      dirt: { price: 339, unlockDepth: 0 },
+      stone: { price: 3_380, unlockDepth: 75 },
+      crystal: { price: 132_000, unlockDepth: 375 },
+      void: { price: 1_660_000, unlockDepth: 1000 },
       fossil: { price: 0, unlockDepth: 0 },
     },
     /** Common 60 / Uncommon 25 / Rare 10 / Epic 4 / Legendary 1. Fossil eggs: no Commons. */
@@ -203,7 +209,7 @@ export const BALANCE = {
     /** P2 merge stars: each star adds this fraction of ability strength. */
     starBonus: 0.5,
     /** Egg price = price x eggPriceGrowth^(pets + unhatched eggs you own from that egg). */
-    eggPriceGrowth: 1.3,
+    eggPriceGrowth: 1.42,
     fossilEggEveryM: 60,
     slots: { start: 3, max: 5 },
     hatchSkipAfterS: 1,
@@ -212,13 +218,13 @@ export const BALANCE = {
        * Per Digger pet: one adjacent block every max(intervalS / (0.5 + 0.5 x strength),
        * blockHp / (digPower x powerFrac x strength)) seconds.
        */
-      digger: { intervalS: 8, powerFrac: 0.04 },
+      digger: { intervalS: 8, powerFrac: 0.043 },
       /** Radius grows radiusPerStrength per strength above 1; target refreshed every refreshS. */
       sniffer: { radius: 15, radiusPerStrength: 2, refreshS: 0.5 },
       /** + lampBonus x strength blocks of lamp radius. */
       glow: { lampBonus: 0.6 },
       /** Per Magnet pet: pulls one ore within `radius` of a break, then waits cooldownS / (0.5 + 0.5 x strength). */
-      magnet: { radius: 2, maxPullPerBreak: 1, cooldownS: 85 },
+      magnet: { radius: 2, maxPullPerBreak: 1, cooldownS: 65.8 },
       guard: { cooldownS: 600 },
       /** + capacityBonusFrac x strength of base backpack capacity; sack wiggle at most every sackEveryS. */
       hauler: { capacityBonusFrac: 0.12, sackEveryS: 1.5 },
@@ -336,6 +342,13 @@ export const BALANCE = {
      */
     gradeStampS: 3.4,
     gradeStampFadeS: 0.4,
+    /**
+     * Roadmap Phase 8: a trip that is neither the first nor a record (the best grade score so far)
+     * gets a short stamp in the corner instead: shortStampS on screen, and the hub opens after
+     * shortHoldS (the auto-sell's coin shower lands first).
+     */
+    shortStampS: 2.8,
+    shortHoldS: 0.7,
   },
 
   /** SPEC §12. */
@@ -354,14 +367,18 @@ export const BALANCE = {
   },
   rebirth: { valueBonusPerRebirth: 0.5, cinematicS: 6 },
 
-  /** SPEC §13 FTUE guarantees (spawn column = lane centre). */
+  /**
+   * SPEC §13 FTUE guarantees (spawn column = lane centre). Roadmap Phase 8: the fifth spawn-column
+   * ore is at 18 m (was 17): with the sale on arrival, the player who steps one column over at 2 m
+   * sold before SPEC §4's 0:45 (DECISIONS.md, Roadmap Phase 8).
+   */
   ftue: {
     commonOreRow: 2,
     wormRow: 4,
     duckRow: 6,
-    spawnColumnOreRows: [2, 5, 9, 13, 17, 19, 21, 22, 23, 24],
+    spawnColumnOreRows: [2, 5, 9, 13, 18, 19, 21, 22, 23, 24],
     denseRows: 10,
-    denseOreChance: 0.08,
+    denseOreChance: 0.0823,
     topsoilOreChance: 0.08,
   },
 
@@ -410,8 +427,12 @@ export const BALANCE = {
     luckCap: 0.4,
     /** Lamp radius cap including Glow pets (the upgrade alone caps at upgrades.lamp.cap). */
     lampCapWithPets: 14,
-    /** Rough earning-rate model (earningRatePerS): seconds per trip spent walking/selling at the surface. */
-    surfaceOverheadS: 16,
+    /**
+     * Rough earning-rate model (earningRatePerS): seconds per trip spent walking/selling at the surface.
+     * Roadmap Phase 8: 16 -> 7 (the ore sells on arrival, the short stamp holds 0.7 s, one tap rides
+     * down, and a moment to read the shop).
+     */
+    surfaceOverheadS: 7,
     /**
      * Roadmap Phase 2 overflow: past a full backpack, ore goes into an overflow holding capacityFrac x
      * the backpack's capacity, worth valueMult each; only past that is ore lost. It unlocks after
@@ -793,7 +814,8 @@ export const BALANCE = {
    * the Fever's own crack clears, orePts + orePerRarity x rarity per ore you collect from those,
    * mechPts per worm boost, pot, fault chain or gas pocket you set off, comboPts x step per Crystal
    * combo step. Full at `full` points: about 60–90 s of digging. It starts filling after
-   * unlockTrips trips (the first dive stays the FTUE's) and stops while full. Firing it (F, or the
+   * unlockTrips trips (the first dives stay the FTUE's: sell, Pickaxe, first egg; Roadmap Phase 8
+   * moved it from 1 to 3) and stops while full. Firing it (F, or the
    * big button) gives durationS of powerMult x dig speed, a 3-wide tunnel (every block you dig
    * also cracks the two beside it, across the way you dig) and oreMult x ore value. Digger pets
    * stoke it: the fill rate x (1 + petPerStrength x Digger strength), at most + maxPetBonus.
@@ -811,7 +833,7 @@ export const BALANCE = {
     orePerRarity: 0.35,
     mechPts: 2,
     comboPts: 1,
-    unlockTrips: 1,
+    unlockTrips: 3,
     durationS: 8,
     powerMult: 4,
     oreMult: 2,
@@ -830,10 +852,36 @@ export const BALANCE = {
    * x faultMult. Crystal cluster tiles that overlap the lane: cluster chance x clusterMult.
    */
   path: {
-    lane: [1.25, 1.25, 1.1] as readonly number[],
+    lane: [1.37, 1.25, 1.1] as readonly number[],
     every: [10, 12, 0, 16, 0, 0, 0] as readonly number[],
     faultMult: 2.6,
     clusterMult: 1.25,
+  },
+  /**
+   * Roadmap Phase 8: Ride Catch (src/catch). On a ride up of at least minRideS, up to maxItems gems
+   * or coin bags (bagChance) drift across the shaft at driftCellsPerS, each shown leadS before it
+   * crosses your cage. Crossings are at least spacingS apart, the first firstAtS after the catch
+   * opens, the last endGapS before the ride ends. A fresh press within windowS of a crossing
+   * catches it (within perfectS: perfect); a press with nothing there locks presses for
+   * whiffLockS. A gem pays valueS seconds of economy.earningRatePerS (at least minValue), a bag
+   * bagMult times that, a perfect catch perfectMult times.
+   */
+  rideCatch: {
+    minRideS: 2.2,
+    maxItems: 3,
+    spacingS: 1.7,
+    leadS: 1.2,
+    firstAtS: 1.5,
+    endGapS: 0.7,
+    driftCellsPerS: 2.3,
+    windowS: 0.2,
+    perfectS: 0.07,
+    whiffLockS: 0.5,
+    valueS: 2.5,
+    bagMult: 2,
+    bagChance: 0.25,
+    perfectMult: 1.6,
+    minValue: 2,
   },
 };
 

@@ -11,6 +11,7 @@ import type {
   EconomyApi,
   EventsApi,
   FeverApi,
+  CatchApi,
   GameplayApi,
   HazardApi,
   InputApi,
@@ -73,6 +74,8 @@ export interface Ctx {
   online: OnlineApi;
   /** Roadmap Phase 7: Dig Fever. */
   fever: FeverApi;
+  /** Roadmap Phase 8: Ride Catch. */
+  rideCatch: CatchApi;
   ui: UiApi;
   audio: AudioApi;
 }

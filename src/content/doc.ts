@@ -120,7 +120,7 @@ export function buildContentMarkdown(): string {
   push(
     '## 3. Hole Grade verdicts',
     '',
-    `Keys: \`grade.<letter>.<n>\`. Stamped on every surface return; the UI shows “Hole grade” and the letter, this is the verdict under it. ${GRADE_VARIANTS} per letter, so a session rarely hears one twice.`,
+    `Keys: \`grade.<letter>.<n>\`. Stamped on every surface return; the UI shows “Hole grade” and the letter, this is the verdict under it. ${GRADE_VARIANTS} per letter, so a session rarely hears one twice. Roadmap Phase 8: the big stamp shows for the first stamp and for record trips (with a “Personal best” ribbon); other trips show the same verdict on the short stamp in the top-left corner.`,
     '',
     '| Grade | # | Verdict |',
     '|---|---|---|',

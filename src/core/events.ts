@@ -56,7 +56,9 @@ export type CoinSource =
   // Roadmap Phase 3.
   | 'order'
   | 'lode'
-  | 'finale';
+  | 'finale'
+  // Roadmap Phase 8: a gem or coin bag caught on a ride up (src/catch).
+  | 'catch';
 
 export interface GameEvents {
   // ---- digging / world --------------------------------------------------------------
@@ -169,7 +171,12 @@ export interface GameEvents {
   'inspector:card': { key: string; kind: 'find' | 'room'; id: number };
   /** The Inspector's first-sell / first-purchase line, shown in the hub's strip, never in the bubble (QA R3-06). */
   'inspector:hub': { key: string; trigger: string };
-  'grade:stamped': { grade: Grade; verdictKey: string };
+  /**
+   * Roadmap Phase 8: full = the big stamp (the first ever, or a record trip: the best grade score
+   * so far); otherwise a short stamp in the corner that does not hold up the hub. record = this
+   * trip beat the best score (never on the first stamp). Both default to the big stamp when absent.
+   */
+  'grade:stamped': { grade: Grade; verdictKey: string; full?: boolean; record?: boolean };
   'gerald:seen': Record<string, never>;
   'gerald:snore': { strength: number };
   'gerald:knock': { strength: number; synced: boolean };
@@ -264,6 +271,23 @@ export interface GameEvents {
   'fever:start': { durationS: number; x: number; y: number; n: number };
   /** Dig Fever ran out. cracked = cells its 3-wide tunnel cracked open. */
   'fever:end': { cracked: number };
+
+  // ---- Roadmap Phase 8: Ride Catch (src/catch), rival cages ------------------------------------
+  /**
+   * A gem (kind 0) or coin bag (kind 1) appeared beside your cage on a ride up; it crosses the cage
+   * at game second crossAt, coming from side -1 (left) or 1 (right). first = this ride's first item.
+   */
+  'catch:spawn': { slot: number; kind: number; side: number; crossAt: number; first: boolean };
+  /** Caught (Space, a click or a tap as it crossed the cage). value = coins paid; (x, y) world; n = catches ever. */
+  'catch:caught': { slot: number; kind: number; perfect: boolean; value: number; x: number; y: number; n: number };
+  /** It crossed the cage and drifted away. */
+  'catch:missed': { slot: number; kind: number };
+  /** A press with nothing crossing the cage: presses are ignored for BALANCE.rideCatch.whiffLockS. */
+  'catch:whiff': Record<string, never>;
+  /** A catch press while the ride's rewarded Skip offer holds the catch back: the overlay declines the offer. */
+  'catch:wanted': Record<string, never>;
+  /** A rival crew's cage rides beside yours (render-only). ahead = that crew is deeper than your hole as the cages come level. */
+  'rival:pace': { lane: number; crewId: number; ahead: boolean; diffM: number; x: number; y: number }; // x, y: the crew's cage (world)
 }
 
 export type EventName = keyof GameEvents;

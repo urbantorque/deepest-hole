@@ -115,6 +115,17 @@ export class LiftCage {
     this.group.add(this.cage, this.cable);
   }
 
+  /** Roadmap Phase 8: where the cage is drawn (world; y = its floor), for Ride Catch items. */
+  get x(): number {
+    return this.cageX;
+  }
+  get y(): number {
+    return this.cageY;
+  }
+  get z(): number {
+    return this.cageZ;
+  }
+
   /** Riding: cage at the player; otherwise parked up in your tower (eases in after arrival). */
   update(lift: LiftView, renderX: number, dt: number, visibleNearSurface: boolean, cameraRow: number): void {
     const riding = lift.state !== 'none';

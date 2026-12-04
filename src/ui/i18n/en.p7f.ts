@@ -6,7 +6,7 @@
  * six language tables.
  */
 export const p7fUi: Record<string, string> = {
-  // The HUD meter (bottom centre, once it unlocks after the first trip).
+  // The HUD meter (bottom centre, once it unlocks after BALANCE.fever.unlockTrips trips).
   'hud.fever': 'Fever',
   'hud.fever.aria': 'Dig Fever meter',
   'hud.fever.pct': '{pct}%',

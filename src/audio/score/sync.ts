@@ -24,6 +24,17 @@ export function syncOreNote(c: Conductor, n: NoteOut, t: number): number {
   return g ? quantize(t, g.origin, g.stepS, SCORE_SYNC.maxDelayS) : t;
 }
 
+/**
+ * Roadmap Phase 8: a Ride Catch pluck moves to the nearest tone of the chord playing at t (pitch
+ * only: a catch sounds on the press, never waiting for the grid). Unchanged when nothing plays.
+ */
+export function syncPluck(c: Conductor, midi: number, t: number): number {
+  const h = c.chordAt(t);
+  if (!h) return midi;
+  chordPcs(h.chord, h.root, PCS);
+  return snapToChord(midi, PCS);
+}
+
 /** Move the cadence (dominant and tonic together) so it lands on the root of the chord at t. */
 export function syncCadence(c: Conductor, cad: CadenceOut, t: number): void {
   const h = c.chordAt(t);

@@ -119,7 +119,7 @@ Before playing, listen to the previews: `node tools/music.mjs` writes them to `a
 
 ## Phase 7 checks (Dig Fever, and the layers on your path; one person, 20 minutes, keyboard and then a phone)
 
-Play from a fresh save. The meter appears on the second dive.
+Play from a fresh save. The meter appears on the fourth dive (after three trips, since Phase 8).
 
 - **Do they find it?** Without telling them, does the player notice the meter, read the "Dig Fever is ready" hint and fire it? On a phone, do they tap the big button within a few seconds?
 - **Does it feel like a power spike?** While it burns: does the 3-wide tunnel, the camera punch, the yellow edge glow and the drum fill into Peak feel exciting, or noisy? Is 8 s too short or too long?
@@ -133,6 +133,23 @@ Play from a fresh save. The meter appears on the second dive.
 - **Music:** does the drum fill land on the beat, and does the Peak drop back down when the Fever ends?
 
 `__dh.fever()` shows the meter; `__dh.fever(1)` fills it and `__dh.fireFever()` fires it. Note the depth and layer of anything that feels off.
+
+## Phase 8 checks (quicker visits, Ride Catch; one person, 20 minutes, keyboard and then a phone)
+
+Play from a fresh save. Time three surface visits from the cage's arrival to the next ride down.
+
+- **Visit length:** about 8 s once the player knows the shop? Does anything still make them wait?
+- **The sale on arrival:** do they see the coins land? Does anyone look for the Sell button, or miss pressing it?
+- **The short stamp:** do they notice the grade in the corner? Is the big stamp on a record exciting, with its "Personal best" ribbon, or does it come too often early on?
+- **Buy and ride down:** without telling them, do they find the one tap? Do they trust it to buy the right thing, or check the shop first? Does "Saving up" make sense?
+- **Ride Catch, unprompted:** on the first rides up, do they read the hint and try a catch? Do the items read as "grab me" (a gem, a coin bag) against the shaft?
+- **Timing:** is the window fair (0.2 s, perfect 0.07 s)? Is a perfect catch satisfying (the burst, the "PERFECT!" tag, the pluck in the music's key)? Does a whiff feel fair?
+- **Never needed:** after a few rides, ask: "Do you have to catch them?" Anyone who feels punished for missing, or bored by it, is a finding.
+- **Skip and catch:** on a long ride up, the Skip offer for the first 3 s, then the items. Does a catch press dropping the offer feel right?
+- **Rival cages:** do they notice a crew riding up next door, waving or shaking a fist, and its name? Does it match the depth board?
+- **On a phone** (800x450 and a real phone): a tap on the playfield catches; any mis-taps on the HUD or the cage?
+
+`__dh.rideCatch()` shows the current catch; `__dh.setDepth(28)` and then `__dh.ctx.player.callLift()` give a ride up with two items. Note the depth of anything that feels off.
 
 ## Results (fill in)
 

@@ -836,6 +836,31 @@ export function feverStart(e: AudioEngine): Voice | null {
   return v;
 }
 
+/**
+ * Roadmap Phase 8: a Ride Catch ('catch:caught'): a pluck at `midi` (audio.ts puts it in the
+ * score's key), a coin tick on top, and for a perfect catch the octave above and a shimmer.
+ */
+export function catchPluck(e: AudioEngine, midi: number, perfect: boolean): Voice | null {
+  const v = e.voice(BUS.sfx, PRIO.note, e.t0());
+  if (!v) return null;
+  const t = v.start;
+  playNote(e, v, 'pluck', midi, t, 0.7);
+  coin(e, v, midiHz(midi + 24), t + 0.012, 0.045);
+  if (perfect) {
+    playNote(e, v, 'pluck', midi + 12, t + 0.05, 0.5);
+    sparkle(e, v, midi, 4, t + 0.06, 0.7);
+  }
+  return v;
+}
+
+/** Roadmap Phase 8: a Ride Catch press that caught nothing ('catch:whiff'): a soft dull tick. */
+export function catchWhiff(e: AudioEngine): Voice | null {
+  const v = e.voice(BUS.sfx, PRIO.low, e.t0());
+  if (!v) return null;
+  e.burst(v, v.start, 'bandpass', 900, 1.4, 0.004, 0.05, 0.06);
+  return v;
+}
+
 /** Magma heat full ('heat:full'): a hot sizzle and a low warning. */
 export function heatFull(e: AudioEngine): Voice | null {
   const v = e.voice(BUS.sfx, PRIO.high, e.t0());

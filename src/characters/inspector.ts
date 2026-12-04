@@ -41,12 +41,12 @@
  * Game time (ctx.clock.gameS) drives the gap and the bubble, so nothing piles up behind menus.
  * Variant counts and milestone flags are read from src/content/inspector.ts at runtime.
  */
-import { BALANCE } from '../config/balance';
+import { BALANCE, type Balance } from '../config/balance';
 import { FINDS } from '../content/finds';
 import { GRADE_VARIANTS, INSPECTOR_TRIGGERS, type InspectorTrigger } from '../content/inspector';
 import { ROOM_DEFS } from '../content/rooms';
 import type { Ctx } from '../core/context';
-import type { InspectorApi } from '../core/contracts';
+import type { EconomyApi, InspectorApi } from '../core/contracts';
 import type { GameEvents } from '../core/events';
 import { layerOfDepth, layerOfRow } from '../core/field';
 import { EVENT_KINDS, GRADES, LAYER_KEYS, type EventKind, type Grade, type LayerId, type MechanicId, type RarityId } from '../core/ids';
@@ -134,6 +134,22 @@ export function gradeScore(trip: GradeTrip, orePerTrip: number, depthPerTrip: nu
   const depth = Math.min(T.gradeCaps.depth, Math.max(0, trip.depthGained) / Math.max(1e-6, depthPerTrip));
   const finds = Math.min(T.gradeCaps.finds, Math.max(0, trip.finds));
   return T.gradeWeights.ore * ore + T.gradeWeights.depth * depth + T.gradeWeights.find * finds;
+}
+
+/**
+ * Roadmap Phase 8: a trip's grade score against the economy as it stands: ore value against a full
+ * backpack of the deepest layer's average ore, depth against that layer's typical trip. The
+ * Inspector's stamp and tools/sim.ts (the full stamp's record rule) share it.
+ */
+export function scoreTrip(trip: GradeTrip, maxDepth: number, eco: Pick<EconomyApi, 'oreValue' | 'backpackCapacity'>, B: Balance): number {
+  const layer = layerOfDepth(Math.max(1, maxDepth));
+  const per = expectedOreValue(layer, B.rarity.weightsByLayer, (r, l) => {
+    const v = eco.oreValue(r as RarityId, l, 0, false);
+    return Number.isFinite(v) && v > 0 ? v : B.rarity.baseValue[r] * B.layers[l].valueMult;
+  });
+  const capRaw = eco.backpackCapacity();
+  const cap = Number.isFinite(capRaw) && capRaw > 0 ? capRaw : B.upgrades.backpack.start;
+  return gradeScore(trip, cap * per, INSPECTOR_TUNING.depthPerTrip[layer] ?? 10);
 }
 
 export function gradeOfScore(score: number): Grade {
@@ -528,20 +544,12 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     return key;
   }
 
-  function grade(trip: GradeTrip): { grade: Grade; verdictKey: string } {
+  function grade(trip: GradeTrip): { grade: Grade; verdictKey: string; score: number } {
     const st = ctx.state;
     const maxDepth = trip.maxDepth ?? st.trip?.maxDepth ?? st.fieldMaxDepth ?? 0;
-    const layer = layerOfDepth(Math.max(1, maxDepth));
-    const eco = ctx.economy;
-    const per = expectedOreValue(layer, B.rarity.weightsByLayer, (r, l) => {
-      const v = eco.oreValue(r as RarityId, l, 0, false);
-      return Number.isFinite(v) && v > 0 ? v : B.rarity.baseValue[r] * B.layers[l].valueMult;
-    });
-    const capRaw = eco.backpackCapacity();
-    const cap = Number.isFinite(capRaw) && capRaw > 0 ? capRaw : B.upgrades.backpack.start;
-    const score = gradeScore(trip, cap * per, T.depthPerTrip[layer] ?? 10);
+    const score = scoreTrip(trip, maxDepth, ctx.economy, B);
     const g = gradeOfScore(score);
-    return { grade: g, verdictKey: verdictFor(g) };
+    return { grade: g, verdictKey: verdictFor(g), score };
   }
 
   // ---- bus wiring (handlers may call other systems) ------------------------------------------
@@ -704,9 +712,16 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     fire('rebirth', true);
   });
   bus.on('pet:hatched', () => fire('hatch'));
+  // Roadmap Phase 8: the big stamp only for the first stamp ever or a record trip (the best grade
+  // score so far, state.bestGradeScore); any other trip gets the short stamp in the corner.
   bus.on('surface:arrived', (p) => {
     const g = grade(p);
-    ctx.bus.emit('grade:stamped', { grade: g.grade, verdictKey: g.verdictKey });
+    const st = ctx.state;
+    const best = st.bestGradeScore;
+    const first = !(best >= 0);
+    const record = !first && g.score > best + 1e-9;
+    if (first || record) st.bestGradeScore = Number.isFinite(g.score) ? g.score : 0;
+    ctx.bus.emit('grade:stamped', { grade: g.grade, verdictKey: g.verdictKey, full: first || record, record });
   });
 
   // ---- discovery cards (QA R2-07, R2-08) ------------------------------------------------------

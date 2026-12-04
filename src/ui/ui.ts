@@ -29,7 +29,7 @@ import { InspectorBubble } from './bubble';
 import { Vis, add, button, h, setInputLock, testid } from './dom';
 import { HAPTIC_EPIC, HAPTIC_HEAVY_BREAK, HAPTIC_RARE, HAPTIC_SELL, HEAVY_BREAK_S, Haptics, type VibrateTarget } from './haptics';
 import { HintViews } from './hints';
-import { Hub, type TabId } from './hub';
+import { Hub, sellShowerCount, type TabId } from './hub';
 import { Hud } from './hud';
 import { has, t } from './i18n';
 import { displayName, fillLeftovers, fmtClock, fmtCoins, tf, type Kit, type Params, type Tone } from './kit';
@@ -39,7 +39,7 @@ import { Ftue, HintBook, type FtueInput } from './logic/ftue';
 import { GateNotes, TripHints, fmtMult, oreLosing, type TripHintInput } from './logic/rhythm';
 import { CaveInPanel } from './panels/caveIn';
 import { Cards } from './panels/cards';
-import { GradeStamp } from './panels/grade';
+import { GradeChip, GradeStamp } from './panels/grade';
 import { HatchOverlay } from './panels/hatch';
 import { ReturnCard } from './panels/returnCard';
 import { RideOverlay } from './panels/ride';
@@ -81,6 +81,8 @@ interface Views {
   returnCard: ReturnCard;
   cards: Cards;
   stamp: GradeStamp;
+  /** Roadmap Phase 8: the short stamp in the corner. */
+  chip: GradeChip;
   cavein: CaveInPanel;
   hatch: HatchOverlay;
   hub: Hub;
@@ -117,6 +119,12 @@ export function createUi(ctx: Ctx): UiImpl {
   const stampFadeAt = Math.max(0, grade.stampS - ctx.balance.inspector.gradeStampFadeS);
   /** A skip press arrived (tap, click, Space, E, Enter): the stamp jumps to its fade-out. */
   let stampSkip = false;
+  /**
+   * Roadmap Phase 8: a short stamp waiting for its hold to end (the hub opens then, and the chip
+   * shows in the corner the HUD's plaque leaves free). '' = none.
+   */
+  let chipGrade = '';
+  let chipVerdict = '';
   const record = new RecordBanner(10);
   const overtakes = new OvertakeBatch();
   /** Seconds left of the Gerald reveal camera moment (HUD bottom steps aside, cards wait). */
@@ -457,6 +465,22 @@ export function createUi(ctx: Ctx): UiImpl {
     if (stampShown && grade.stamping && grade.elapsed >= STAMP_SKIP_AFTER_S) stampSkip = true;
   }
 
+  /**
+   * Roadmap Phase 8: the arrival sale's moment: "+amount" over the sell stand and a coin shower into
+   * the HUD's counter (sized like the hub's: sellShowerCount). Runs inside game.step(): no layout
+   * reads (worldToScreen is camera maths; the counter's spot is cached).
+   */
+  const standPt = { x: 0, y: 0 };
+  const catchPt = { x: 0, y: 0 };
+  function arrivalSale(amount: number): void {
+    if (!v) return;
+    v.hub.noteArrivalSale(amount);
+    if (!ctx.render.worldToScreen(SURFACE_LAYOUT.sellStand.x, 1.25, standPt)) return;
+    v.pops.spawnAt(standPt.x, standPt.y, t('pop.value', { v: fmtCoins(amount) }), '', 'is-sell', true);
+    const to = coinTarget();
+    v.pops.flyCoins(standPt.x, standPt.y, to.x, to.y, sellShowerCount(amount));
+  }
+
   function oreBeside(): boolean {
     const p = ctx.player;
     if (p.atSurface || p.y < 0) return false;
@@ -560,13 +584,25 @@ export function createUi(ctx: Ctx): UiImpl {
     bus.on('sell', (p) => {
       if (p.amount > 0) ctx.state.hints[SOLD_FLAG] = true;
       if (p.amount > 0) haptics.pulse(HAPTIC_SELL);
+      // Roadmap Phase 8: ore sells on arrival, before the hub: the coins burst from the sell stand
+      // and shower into the HUD's counter (the hub's own sale moment covers a sale made inside it).
+      if (v && p.amount > 0 && !panels.isOpen('hub')) arrivalSale(p.amount);
     });
 
     bus.on('grade:stamped', (p) => {
       if (!v) return;
       const verdict = fillLeftovers(t(p.verdictKey));
+      // Roadmap Phase 8: the big stamp for the first stamp and record trips; otherwise a short one
+      // that holds the hub back only inspector.shortHoldS (the arrival sale's coins land first).
+      if (p.full === false) {
+        if (grade.onStamped(p.grade, p.verdictKey, ctx.balance.inspector.shortHoldS)) {
+          chipGrade = p.grade;
+          chipVerdict = verdict;
+        }
+        return;
+      }
       if (grade.onStamped(p.grade, p.verdictKey)) {
-        v.stamp.show(p.grade, verdict);
+        v.stamp.show(p.grade, verdict, p.record === true);
         stampSkip = false;
       } else v.stamp.setText(p.grade, verdict);
       stampShown = true;
@@ -581,12 +617,35 @@ export function createUi(ctx: Ctx): UiImpl {
     });
     bus.on('surface:left', () => {
       leftSinceArrival = true;
+      chipGrade = '';
+      if (v) {
+        v.hub.newVisit();
+        v.chip.hide();
+      }
       closeHub();
       record.startTrip(ctx.state.recordDepth);
       tripHints.newTrip();
     });
     bus.on('lift:rideStart', () => {
       if (v) v.ride.onRideStart();
+    });
+    // Roadmap Phase 8: Ride Catch. A catch press while the Skip offer shows declines it (the
+    // overlay goes, the catch opens: the rewarded button and the catch never share the screen).
+    bus.on('catch:wanted', () => {
+      if (v) v.ride.onCatchWanted();
+    });
+    // The first item ever names the control (once per player).
+    bus.on('catch:spawn', (p) => {
+      if (!v || !p.first || !book.claim('catch')) return;
+      v.mech.show(t(isTouch() ? 'hint.catch.touch' : 'hint.catch.desktop'));
+    });
+    // "+value" over the cage (PERFECT tagged); the coins fly into the HUD's counter.
+    bus.on('catch:caught', (p) => {
+      if (!v || !ctx.render.worldToScreen(p.x, p.y + 0.9, catchPt)) return;
+      const cls = p.perfect ? 'is-crystal' : 'is-coin';
+      v.pops.spawnAt(catchPt.x, catchPt.y, t('pop.value', { v: fmtCoins(p.value) }), p.perfect ? t('pop.perfect') : '', cls, p.perfect);
+      const to = coinTarget();
+      v.pops.flyCoins(catchPt.x, catchPt.y, to.x, to.y, p.perfect ? 6 : 4);
     });
     bus.on('lift:called', () => {
       ftue.onLiftCalled();
@@ -761,6 +820,12 @@ export function createUi(ctx: Ctx): UiImpl {
 
     // rivals and events
     // Overtake toasts are batched and rate-limited (QA R1-35); see flushOvertakes().
+    // Roadmap Phase 8: a crew pacing your ride up: a small tag over its cage ("Mole Patrol waves").
+    bus.on('rival:pace', (p) => {
+      if (!v || !ctx.render.worldToScreen(p.x, p.y, catchPt)) return;
+      const crew = displayName(ctx.rivals.nameOf(p.crewId));
+      v.pops.spawnAt(catchPt.x, catchPt.y, t(p.ahead ? 'rival.pace.ahead' : 'rival.pace.behind', { crew }), '', 'is-info');
+    });
     bus.on('rival:overtake', (p) => {
       const crew = displayName(ctx.rivals.nameOf(p.crewId));
       if (p.byPlayer) overtakes.onPass(crew, p.bonus);
@@ -962,6 +1027,7 @@ export function createUi(ctx: Ctx): UiImpl {
       parts.hints = new HintViews(ctx, doc, root, parts.hud.liftWrap, ftue, () => touchMode);
       parts.touch.floatBtn.appendChild(parts.hints.floatEl);
       parts.stamp = new GradeStamp(doc, root);
+      parts.chip = new GradeChip(doc, root);
       parts.hub = new Hub(kit, {
         close: closeHub,
         coinCount: parts.hud.coinCount,
@@ -1109,9 +1175,15 @@ export function createUi(ctx: Ctx): UiImpl {
         const to = Math.min(stampFadeAt, grade.stampS - 0.05);
         if (grade.stamping && grade.elapsed < to) grade.update(to - grade.elapsed);
       }
+      v.chip.update(d);
       if (grade.update(d)) {
         v.stamp.hide();
         stampShown = false;
+        // Roadmap Phase 8: the short stamp shows as its hold ends (the hub opens now).
+        if (chipGrade) {
+          v.chip.show(chipGrade, chipVerdict, ctx.balance.inspector.shortStampS);
+          chipGrade = '';
+        }
         readyFallback = 2.5; // set before emitting: 'surface:ready' may arrive synchronously
         ctx.bus.emit('grade:done', {});
       } else if (stampShown && (!grade.stamping || grade.elapsed >= stampFadeAt)) {

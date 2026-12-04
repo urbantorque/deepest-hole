@@ -200,10 +200,14 @@ export class GradeFlow {
   verdictKey = '';
   private t = 0;
   private owed = 0;
+  /** Seconds the current stamp holds the hub back (stampS, or a short stamp's hold: Roadmap Phase 8). */
+  private limitS: number;
   constructor(
     readonly stampS = 1.6,
     readonly fallbackS = 2.5,
-  ) {}
+  ) {
+    this.limitS = stampS;
+  }
   onArrived(): void {
     this.owed = 1;
     if (this.phase === 'idle') {
@@ -211,14 +215,22 @@ export class GradeFlow {
       this.t = 0;
     }
   }
-  /** Returns true when a new stamp animation should start (false if one is already showing). */
-  onStamped(grade: string, verdictKey: string): boolean {
+  /**
+   * Returns true when a new stamp animation should start (false if one is already showing).
+   * holdS (Roadmap Phase 8): how long this stamp holds the hub back; a short stamp passes its own.
+   */
+  onStamped(grade: string, verdictKey: string, holdS = this.stampS): boolean {
     this.grade = grade;
     this.verdictKey = verdictKey;
     if (this.phase === 'stamping') return false;
     this.phase = 'stamping';
     this.t = 0;
+    this.limitS = holdS > 0 ? holdS : 0;
     return true;
+  }
+  /** Seconds the current stamp holds the hub back. */
+  get holdS(): number {
+    return this.limitS;
   }
   get stamping(): boolean {
     return this.phase === 'stamping';
@@ -231,7 +243,7 @@ export class GradeFlow {
   update(dt: number): boolean {
     if (this.phase === 'idle') return false;
     this.t += dt > 0 ? dt : 0;
-    const limit = this.phase === 'stamping' ? this.stampS : this.fallbackS;
+    const limit = this.phase === 'stamping' ? this.limitS : this.fallbackS;
     if (this.t < limit) return false;
     this.phase = 'idle';
     this.t = 0;

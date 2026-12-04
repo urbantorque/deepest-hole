@@ -16,6 +16,8 @@
  *  - Wheel (window, passive: false): preventDefault so the page never scrolls, except inside a
  *    scrollable DOM panel (journal lists). Context menu disabled on the canvas.
  *  - ↑ / W: in the Void it only floats (held); elsewhere a press also calls the lift (edge).
+ *  - Roadmap Phase 8: consumeCatch() is a fresh press of a dig key, a left click or a touch on the
+ *    canvas, or the virtual dig button (edges only, never a held key): Ride Catch reads it on rides.
  *  - setEnabled(false) (ads, full panels, cinematics) releases every held key/button/touch.
  *  - lastActivityS: game seconds of the latest press or held input (Inspector idle line).
  *
@@ -116,6 +118,8 @@ export function createInput(ctx: Ctx, env: InputEnv = {}): InputImpl {
   let liftEdge = false;
   /** Roadmap Phase 7: F (or the virtual fever button) was pressed. */
   let feverEdge = false;
+  /** Roadmap Phase 8: a fresh dig-key press, click or tap on the playfield (Ride Catch). */
+  let catchEdge = false;
   let upEdge = false;
   let vLeft = false;
   let vRight = false;
@@ -165,6 +169,7 @@ export function createInput(ctx: Ctx, env: InputEnv = {}): InputImpl {
     keys = 0;
     liftEdge = false;
     feverEdge = false;
+    catchEdge = false;
     upEdge = false;
     vLeft = vRight = vUp = vDig = false;
     if (mouse.held && canvasEl?.releasePointerCapture && mouse.pointerId >= 0) {
@@ -196,6 +201,7 @@ export function createInput(ctx: Ctx, env: InputEnv = {}): InputImpl {
       unlockAudio();
       if (bit & MASK_LIFT) liftEdge = true;
       if (bit & MASK_FEVER) feverEdge = true;
+      if (bit & MASK_DIG && !(keys & MASK_DIG)) catchEdge = true;
       if (bit & MASK_UP && !(keys & MASK_UP)) upEdge = true;
     }
     keys |= bit;
@@ -215,12 +221,14 @@ export function createInput(ctx: Ctx, env: InputEnv = {}): InputImpl {
       if (!sawTouchEvents) {
         sawTouch();
         touches.add(100000 + id);
+        catchEdge = true;
         activity();
         unlockAudio();
       }
       return;
     }
     if ((e.button ?? 0) !== 0) return;
+    catchEdge = true;
     let left = 0;
     let top = 0;
     if (canvasEl?.getBoundingClientRect) {
@@ -262,6 +270,7 @@ export function createInput(ctx: Ctx, env: InputEnv = {}): InputImpl {
     if (!enabled) return;
     const list = e.changedTouches;
     if (list) for (let i = 0; i < list.length; i++) touches.add(list[i].identifier);
+    catchEdge = true;
     activity();
     unlockAudio();
   }
@@ -357,6 +366,7 @@ export function createInput(ctx: Ctx, env: InputEnv = {}): InputImpl {
         state.pointerHeld = false;
         liftEdge = false;
         feverEdge = false;
+        catchEdge = false;
         upEdge = false;
         return;
       }
@@ -394,6 +404,12 @@ export function createInput(ctx: Ctx, env: InputEnv = {}): InputImpl {
       return v;
     },
 
+    consumeCatch(): boolean {
+      const v = catchEdge;
+      catchEdge = false;
+      return v;
+    },
+
     setVirtual(button: 'left' | 'right' | 'lift' | 'up' | 'dig' | 'fever', down: boolean): void {
       if (!enabled && down) return;
       if (down) {
@@ -411,6 +427,7 @@ export function createInput(ctx: Ctx, env: InputEnv = {}): InputImpl {
           vUp = down;
           break;
         case 'dig':
+          if (down && !vDig) catchEdge = true;
           vDig = down;
           break;
         case 'lift':

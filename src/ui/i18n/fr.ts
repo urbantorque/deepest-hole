@@ -1317,4 +1317,20 @@ export const fr: Record<string, string> = {
   'insp.fever.start.1': 'Trois blocs de large. Ce n’est plus un trou, c’est un couloir.',
   'insp.fever.start.2': 'Doucement. Certains d’entre nous tiennent un porte-bloc.',
   'insp.fever.start.3': 'Je classe ça dans « enthousiasme ». Encore.',
+
+  // ---- Roadmap Phase 8: quicker surface visits, Ride Catch (en.p8.ts) ----
+  'hub.buyRide': 'Acheter et redescendre',
+  'hub.buyDig': 'Acheter et creuser',
+  'hub.buyRide.item': '{item} · {cost}',
+  'hub.buyRide.aria': 'Acheter et redescendre : {item} pour {cost} pièces',
+  'hub.buyDig.aria': 'Acheter et creuser : {item} pour {cost} pièces',
+  'hub.saving': 'On économise',
+  'hub.saving.next': '{item} : encore {cost}',
+  'grade.best': 'Record personnel',
+  'grade.short': 'Note du trou {grade}',
+  'hint.catch.desktop': 'Quelque chose remonte le puits ! Appuie sur Espace quand il passe devant la cabine.',
+  'hint.catch.touch': 'Quelque chose remonte le puits ! Touche l’écran quand il passe devant la cabine.',
+  'pop.perfect': 'PARFAIT !',
+  'rival.pace.ahead': '{crew} salue',
+  'rival.pace.behind': '{crew} montre le poing',
 };

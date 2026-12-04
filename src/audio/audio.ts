@@ -47,7 +47,7 @@ import * as sfxP3G from './sfx.p3g'; // [P3-G audio] recipes (hooks below the [P
 import * as sfxP4H from './sfx.p4h'; // [P4-H audio] hatch recipes (hooks below the [P4-H audio] marker)
 import { Director } from './score/director';
 import { SCORE_BANK_BYTES, ScoreRuntime, type ScoreStats } from './score/score';
-import { syncCadence, syncOreNote } from './score/sync';
+import { syncCadence, syncOreNote, syncPluck } from './score/sync';
 import { SingingHole, newCadenceOut, newComboOut, newNoteOut, staggerSlot, type CadenceOut, type ComboOut, type NoteOut } from './singing';
 
 /** Where the one-time unlock listeners go (window in the browser). */
@@ -137,8 +137,11 @@ const G = {
   phase: 11,
   float: 12,
   layer: 13,
+  whiff: 14,
 } as const;
-const GATE_COUNT = 14;
+const GATE_COUNT = 15;
+/** Roadmap Phase 8: a ride's catches climb a major triad (semitones over C5). */
+const CATCH_STEPS: readonly number[] = [0, 4, 7];
 
 const GESTURES: readonly string[] = ['pointerdown', 'touchend', 'mousedown', 'keydown', 'click'];
 
@@ -634,6 +637,18 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
 
   bus.on('pot:burst', (p) => {
     shower(p.coins, true);
+  });
+
+  // Roadmap Phase 8: Ride Catch. Each catch of a ride climbs a major triad from C5 (slot 0, 1, 2),
+  // moved onto the chord the score is playing, so the plucks sit in its key.
+  bus.on('catch:caught', (p) => {
+    if (!engine.running || engine.isMuted()) return;
+    let midi = 72 + CATCH_STEPS[p.slot % CATCH_STEPS.length];
+    if (score.music) midi = syncPluck(score.conductor, midi, engine.t0());
+    sfx.catchPluck(engine, midi, p.perfect);
+  });
+  bus.on('catch:whiff', () => {
+    if (engine.running && !engine.isMuted() && gate(G.whiff, 0.2)) sfx.catchWhiff(engine);
   });
 
   // Roadmap Phase 7: Dig Fever (rare events: synthesised on the spot, not baked).

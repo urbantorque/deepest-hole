@@ -12,6 +12,7 @@
  * Reaches the hub through the window.__dh test hooks, like e2e/game.spec.ts. About 40 s in all.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { setWallClock } from './wallClock';
 
 /** window.__dh (src/main.ts debug hooks); loosely typed, like e2e/game.spec.ts. */
 type W = { __dh: any };
@@ -96,6 +97,10 @@ test.describe('CrazyGames ad paths', () => {
 
   test('ride Skip (?mockAds=ok): SDK told gameplay stopped while the ride keeps running; declining starts it again', async ({ page }) => {
     const errors = await boot(page, '/?mockAds=ok');
+    // Roadmap Phase 8: the offer shows for the first lift.skipOfferS (3 s) of a ride up; this test is
+    // about the hold and the decline, and its checks and screenshot can outlast 3 s on a busy machine
+    // (tests/d-rhythm.test.ts covers the window itself).
+    await page.evaluate(() => void ((window as unknown as W).__dh.ctx.balance.lift.skipOfferS = 30));
     await rideUpFrom(page, 45);
     const skip = page.locator('[data-ad="skipRide"]');
     await expect(skip).toBeVisible({ timeout: 3_000 });
@@ -129,7 +134,7 @@ test.describe('CrazyGames ad paths', () => {
     const context = await browser.newContext({ viewport: { width: 800, height: 450 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
     const page = await context.newPage();
     const t0 = new Date('2026-06-01T10:00:00Z').getTime();
-    await page.clock.install({ time: t0 });
+    await setWallClock(page, t0);
     const errors = await boot(page, '/?mockAds=ok');
     await page.evaluate(() => {
       const dh = (window as unknown as W).__dh;
@@ -142,7 +147,7 @@ test.describe('CrazyGames ad paths', () => {
       c.save.save('e2e', true);
     });
     await page.goto('about:blank');
-    await page.clock.setSystemTime(t0 + 3600 * 1000);
+    await setWallClock(page, t0 + 3600 * 1000);
     await page.goto('/?mockAds=ok');
     await page.waitForFunction(() => !!(window as unknown as W).__dh && !!(window as unknown as W).__dh.ctx, null, { timeout: 30_000 });
     const card = page.getByTestId('return-card');
@@ -178,7 +183,7 @@ test.describe('CrazyGames ad paths', () => {
   });
   test('keyboard: Space on a focused return-card or hub button presses it (lead review of QA R2-11)', async ({ page }) => {
     const t0 = new Date('2026-06-01T10:00:00Z').getTime();
-    await page.clock.install({ time: t0 });
+    await setWallClock(page, t0);
     const errors = await boot(page, '/?mockAds=ok');
     await page.evaluate(() => {
       const dh = (window as unknown as W).__dh;
@@ -191,7 +196,7 @@ test.describe('CrazyGames ad paths', () => {
       c.save.save('e2e', true);
     });
     await page.goto('about:blank');
-    await page.clock.setSystemTime(t0 + 3600 * 1000);
+    await setWallClock(page, t0 + 3600 * 1000);
     await page.goto('/?mockAds=ok');
     await page.waitForFunction(() => !!(window as unknown as W).__dh && !!(window as unknown as W).__dh.ctx, null, { timeout: 30_000 });
     const card = page.getByTestId('return-card');
@@ -206,7 +211,11 @@ test.describe('CrazyGames ad paths', () => {
     expect(coins1).toBeGreaterThan(coins0);
     await page.waitForFunction(() => (window as unknown as W).__dh.ctx.gameplay.active === true, null, { timeout: 5_000 });
     // The hub: Space on a focused Sell all sells (the dig key's cancelled default used to swallow it).
+    // Roadmap Phase 8: the ride's ore sold on arrival; ore added in the hub (a debug fill) brings
+    // Sell all back.
     await toHub(page);
+    await page.evaluate(() => (window as unknown as W).__dh.fillBackpack());
+    await expect(page.getByTestId('sell-all')).toBeVisible({ timeout: 3_000 });
     const before = await page.evaluate(() => (window as unknown as W).__dh.ctx.state.backpack.count as number);
     expect(before).toBeGreaterThan(0);
     await page.getByTestId('sell-all').focus();

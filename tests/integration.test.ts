@@ -148,6 +148,9 @@ describe('integration: the real game composition', () => {
     ctx.bus.on('inspector:say', (p) => said.push(p.key));
     let surfaceReady = 0;
     ctx.bus.on('surface:ready', () => surfaceReady++);
+    // Roadmap Phase 8: ore sells on arrival.
+    const sales: { amount: number; coinsBefore: number }[] = [];
+    ctx.bus.on('sell', (p) => sales.push({ amount: p.amount, coinsBefore: ctx.state.coins - p.amount }));
 
     ctx.input.state.digDown = true;
     await run(g, 20);
@@ -164,10 +167,11 @@ describe('integration: the real game composition', () => {
     expect(surfaceReady).toBe(1); // session < 3 min: no midgame, straight to the hub
     expect(g.platform.calls.filter((c) => c === 'requestAd:midgame').length).toBe(0);
 
-    const before = ctx.state.coins; // overtake bonuses may already have paid a little
-    const gained = ctx.economy.sellAll();
-    expect(gained).toBeGreaterThan(0);
-    expect(ctx.state.coins).toBe(before + gained);
+    // Roadmap Phase 8: the backpack sold itself on arrival (one sale, before the hub opened).
+    expect(sales.length).toBe(1);
+    expect(sales[0].amount).toBeGreaterThan(0);
+    expect(ctx.state.backpack.count).toBe(0);
+    expect(ctx.economy.sellAll()).toBe(0); // nothing left to sell
     expect(ctx.economy.buy('tool')).toBe(true);
     expect(ctx.state.tool.tier).toBe(1); // the first sell affords the Pickaxe (SPEC §13)
 

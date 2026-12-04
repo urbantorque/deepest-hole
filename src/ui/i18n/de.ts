@@ -1313,4 +1313,20 @@ export const de: Record<string, string> = {
   'insp.fever.start.1': 'Drei Blöcke breit. Das ist kein Loch mehr, das ist ein Flur.',
   'insp.fever.start.2': 'Langsam. Manche von uns halten ein Klemmbrett.',
   'insp.fever.start.3': 'Ich hefte das unter „Begeisterung“ ab. Schon wieder.',
+
+  // ---- Roadmap Phase 8: quicker surface visits, Ride Catch (en.p8.ts) ----
+  'hub.buyRide': 'Kaufen und abwärts',
+  'hub.buyDig': 'Kaufen und graben',
+  'hub.buyRide.item': '{item} · {cost}',
+  'hub.buyRide.aria': 'Kaufen und abwärts: {item} für {cost} Münzen',
+  'hub.buyDig.aria': 'Kaufen und graben: {item} für {cost} Münzen',
+  'hub.saving': 'Am Sparen',
+  'hub.saving.next': '{item}: noch {cost}',
+  'grade.best': 'Bestleistung',
+  'grade.short': 'Lochnote {grade}',
+  'hint.catch.desktop': 'Da schwebt etwas den Schacht hoch! Drück die Leertaste, wenn es an der Kabine vorbeikommt.',
+  'hint.catch.touch': 'Da schwebt etwas den Schacht hoch! Tipp auf den Bildschirm, wenn es an der Kabine vorbeikommt.',
+  'pop.perfect': 'PERFEKT!',
+  'rival.pace.ahead': '{crew} winkt',
+  'rival.pace.behind': '{crew} droht mit der Faust',
 };

@@ -85,3 +85,10 @@ export type PanelId = 'hub' | 'caveIn' | 'hatch' | 'rebirth' | 'museumCard' | 'c
 /** Hole grade letters, worst..best (SPEC §11.2). */
 export const GRADES = ['D', 'C', 'B', 'A', 'S'] as const;
 export type Grade = (typeof GRADES)[number];
+
+/**
+ * The SDK-only gameplay hold (GameplayApi.sdkHold) the ride overlay takes while its rewarded Skip
+ * is on screen (QA R2-05). Roadmap Phase 8: Ride Catch reads it too, and opens only once it is let
+ * go, so the rewarded button and the catch are never on screen together.
+ */
+export const SDK_HOLD_RIDE = 'ride';

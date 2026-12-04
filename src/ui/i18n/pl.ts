@@ -1411,4 +1411,20 @@ export const pl: Record<string, string> = {
   'insp.fever.start.1': 'Trzy bloki szerokości. To już nie dziura, to korytarz.',
   'insp.fever.start.2': 'Spokojnie. Niektórzy z nas trzymają podkładki.',
   'insp.fever.start.3': 'Odkładam to do teczki „entuzjazm”. Znowu.',
+
+  // ---- Roadmap Phase 8: quicker surface visits, Ride Catch (en.p8.ts) ----
+  'hub.buyRide': 'Kup i zjedź',
+  'hub.buyDig': 'Kup i kop',
+  'hub.buyRide.item': '{item} · {cost}',
+  'hub.buyRide.aria': 'Kup i zjedź: {item}, monety: {cost}',
+  'hub.buyDig.aria': 'Kup i kop: {item}, monety: {cost}',
+  'hub.saving': 'Oszczędzasz',
+  'hub.saving.next': '{item}: jeszcze {cost}',
+  'grade.best': 'Rekord życiowy',
+  'grade.short': 'Ocena dziury {grade}',
+  'hint.catch.desktop': 'Coś unosi się szybem w górę! Wciśnij Spację, gdy mija kabinę.',
+  'hint.catch.touch': 'Coś unosi się szybem w górę! Dotknij ekranu, gdy mija kabinę.',
+  'pop.perfect': 'IDEALNIE!',
+  'rival.pace.ahead': 'Ekipa {crew} macha',
+  'rival.pace.behind': 'Ekipa {crew} grozi pięścią',
 };

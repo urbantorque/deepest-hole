@@ -14,6 +14,7 @@ import { CONTENT } from '../src/render/mesher';
 import { createLampUniforms, createTerrainMaterial } from '../src/render/materials';
 import { P_COIN, P_DEBRIS, P_RING } from '../src/render/particles';
 import { BEACON_EDGE_Y, BEACON_QUADS } from '../src/render/voidfx';
+import { CATCH_CHUNKS, CATCH_QUADS } from '../src/render/catchfx';
 
 const VA = BALANCE.voidArt;
 
@@ -184,8 +185,9 @@ describe('floating Void debris', () => {
     const { r, place, frames } = setup();
     const d = r.internals.voidDebris;
     const p = r.internals.particles;
-    expect(p.chunkCap).toBe(BALANCE.perf.maxParticles + VA.debris.rocks);
-    expect(p.quadCap).toBe(BALANCE.perf.maxParticles + 1 + VA.debris.motes + BEACON_QUADS);
+    // Roadmap Phase 8: Ride Catch items share the reserved capacity.
+    expect(p.chunkCap).toBe(BALANCE.perf.maxParticles + VA.debris.rocks + CATCH_CHUNKS);
+    expect(p.quadCap).toBe(BALANCE.perf.maxParticles + 1 + VA.debris.motes + BEACON_QUADS + CATCH_QUADS);
     place(25, 600); // Crystal
     frames(90);
     expect(d.level).toBe(0);

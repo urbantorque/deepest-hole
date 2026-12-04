@@ -283,6 +283,11 @@ export interface InputApi {
   consumeLift(): boolean;
   /** Roadmap Phase 7: true once per press of F (edge); the Fever system fires on it. */
   consumeFever(): boolean;
+  /**
+   * Roadmap Phase 8: true once per fresh press of a dig key (Space, S, ↓), a click or a tap on the
+   * playfield (edge, never a held key); Ride Catch reads it on rides up and drops it otherwise.
+   */
+  consumeCatch(): boolean;
   /** UI virtual buttons (touch ◀ ▶, lift, ▲ float; Roadmap Phase 7: fever). */
   setVirtual(button: 'left' | 'right' | 'lift' | 'up' | 'dig' | 'fever', down: boolean): void;
   /** Disable all input (ads, full panels, cinematics). Releases held keys. */
@@ -792,6 +797,43 @@ export interface FeverApi {
   update(dt: number): void;
   /** Debug and tests: set the meter to `v` (0..1) and stop a burning Fever. */
   debugSet(v: number): void;
+}
+
+/**
+ * Roadmap Phase 8: Ride Catch (src/catch). On a ride up, a few gems or coin bags drift across the
+ * shaft beside your cage; a fresh press (input.consumeCatch) as one crosses the cage catches it for
+ * a few seconds of earnings, more for a perfect catch. Nothing appears while the ride's rewarded
+ * Skip offer holds the catch back (gameplay.holds(SDK_HOLD_RIDE)).
+ */
+export interface CatchItemView {
+  /** Slot in use this ride. */
+  on: boolean;
+  /** 0 gem, 1 coin bag. */
+  kind: number;
+  /** -1 drifts in from the left, 1 from the right. */
+  side: number;
+  /** Game second it crosses the cage's centre. */
+  crossAt: number;
+  /** Game second it appeared (fades in). */
+  shownAt: number;
+  /** 0 drifting, 1 caught, 2 missed. */
+  state: number;
+  /** Game second it was caught or missed (fades out). */
+  doneAt: number;
+  perfect: boolean;
+  /** Ore colour of a gem (rarity), a bag's gold otherwise. */
+  rarity: number;
+}
+
+export interface CatchApi {
+  /** Fixed-size slots (check `on`). */
+  readonly items: readonly CatchItemView[];
+  /** A ride up whose catch has opened (items scheduled for the rest of the ride). */
+  active(): boolean;
+  /** Horizontal offset (cells) of slot i from the cage's centre at game second `nowS`. */
+  offsetX(i: number, nowS: number): number;
+  /** Fixed step, after the player (opens, judges presses, expires items). */
+  update(dt: number): void;
 }
 
 export interface MuseumApi {

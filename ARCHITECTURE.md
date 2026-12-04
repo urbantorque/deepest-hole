@@ -42,6 +42,8 @@ your lane (e.g. a local helper) and keep the contract compiling.
 
 **Roadmap Phase 7** added Dig Fever in `src/fever/`: `meter.ts` (`FeverMeter`, the meter's rules as plain data, shared with `tools/sim.ts`) and `fever.ts` (`createFever(ctx): FeverApi`, `ctx.fever`: fills on digs and breaks, fires on `input.consumeFever()` or the HUD's big button, multiplies dig speed and ore value, queues the 3-wide tunnel's cracks and breaks them on its next step with cause `'fever'`). The HUD's meter and button are in `src/ui/hud.ts` with `src/ui/styles.p7f.ts` and `src/ui/i18n/en.p7f.ts`. "More of each layer on your path" is world generation: `isPathCell` / `pathMult` in `src/world/generation.ts` and the lane's extra fault lines in `src/world/faults.ts`, all from `BALANCE.path`.
 
+**Roadmap Phase 8** added Ride Catch in `src/catch/`: `schedule.ts` (the rules as pure functions of `BALANCE.rideCatch`, shared with `tools/sim.ts`) and `catch.ts` (`createRideCatch(ctx): CatchApi`, `ctx.rideCatch`: opens on a ride up once the Skip offer's SDK hold is let go, judges `input.consumeCatch()` presses at each crossing, pays through `economy.addCoins(…, 'catch')`). The items are drawn by `src/render/catchfx.ts` (`CatchFx`, a `ParticleExtras` in the particle meshes' reserved capacity). Quicker surface visits: the economy sells on `surface:arrived`; the inspector stamps the big stamp only for the first stamp or a record (`state.bestGradeScore`, `scoreTrip`), the UI shows `GradeChip` (`src/ui/panels/grade.ts`) otherwise; the hub's footer holds Buy and ride down while the backpack is empty (`src/ui/hub.ts`). The pacing rival crew is in `src/rivals/render.ts`. Strings in `src/ui/i18n/en.p8.ts`, styles in `src/ui/styles.p8.ts`.
+
 Lanes may add any files inside their own directories. Tests go in `tests/<lane-letter>-*.test.ts`
 (e.g. `tests/a-mesher.test.ts`); each lane writes only its own test files.
 
@@ -75,7 +77,7 @@ ui → `render.init(canvas)`, `input.init(canvas)`, `characters.init()`, `museum
 `'offline:earnings'`) → loop start → after the first rendered frame: `loadingStop()`, `gameplay.begin()`.
 
 **Fixed step** (60 Hz, skipped while `ctx.flags.paused`): `clock.advance` → `input.update` →
-`events.update` → `player.update` → `mechanics.update` → `fever.update` (Roadmap Phase 7) → `pets.update` → `hazard.update` →
+`events.update` → `player.update` → `mechanics.update` → `fever.update` (Roadmap Phase 7) → `rideCatch.update` (Roadmap Phase 8) → `pets.update` → `hazard.update` →
 `rivals.update` → `inspector.update` → `museum.update` → `save.update`.
 
 **Render frame**: `ctx.flags.paused = !gameplay.active` → `player.interpolate(alpha)` →
@@ -104,10 +106,13 @@ Full payload types: `src/core/events.ts`. Emitters may reuse payload objects; li
 | `coins:changed`, `sell`, `purchase` | C | D (count-up, sfx), C save, F (firstSell) |
 | `depth:changed`, `depth:record`, `layer:entered`, `mechanic:first` | B | D (HUD, banner, hint), F (lines, certificates, Gerald), A (palette), E (rivals) |
 | `lift:*`, `surface:arrived`, `surface:left` | B | D (ride overlay, hub), F (grade), E (rivals' reactions) |
-| `grade:stamped` | F (on `surface:arrived`) | D (stamp animation, then emits `grade:done`) |
+| `grade:stamped` | F (on `surface:arrived`) | D (stamp animation, then emits `grade:done`; Roadmap Phase 8: `full: false` is the short stamp in the corner and `grade:done` follows after `shortHoldS`) |
 | `grade:done` | D | E ads (midgame if eligible) → emits `surface:ready` |
 | `surface:ready` | E ads | D (opens hub; Pickaxe highlighted first time) |
 | `worm:boost`, `pot:burst`, `fault:*`, `gas:*`, `combo*`, `heat:*`, `void:float`, `phase:blocked` | B | A (fx), D (coins fly, combo counter, sfx), F (lines) |
+| `catch:spawn`, `catch:caught`, `catch:missed`, `catch:whiff` (Roadmap Phase 8) | `src/catch` | D (first-item hint, value pop and coin flight, the pluck and whiff sfx), A (the catch burst) |
+| `catch:wanted` (Roadmap Phase 8) | `src/catch` | D (the ride overlay declines the Skip offer) |
+| `rival:pace` (Roadmap Phase 8) | E rivals render | D (the crew name tag beside its cage) |
 | `fever:ready`, `fever:start`, `fever:end` (Roadmap Phase 7) | `src/fever` | D (meter, big button, first-ready hint, sfx, the score's Peak and drum fill), A (camera punch, ring, sparkles), F (Inspector lines), orders (`METRIC.fever` on start) |
 | `rumble:*`, `cavein`, `cavein:resolved` | B hazard | D (prompt, panel, sfx), A (shake/dust/vignette), F (lines), E ads (revive offered) |
 | `egg:*`, `hatch:start`, `pet:*`, `offline:*` | C (main emits `offline:earnings` at boot) | D (panels, hatch overlay, return card), F (pet models, lines) |
@@ -249,7 +254,7 @@ fossils, rooms, certificates `cert.<depth>.title/.body`, grade verdicts `grade.<
 When `environment !== 'crazygames'`, main exposes `window.__dh`:
 `setDepth(m)` (B `player.teleport` + `debug` breaks), `grant(coins)` (C `addCoins('grant')`),
 `triggerEvent(name)` (E `events.trigger`), `spawnFind(id)` (F `museum.grantFind`),
-`fillBackpack()` (C `debugFillBackpack`), Roadmap Phase 3's `orders.{list,advanceDays,complete,claim,unlock}`, `lode()`, `eggTokens(n)`, `finale(snacks)`, `twist(id)`, `void(m, lamp)`, `voidPreview(kind)`, `voidFx(name, note)`, Roadmap Phase 4's `hatch(kind, rarity, species, sticker)`, `portraits(show)`, `findAt(id)`, `findsHere(ids)`, `findStats()`, Roadmap Phase 5's `online.{status,submit,board}`, Roadmap Phase 6's `score()` (place, level, voices, notes stolen, bakes), `scoreScenes()`, `scoreRender(name, wav, seconds)` and `scoreInstruments()` (offline renders and measurements of the score, loaded on demand as their own chunk; `tools/music.mjs` drives them), Roadmap Phase 7's `fever(v)` (sets the meter to v of full, returns its state) and `fireFever()`, plus `ctx`, `loop`, `forceAdErrors(on)`, `advance(s)`, the perf probe, `clearNews()` and `audioMix()` (Roadmap Phase 1: renders every sound alone through the mix chain and checks it against `src/audio/dev/measure.ts` targets; loaded on demand as its own chunk).
+`fillBackpack()` (C `debugFillBackpack`), Roadmap Phase 3's `orders.{list,advanceDays,complete,claim,unlock}`, `lode()`, `eggTokens(n)`, `finale(snacks)`, `twist(id)`, `void(m, lamp)`, `voidPreview(kind)`, `voidFx(name, note)`, Roadmap Phase 4's `hatch(kind, rarity, species, sticker)`, `portraits(show)`, `findAt(id)`, `findsHere(ids)`, `findStats()`, Roadmap Phase 5's `online.{status,submit,board}`, Roadmap Phase 6's `score()` (place, level, voices, notes stolen, bakes), `scoreScenes()`, `scoreRender(name, wav, seconds)` and `scoreInstruments()` (offline renders and measurements of the score, loaded on demand as their own chunk; `tools/music.mjs` drives them), Roadmap Phase 7's `fever(v)` (sets the meter to v of full, returns its state) and `fireFever()`, Roadmap Phase 8's `rideCatch()` (the catch's state: active, items, catches, perfect, best grade score), plus `ctx`, `loop`, `forceAdErrors(on)`, `advance(s)`, the perf probe, `clearNews()` and `audioMix()` (Roadmap Phase 1: renders every sound alone through the mix chain and checks it against `src/audio/dev/measure.ts` targets; loaded on demand as its own chunk).
 
 ## 11. Shared pure helpers (lead-owned, use them; don't re-implement)
 
@@ -286,7 +291,7 @@ When `environment !== 'crazygames'`, main exposes `window.__dh`:
 `lift-button`, `ride-overlay`, `return-card`, `return-collect`, `return-double`, `cavein-panel`,
 `cavein-ad`, `cavein-pay`, `cavein-letgo`, `event-chip`, `board`, `journal-entry-<findKey>` (with
 `data-found="true|false"`), `toast`, `touch-left`, `touch-right`, `touch-lift`, `touch-float`, `ad-busy`, `hub-inspector` (the hub's Inspector strip).
-Roadmap Phase 6: `music-button` (`aria-pressed="true"` while the music is off). Roadmap Phase 7: `fever-gauge` (the meter, a progressbar) and `fever-button` (the big button, shown while the Fever can fire).
+Roadmap Phase 6: `music-button` (`aria-pressed="true"` while the music is off). Roadmap Phase 7: `fever-gauge` (the meter, a progressbar) and `fever-button` (the big button, shown while the Fever can fire). Roadmap Phase 8: `buy-ride` (Buy and ride down, in the hub footer while the backpack is empty), `grade-chip` (the short stamp) and `grade-best` (the big stamp's Personal best ribbon).
 Roadmap Phase 5: `hub-section-world`, `world-panel`, `world-you`, `world-status`, `world-retry`, `world-mine` (only when a World server is configured).
 Roadmap Phase 4: `hub-section-<shop|pets>` (the rail; `shop-tab-museum` and `shop-tab-rebirth` are rail tabs too; `shop-tab-tools|upgrades|eggs|pets` are the two-pill switches), `hub-place-<museum|eggs|ride|sell|shop>` (lawn signposts).
 Roadmap Phase 3: `hub-orders`, `orders-panel`, `order-claim-<slot>`, `pet-merge-<petId>`, `pet-merge-confirm`, `pet-merge-cancel`, `shop-token-egg-<kind>`, `rebirth-twist-<0|1>`, `rebirth-wake`, `lode-race`, `finale`, `finale-action`, `finale-skip`, `finale-left`, `finale-right`, `finale-card`, `finale-continue`.

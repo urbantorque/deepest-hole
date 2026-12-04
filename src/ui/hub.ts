@@ -63,6 +63,13 @@
  * weekly World Depth Board (panels/world.ts). Like the clipboard it is a pane of its own (no
  * Shop/Pets switch, no lawn sign); opening it fetches the board, nothing polls while closed.
  * Without a server the rail keeps its four sections exactly as before.
+ *
+ * Roadmap Phase 8, quicker surface visits: ore sells on arrival (economy, 'surface:arrived'), so the
+ * footer's first cell holds Buy and ride down (buy-ride) whenever the backpack is empty: one tap
+ * buys the Best buy (the Pickaxe under the FTUE highlight) and rides down. With nothing affordable
+ * it is disabled and names the cheapest next item and the coins still to go. Sell all comes back in
+ * the same cell only while there is ore to sell. The Inspector's first-sell line, which now comes
+ * before the sheet, waits and shows when it opens (showLine), and the arrival sale is announced.
  */
 import type { ShopItemView } from '../core/contracts';
 import { INSPECTOR_TRIGGERS } from '../content/inspector';
@@ -271,6 +278,21 @@ export class Hub {
   private lastOfferMode = '';
   private readonly rideBtn: HTMLButtonElement;
   private readonly rideTxt: TextSlot;
+  /**
+   * Roadmap Phase 8: Buy and ride down, in the Sell button's place while the backpack is empty (ore
+   * sells on arrival now): one tap buys the Best buy and rides down. With nothing affordable it is
+   * disabled and names the cheapest next item and what it still costs.
+   */
+  private readonly buyRideBtn: HTMLButtonElement;
+  private readonly buyRideMain: TextSlot;
+  private readonly buyRideSub: TextSlot;
+  private readonly sellGone: Flag;
+  private readonly buyRideGone: Flag;
+  private lastBuySig = '';
+  /** Roadmap Phase 8: an Inspector strip line (the first sell) that came before the hub opened. */
+  private pendingLine = '';
+  /** Roadmap Phase 8: coins the arrival sale paid this visit (announced to screen readers on open). */
+  private arrivalSale = 0;
   private readonly tabs = new Map<TabId, TabSlot>();
   private readonly rails = new Map<SectionId, RailSlot>();
   /** The two segmented switches (Shop: Tools / Upgrades; Pets: Eggs / Your pets). */
@@ -571,7 +593,22 @@ export class Hub {
     const rideTxt = h(doc, 'span');
     add(this.rideBtn, rideTxt, icon(doc, ICON_DOWN));
     this.rideTxt = new TextSlot(rideTxt);
-    add(counter, this.sellBtn, this.rideBtn, soldSay);
+    // Roadmap Phase 8: Buy and ride down shares the Sell button's cell (one shows at a time, same
+    // height), so Ride down never moves.
+    this.buyRideBtn = button(doc, 'dh-btn--primary dh-sell dh-buyride', null, () => this.buyRide(), kit.unlock);
+    testid(this.buyRideBtn, 'buy-ride');
+    const brWrap = h(doc, 'span', 'dh-sell__txt');
+    const brMain = h(doc, 'span', 'dh-sell__main');
+    const brSub = h(doc, 'span', 'dh-sell__sub');
+    add(brWrap, brMain, brSub);
+    add(this.buyRideBtn, icon(doc, ICON_DOWN), brWrap);
+    this.buyRideMain = new TextSlot(brMain);
+    this.buyRideSub = new TextSlot(brSub);
+    const mainCell = h(doc, 'div', 'dh-counter__main');
+    add(mainCell, this.sellBtn, this.buyRideBtn);
+    this.sellGone = new Flag(this.sellBtn, 'dh-gone');
+    this.buyRideGone = new Flag(this.buyRideBtn, 'dh-gone');
+    add(counter, mainCell, this.rideBtn, soldSay);
     add(foot, offer, counter);
     add(sheet, head, rail, main, foot);
 
@@ -932,8 +969,29 @@ export class Hub {
     // The Best buy first in Upgrades, set while nothing shows (select() does it as the view appears).
     this.upgrades.orderBestFirst();
     this.select(tab ?? this.bestHome() ?? this.lastShop);
+    this.lastBuySig = '';
     this.update10();
     this.greetOrders();
+    // Roadmap Phase 8: the sale happened on arrival, before the sheet: say it now, and show the
+    // first-sell line that came with it.
+    if (this.arrivalSale > 0) this.soldSay.set(t('hub.sold', { v: fmtCoins(this.arrivalSale) }));
+    this.arrivalSale = 0;
+    if (this.pendingLine) {
+      const line = this.pendingLine;
+      this.pendingLine = '';
+      this.showLine(line);
+    }
+  }
+
+  /** Roadmap Phase 8: ore sold on arrival (the hub is still closed); announced when it opens. */
+  noteArrivalSale(amount: number): void {
+    if (amount > 0) this.arrivalSale = amount;
+  }
+
+  /** Roadmap Phase 8: a new surface visit begins (or ends): drop what belonged to the last one. */
+  newVisit(): void {
+    this.pendingLine = '';
+    this.arrivalSale = 0;
   }
 
   hide(): void {
@@ -995,7 +1053,12 @@ export class Hub {
    * already up stays at least HUB_SAY_MIN_S; a newer one waits that long, then replaces it.
    */
   showLine(text: string): void {
-    if (!this.isOpen || !text) return;
+    if (!text) return;
+    if (!this.isOpen) {
+      // Roadmap Phase 8: the first sale now happens on arrival, before the sheet opens.
+      this.pendingLine = text;
+      return;
+    }
     if (this.sayLeft > 0 && this.sayUp < HUB_SAY_MIN_S) {
       this.sayNext = text;
       return;
@@ -1092,6 +1155,73 @@ export class Hub {
     this.update10();
   }
 
+  /**
+   * Roadmap Phase 8: what Buy and ride down buys: the Best buy, or while the FTUE's "Start here!"
+   * Pickaxe highlight is up (no Best buy then), the Pickaxe when it is affordable. null: nothing.
+   */
+  private rideKind(items: readonly ShopItemView[]): BuyKind | null {
+    if (!this.pickaxeHint()) return this.bestKind;
+    const tool = itemOfKind(items, 'tool');
+    return tool && tool.affordable && !tool.maxed && !tool.locked ? 'tool' : null;
+  }
+
+  /** Roadmap Phase 8: the button's two lines (written only when they change). */
+  private refreshBuyRide(): void {
+    const ctx = this.kit.ctx;
+    const items = ctx.economy.shopItems();
+    const kind = this.rideKind(items);
+    const ride = ctx.state.player.returnY >= 0;
+    let main: string;
+    let sub: string;
+    let aria: string;
+    if (kind) {
+      const it = itemOfKind(items, kind)!;
+      const p = { item: t(it.nameKey), cost: fmtCoins(it.cost) };
+      main = t(ride ? 'hub.buyRide' : 'hub.buyDig');
+      sub = t('hub.buyRide.item', p);
+      aria = t(ride ? 'hub.buyRide.aria' : 'hub.buyDig.aria', p);
+    } else {
+      let next: ShopItemView | null = null;
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (it.maxed || it.locked || !(it.cost > 0) || !this.allowBuy(it.kind)) continue;
+        if (!next || it.cost < next.cost) next = it;
+      }
+      main = t('hub.saving');
+      sub = next ? t('hub.saving.next', { item: t(next.nameKey), cost: fmtCoins(Math.max(0, next.cost - Math.floor(ctx.state.coins))) }) : '';
+      aria = sub ? main + '. ' + sub : main;
+    }
+    const sig = (kind ?? '-') + '|' + main + '|' + sub;
+    if (sig === this.lastBuySig) return;
+    this.lastBuySig = sig;
+    this.buyRideMain.set(main);
+    this.buyRideSub.set(sub);
+    this.buyRideBtn.disabled = !kind;
+    this.buyRideBtn.setAttribute('aria-label', aria);
+  }
+
+  /** Roadmap Phase 8: buy the Best buy, then ride down (one tap). */
+  private buyRide(): void {
+    const ctx = this.kit.ctx;
+    if (this.kit.busy?.() === true) return;
+    const items = ctx.economy.shopItems();
+    const kind = this.rideKind(items);
+    if (!kind) return;
+    const it = itemOfKind(items, kind)!;
+    const name = t(it.nameKey);
+    const level = it.level;
+    if (!ctx.economy.buy(kind)) {
+      this.kit.toast('toast.notEnoughCoins', undefined, 'warn');
+      this.lastBuySig = '';
+      this.update10();
+      return;
+    }
+    if (kind === 'tool') this.hooks.ftue.onToolBought();
+    if (kind === 'tool' && level > 0) this.kit.toast('toast.boughtLevel', { item: name, level }, 'good');
+    else this.kit.toast('toast.bought', { item: name }, 'good');
+    this.rideDown();
+  }
+
   private rideDown(): void {
     const ctx = this.kit.ctx;
     if (this.kit.busy?.() === true) return;
@@ -1115,6 +1245,9 @@ export class Hub {
       this.lastSellCount = count;
       this.sellTxt.set(count > 0 ? t('hub.sellAll', { value: fmtCoins(value) }) : t('hub.sellEmpty'));
       this.sellBtn.disabled = count <= 0;
+      // Roadmap Phase 8: Sell only while there is ore to sell (it sells on arrival now).
+      this.sellGone.set(count <= 0);
+      this.buyRideGone.set(count > 0);
       this.signs.setSell(count > 0 ? fmtCoins(value) : null);
     }
     const cap = ctx.economy.backpackCapacity();
@@ -1163,6 +1296,7 @@ export class Hub {
     }
 
     this.rideTxt.set(st.player.returnY >= 0 ? t('hub.rideDown') : t('hub.digDown'));
+    if (count <= 0) this.refreshBuyRide();
 
     // The FTUE Pickaxe highlight started or stopped since the last advice: recompute (rare).
     if (this.pickaxeHint() !== this.adviceHint) this.refreshAdvice();
@@ -1211,6 +1345,12 @@ export class Hub {
 }
 
 /** No tool, upgrade or pet bought yet: before the first purchase only the tool can be the Best buy. */
+/** The shop item of `kind` among the economy's reused views (read at once, never kept). */
+function itemOfKind(items: readonly ShopItemView[], kind: BuyKind): ShopItemView | null {
+  for (let i = 0; i < items.length; i++) if (items[i].kind === kind) return items[i];
+  return null;
+}
+
 function neverBought(st: { tool: { tier: number; level: number }; upgrades: Record<UpgradeKind, number>; pets: readonly unknown[] }): boolean {
   if (st.tool.tier > 0 || st.tool.level > 0 || st.pets.length > 0) return false;
   for (const k of UPGRADE_KINDS) if ((st.upgrades[k] ?? 0) > 0) return false;

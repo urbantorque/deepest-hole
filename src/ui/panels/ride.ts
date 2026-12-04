@@ -19,17 +19,22 @@
  * downSpeedMult x faster, capped at maxRideDownS (5 s). Nothing here assumes a ride length: the
  * overlay reads lift.durationS / lift.t / lift.remainingS, and the hub's estimate uses the 'down'
  * timing. With today's numbers only rides up from past skipRideMinS x lift speed offer Skip.
+ * Roadmap Phase 8 (Ride Catch, src/catch): the offer is decided at the ride's start (onRideStart),
+ * shows for the first lift.skipOfferS of the ride at most, and goes at once on a catch press
+ * ('catch:wanted'). Ride Catch opens only once the hold is let go, so the rewarded Skip and the
+ * catch (a moment of play) are never on screen together.
  */
 import type { Ctx } from '../../core/context';
 import { DIG_MAX_X, DIG_MIN_X } from '../../core/field';
+import { SDK_HOLD_RIDE } from '../../core/ids';
 import { Flag, NumSlot, TextSlot, VarSlot, Vis, add, button, h, icon, testid } from '../dom';
 import { ICON_DOWN, ICON_UP, ICON_VIDEO } from '../icons';
 import { t } from '../i18n';
 import { groupInt, newPair, pairState } from '../logic/core';
 import type { Kit } from '../kit';
 
-/** SDK-only hold reason while the rewarded Skip is offered. */
-export const RIDE_HOLD = 'ride';
+/** SDK-only hold reason while the rewarded Skip is offered (core/ids.ts: Ride Catch reads it too). */
+export const RIDE_HOLD = SDK_HOLD_RIDE;
 
 /** Least seconds left on a ride for the Skip to show (the overlay's own rule below). */
 const SKIP_MIN_LEFT_S = 1.5;
@@ -150,9 +155,23 @@ export class RideOverlay {
     this.noticeVis.set(false);
   }
 
-  /** New ride: the decline only lasts for one ride. */
+  /**
+   * New ride: the decline only lasts for one ride. Roadmap Phase 8: the offer is decided now, not at
+   * the next HUD pass, so the hold is in place before Ride Catch's first step looks at it.
+   */
   onRideStart(): void {
     this.declined = false;
+    this.update10();
+  }
+
+  /**
+   * Roadmap Phase 8: a catch press (Space, a click or a tap on the playfield) while Skip is on
+   * screen: the player wants to play, so the offer goes and Ride Catch opens.
+   */
+  onCatchWanted(): void {
+    if (!this.holding) return;
+    this.declined = true;
+    this.update10();
   }
 
   /** The SDK-only hold is held right now (tests). */
@@ -208,6 +227,8 @@ export class RideOverlay {
     this.depth.set(Math.floor(ctx.player.depth()));
     this.prog.set(Math.round(Math.max(0, Math.min(1, lift.t)) * 100) / 100);
     const long = lift.durationS > ctx.balance.lift.skipRideMinS && lift.remainingS > SKIP_MIN_LEFT_S;
+    // Roadmap Phase 8: offered for the first skipOfferS of a ride up, then Ride Catch has the rest.
+    if (up && lift.durationS * lift.t >= ctx.balance.lift.skipOfferS) this.declined = true;
     const open = !this.declined && !ctx.ads.busy && long;
     pairState(ctx.ads, 'skipRide', open, this.pair);
     this.adVis.set(this.pair.ad);

@@ -28,6 +28,7 @@ import { createCharacters } from './characters/characters';
 import { createMuseum } from './museum/museum';
 import { createOrders } from './orders/orders';
 import { createFever } from './fever/fever';
+import { createRideCatch } from './catch/catch';
 import { createOnline } from './online/online';
 import { createUi } from './ui/ui';
 import { createAudio } from './audio/audio';
@@ -103,6 +104,8 @@ export function createGame(opts: GameOptions): Game {
   ctx.fever = createFever(ctx);
   ctx.hazard = createHazard(ctx);
   ctx.player = createPlayer(ctx);
+  // Roadmap Phase 8: Ride Catch (reads the lift, input, economy and the ride's Skip hold from update() on).
+  ctx.rideCatch = createRideCatch(ctx);
   ctx.rivals = createRivals(ctx);
   ctx.events = createEvents(ctx);
   ctx.inspector = createInspector(ctx);
@@ -130,6 +133,7 @@ export function createGame(opts: GameOptions): Game {
       ctx.player.update(dt);
       ctx.mechanics.update(dt);
       ctx.fever.update(dt);
+      ctx.rideCatch.update(dt);
       ctx.pets.update(dt);
       ctx.economy.update(dt);
       ctx.hazard.update(dt);

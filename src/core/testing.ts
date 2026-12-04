@@ -13,6 +13,7 @@ import type {
   EconomyApi,
   EventsApi,
   FeverApi,
+  CatchApi,
   GameplayApi,
   HazardApi,
   InputApi,
@@ -247,6 +248,7 @@ export function noopInput(): InputApi {
     update: noop,
     consumeLift: () => false,
     consumeFever: () => false,
+    consumeCatch: () => false,
     setVirtual: noop,
     setEnabled: noop,
   };
@@ -487,6 +489,11 @@ export function noopFever(): FeverApi {
   };
 }
 
+/** Roadmap Phase 8: a Ride Catch that never opens. */
+export function noopCatch(): CatchApi {
+  return { items: [], active: () => false, offsetX: () => 0, update: noop };
+}
+
 export function noopAudio(): AudioApi {
   return { init: noop, unlock: noop, muted: false, setMuted: noop, musicOn: true, setMusic: noop, setAdMuted: noop, update: noop };
 }
@@ -526,6 +533,7 @@ export function createTestCtx(overrides: Partial<Ctx> = {}): Ctx & { clock: Test
     orders: noopOrders(),
     online: noopOnline(),
     fever: noopFever(),
+    rideCatch: noopCatch(),
     ui: noopUi(),
     audio: noopAudio(),
     ...overrides,

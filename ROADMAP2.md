@@ -185,6 +185,13 @@ It steps down one level after about 8 s without digging.
 
 ### Phase 8: Less waiting, more playing
 
+**Status: built, not yet played** (`DECISIONS.md` "Roadmap Phase 8"). What changed from the plan below:
+- **The visit model is about 8 s:** the sim prices a visit at 7 s beyond what it times itself (the big stamp, purchases past the first); its mean visit, pet hatches aside, is 7.8–9.2 s for the checked profiles (5.6–6.1 s for the pure hold-Space players). The e2e test measures the game's own part, from calling the lift at 12 m to the hub on screen, at 5.0–5.2 s.
+- **Skip and the catch never share the screen:** the rewarded Skip shows for the first 3 s of a ride up at most, the catch opens after it, and a catch press drops the offer.
+- **Dig Fever starts after the third trip** (was the first): with shorter visits the opening came half a minute sooner, and the greedy player's first egg fell under its 4-minute floor.
+- **Rival cages:** one crew next door rides up beside you on a ride of 2.5 s or more and waves or shakes a fist, judged against the depth board as the cages come level.
+- **Pacing:** control time is 75.0–83.3% for every checked profile (floor 75%, was 60%): 10–16% of play is on the surface and 7–9% on rides without a catch, against 29% before. Every SPEC §4 window holds on the canonical seed, and the Ride Catch pays 1.8–3.0% of earnings. Over six seeds 24 of 42 profile runs pass every check (Phase 7: 31), and the Laser costs 224M, about an hour of Void earnings, so the greedy player still meets Gerald after 3 h (`CUT_CORNERS.md` #62).
+
 **Goal:** turn the 29% of play spent on surface visits and rides into play, or cut it.
 
 - **Quicker surface visits:**

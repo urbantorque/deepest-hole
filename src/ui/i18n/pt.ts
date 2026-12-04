@@ -1317,4 +1317,20 @@ export const pt: Record<string, string> = {
   'insp.fever.start.1': 'Três blocos de largura. Isso não é um buraco, é um corredor.',
   'insp.fever.start.2': 'Calma aí. Alguns de nós estão segurando pranchetas.',
   'insp.fever.start.3': 'Vou arquivar isso como “entusiasmo”. De novo.',
+
+  // ---- Roadmap Phase 8: quicker surface visits, Ride Catch (en.p8.ts) ----
+  'hub.buyRide': 'Comprar e descer',
+  'hub.buyDig': 'Comprar e cavar',
+  'hub.buyRide.item': '{item} · {cost}',
+  'hub.buyRide.aria': 'Comprar e descer: {item} por {cost} moedas',
+  'hub.buyDig.aria': 'Comprar e cavar: {item} por {cost} moedas',
+  'hub.saving': 'Juntando moedas',
+  'hub.saving.next': '{item}: faltam {cost}',
+  'grade.best': 'Recorde pessoal',
+  'grade.short': 'Nota do buraco {grade}',
+  'hint.catch.desktop': 'Algo vem flutuando poço acima! Aperte Espaço quando passar pela cabine.',
+  'hint.catch.touch': 'Algo vem flutuando poço acima! Toque quando passar pela cabine.',
+  'pop.perfect': 'PERFEITO!',
+  'rival.pace.ahead': '{crew} acena',
+  'rival.pace.behind': '{crew} sacode o punho',
 };

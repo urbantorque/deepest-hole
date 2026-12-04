@@ -1300,4 +1300,20 @@ export const es: Record<string, string> = {
   'insp.fever.start.1': 'Tres bloques de ancho. Eso no es un hoyo, es un pasillo.',
   'insp.fever.start.2': 'Con calma. Algunos sostenemos portapapeles.',
   'insp.fever.start.3': 'Lo archivo como «entusiasmo». Otra vez.',
+
+  // ---- Roadmap Phase 8: quicker surface visits, Ride Catch (en.p8.ts) ----
+  'hub.buyRide': 'Comprar y bajar',
+  'hub.buyDig': 'Comprar y cavar',
+  'hub.buyRide.item': '{item} · {cost}',
+  'hub.buyRide.aria': 'Comprar y bajar: {item} por {cost} monedas',
+  'hub.buyDig.aria': 'Comprar y cavar: {item} por {cost} monedas',
+  'hub.saving': 'Ahorrando',
+  'hub.saving.next': '{item}: faltan {cost}',
+  'grade.best': 'Récord personal',
+  'grade.short': 'Nota del hoyo {grade}',
+  'hint.catch.desktop': '¡Algo sube flotando por el pozo! Pulsa Espacio cuando pase junto a la cabina.',
+  'hint.catch.touch': '¡Algo sube flotando por el pozo! Toca la pantalla cuando pase junto a la cabina.',
+  'pop.perfect': '¡PERFECTO!',
+  'rival.pace.ahead': '{crew} saluda',
+  'rival.pace.behind': '{crew} agita el puño',
 };

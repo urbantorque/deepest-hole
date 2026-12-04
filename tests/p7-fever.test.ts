@@ -146,7 +146,7 @@ describe('Phase 7: Dig Fever in the game', () => {
   it('fires only underground, and burns: x4 dig speed, Peak events, then ends', () => {
     const g = boot();
     const ctx = g.ctx;
-    ctx.state.stats.trips = 1;
+    ctx.state.stats.trips = ctx.balance.fever.unlockTrips;
     ctx.fever.debugSet(1);
     expect(ctx.player.atSurface).toBe(true);
     expect(ctx.fever.canFire()).toBe(false);
@@ -174,7 +174,7 @@ describe('Phase 7: Dig Fever in the game', () => {
   it('every block dug while it burns cracks the two beside it (cause fever): a 3-wide tunnel', () => {
     const g = boot();
     const ctx = g.ctx;
-    ctx.state.stats.trips = 1;
+    ctx.state.stats.trips = ctx.balance.fever.unlockTrips;
     goDown(ctx, 30);
     ctx.fever.debugSet(1);
     expect(ctx.fever.fire()).toBe(true);
@@ -204,7 +204,7 @@ describe('Phase 7: Dig Fever in the game', () => {
   it('doubles ore value while it burns; the ore fills the backpack unless freeOre is on', () => {
     const g = boot();
     const ctx = g.ctx;
-    ctx.state.stats.trips = 1;
+    ctx.state.stats.trips = ctx.balance.fever.unlockTrips;
     goDown(ctx, 30);
     const eco = ctx.economy;
     const seen: { value: number; fever: boolean }[] = [];
@@ -299,7 +299,7 @@ describe('Phase 7: Dig Fever in the game', () => {
     const g = boot();
     let pressed = false;
     g.ctx.input = { ...g.ctx.input, consumeFever: () => (pressed ? ((pressed = false), true) : false) };
-    g.ctx.state.stats.trips = 1;
+    g.ctx.state.stats.trips = g.ctx.balance.fever.unlockTrips;
     goDown(g.ctx, 30);
     g.ctx.fever.debugSet(1);
     pressed = true;
@@ -324,7 +324,7 @@ describe('Phase 7: Dig Fever in the game', () => {
     const ctx = g.ctx;
     const said: string[] = [];
     ctx.bus.on('inspector:say', (p) => said.push(p.key));
-    ctx.state.stats.trips = 1;
+    ctx.state.stats.trips = ctx.balance.fever.unlockTrips;
     goDown(ctx, 30);
     ctx.world.breakCell(ctx.player.x, ctx.player.y + 1, 'dig'); // the first dig opens the Inspector
     // Arriving at 30 m says two lines (10 m, then Clay a line gap later); wait them out so the Fever

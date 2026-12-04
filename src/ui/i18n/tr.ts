@@ -1327,4 +1327,20 @@ export const tr: Record<string, string> = {
   'insp.fever.start.1': 'Üç blok genişliğinde. Bu artık çukur değil, koridor.',
   'insp.fever.start.2': 'Yavaş ol. Bazılarımız elinde pano tutuyor.',
   'insp.fever.start.3': 'Bunu yine “heves” diye dosyalıyorum.',
+
+  // ---- Roadmap Phase 8: quicker surface visits, Ride Catch (en.p8.ts) ----
+  'hub.buyRide': 'Al ve aşağı in',
+  'hub.buyDig': 'Al ve kaz',
+  'hub.buyRide.item': '{item} · {cost}',
+  'hub.buyRide.aria': 'Al ve aşağı in: {item}, {cost} para',
+  'hub.buyDig.aria': 'Al ve kaz: {item}, {cost} para',
+  'hub.saving': 'Biriktiriyorsun',
+  'hub.saving.next': '{item} için {cost} daha',
+  'grade.best': 'Kişisel rekor',
+  'grade.short': 'Çukur notu {grade}',
+  'hint.catch.desktop': 'Kuyuda yukarı doğru bir şey süzülüyor! Kabinin önünden geçerken Boşluk tuşuna bas.',
+  'hint.catch.touch': 'Kuyuda yukarı doğru bir şey süzülüyor! Kabinin önünden geçerken ekrana dokun.',
+  'pop.perfect': 'MÜKEMMEL!',
+  'rival.pace.ahead': '{crew} el sallıyor',
+  'rival.pace.behind': '{crew} yumruk sallıyor',
 };
