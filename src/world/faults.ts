@@ -10,6 +10,7 @@
  * gutters), so every line that touches the diggable area lies entirely inside it and the player
  * always gets the whole 4–8 cell chain. faultLineCells still filters to diggable cells.
  * Lines never touch each other (8-neighbourhood) and avoid rooms (+1 margin) and placed points.
+ * Roadmap Phase 7: the diggable area gets BALANCE.path.faultMult times the lines per 100 cells.
  *
  * faultId = band * 64 + index within the band (stable for a seed).
  */
@@ -87,7 +88,8 @@ function buildBand(p: WorldPlacement, c: FaultCache, b: number): void {
       const xMax = REGIONS[reg][1];
       const width = xMax - xMin + 1;
       if (width < lenMin) continue;
-      const expected = (width * usable * linesPer100Cells) / 100;
+      // Roadmap Phase 7: more lines in the diggable area (region 0), where the player digs.
+      const expected = (width * usable * linesPer100Cells * (reg === 0 ? BALANCE.path.faultMult : 1)) / 100;
       const n = Math.floor(expected + hash01(seed, b, reg, SALT_N));
       for (let i = 0; i < n && count < LINES_PER_BAND; i++) {
         for (let t = 0; t < ATTEMPTS; t++) {

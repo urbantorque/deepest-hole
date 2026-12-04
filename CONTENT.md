@@ -8,7 +8,7 @@ Every Inspector line, Weird Find, fossil set, room note, certificate and Hole Gr
 - **Rules:** Inspector lines and grade verdicts at most 14 words; find descriptions at most 12. PEGI 12, no brands, no real people, no mean jokes, never a word about ads. Curly quotes, no em dashes. The only placeholder is `{crew}` (overtakes).
 - **Variant 0** of each trigger is the canonical line, said the first time the trigger fires (all SPEC seed lines are variant 0). After that the Inspector picks unused variants: no line repeats within a session.
 
-**Counts:** 293 Inspector lines (253 across 69 triggers, plus 40 one-off find lines), 40 Weird Finds, 4 fossil sets of 5 pieces, 6 Buried Rooms, 4 certificates, 50 grade verdicts.
+**Counts:** 300 Inspector lines (260 across 71 triggers, plus 40 one-off find lines), 40 Weird Finds, 4 fossil sets of 5 pieces, 6 Buried Rooms, 4 certificates, 50 grade verdicts.
 
 ## Contents
 
@@ -760,6 +760,27 @@ When: `rebirth:done` into a potLuck field (pots pay triple, stray pots deeper do
 | 0 | Pots here pay triple. Someone buried their savings. Several someones. |
 | 1 | Pot luck field. Break every pot you see. For science. |
 | 2 | Stray pots turn up deeper down here too. Keep your eyes peeled. |
+
+### `fever.ready`
+
+When: the first `fever:ready` of a session (the meter is full; variant 0 is the seed line).
+
+| # | Line |
+|---|---|
+| 0 | Fever is not an approved digging posture. I’ll allow it. |
+| 1 | Your meter’s full. My form has no box for that. |
+| 2 | Fully charged, are we? Do try to stay in the lane. |
+
+### `fever.start`
+
+When: `fever:start` (the player fired it; no repeats within a session, so the first four Fevers at most).
+
+| # | Line |
+|---|---|
+| 0 | Fever is not an approved digging posture. |
+| 1 | Three blocks wide. That’s not a hole, that’s a corridor. |
+| 2 | Steady on. Some of us are holding clipboards. |
+| 3 | I’ll file this under “enthusiasm”. Again. |
 
 ## 2. One-off Weird Find lines
 

@@ -117,6 +117,23 @@ Before playing, listen to the previews: `node tools/music.mjs` writes them to `a
 
 `__dh.score()` in the console shows the place, level and voice count. Note anything that grates, with the place and level.
 
+## Phase 7 checks (Dig Fever, and the layers on your path; one person, 20 minutes, keyboard and then a phone)
+
+Play from a fresh save. The meter appears on the second dive.
+
+- **Do they find it?** Without telling them, does the player notice the meter, read the "Dig Fever is ready" hint and fire it? On a phone, do they tap the big button within a few seconds?
+- **Does it feel like a power spike?** While it burns: does the 3-wide tunnel, the camera punch, the yellow edge glow and the drum fill into Peak feel exciting, or noisy? Is 8 s too short or too long?
+- **Is it a decision?** After a few Fevers, ask: "When do you fire it?" Good answers name a moment (a hard row, a race, the Temple, a Board place). "As soon as it's full" means it is not a decision yet.
+- **The pace of the meter:** does it fill about once a minute and a half of digging? Does waiting for it feel like a chore?
+- **The button on touch** (800x450 and a real phone): easy to hit with a thumb while holding dig? Does it ever hide something important?
+- **The Inspector:** the "Fever is not an approved digging posture" line once, and a line when it fires. Funny, or too much?
+- **The Work Order** "Fire Dig Fever 3 times" (offered after the first Fever): does it read clearly?
+- **The Digger pet:** with Digger pets equipped, does the meter fill noticeably faster?
+- **Layers on your path:** holding dig straight down, do you meet worms (Topsoil), pots (Clay), fault lines (Stone), gas (Basalt) and crystal clusters (Crystal) often, about every 30–45 s? Too often?
+- **Music:** does the drum fill land on the beat, and does the Peak drop back down when the Fever ends?
+
+`__dh.fever()` shows the meter; `__dh.fever(1)` fills it and `__dh.fireFever()` fires it. Note the depth and layer of anything that feels off.
+
 ## Results (fill in)
 
 | Player | Device | Q1 | Q2 | Q3 | Q4 | First sell | Rides | Top quote |

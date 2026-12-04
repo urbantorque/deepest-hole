@@ -211,6 +211,8 @@ export function serializeState(state: GameState): string {
     templeSolved: s.templeSolved,
     // Roadmap Phase 6 (older saves read music on).
     musicOff: s.musicOff,
+    // Roadmap Phase 7 (older saves read an empty meter).
+    fever: Math.round(s.fever * 100) / 100,
   };
   return JSON.stringify(out);
 }
@@ -465,6 +467,7 @@ function readCurrent(raw: Raw, nowMs: number): GameState | null {
       merges: int(st.merges, 0, 0),
       lodesWon: int(st.lodesWon, 0, 0),
       finales: int(st.finales, 0, 0),
+      fevers: int(st.fevers, 0, 0),
     };
   }
 
@@ -492,6 +495,8 @@ function readCurrent(raw: Raw, nowMs: number): GameState | null {
   s.twistPick = twistOf(raw.twistPick);
   s.keepsakes = decodeBits(raw.keepsakes, KEEPSAKE_COUNT);
   s.templeSolved = bool(raw.templeSolved, false);
+  // Roadmap Phase 7.
+  s.fever = num(raw.fever, 0, 0, BALANCE.fever.full);
   return s;
 }
 

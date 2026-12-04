@@ -58,13 +58,15 @@ export const METRIC = {
   signOff: 18,
   /** 'lode:ended' won by the player. */
   lode: 19,
+  /** Roadmap Phase 7: 'fever:start' (the player fired Dig Fever). */
+  fever: 20,
 } as const;
 export type MetricId = (typeof METRIC)[keyof typeof METRIC];
 
 export type OrderKind = 'dig' | 'haul' | 'ore' | 'mech' | 'life' | 'week';
 
 /** Extra eligibility checks (src/orders/orders.ts eligible()). */
-export type OrderNeed = 'none' | 'pet' | 'digger' | 'crews' | 'rumble' | 'lode' | 'finds';
+export type OrderNeed = 'none' | 'pet' | 'digger' | 'crews' | 'rumble' | 'lode' | 'finds' | 'fever';
 
 export interface OrderDef {
   key: string;
@@ -149,6 +151,8 @@ export const ORDER_DEFS: readonly OrderDef[] = [
   def('golden', 'week', METRIC.ore, { golden: true, one: true }),
   def('mythic', 'week', METRIC.ore, { minRarity: RARITY.Mythic, from: LAYER.Crystal, one: true }),
   def('lode', 'week', METRIC.lode, { need: 'lode', one: true }),
+  // Roadmap Phase 7: offered once the player has fired Dig Fever at least once.
+  def('fever', 'life', METRIC.fever, { need: 'fever', one: true }),
 ];
 
 /** Index of a design by key (tests, debug), or -1. */

@@ -176,6 +176,8 @@ export interface GameState {
     merges: number;
     lodesWon: number;
     finales: number;
+    /** Roadmap Phase 7: Dig Fevers fired. */
+    fevers: number;
   };
 
   // ---- Roadmap Phase 3: reasons to return ---------------------------------------------
@@ -200,6 +202,8 @@ export interface GameState {
   keepsakes: boolean[];
   /** Crystal Temple solved in this field (lane P). Reset on rebirth. */
   templeSolved: boolean;
+  /** Roadmap Phase 7: Dig Fever meter points (0..BALANCE.fever.full). Kept across trips and rebirths. */
+  fever: number;
 }
 
 /** Cooldown keys stored in state.cooldowns (wall ms). */
@@ -259,7 +263,7 @@ export function createInitialState(nowMs: number): GameState {
     musicOff: false,
     lastSeen: nowMs,
     trip: newTrip(0),
-    stats: { trips: 0, blocksBroken: 0, oreMined: 0, caveIns: 0, rumblesEscaped: 0, ordersClaimed: 0, merges: 0, lodesWon: 0, finales: 0 },
+    stats: { trips: 0, blocksBroken: 0, oreMined: 0, caveIns: 0, rumblesEscaped: 0, ordersClaimed: 0, merges: 0, lodesWon: 0, finales: 0, fevers: 0 },
     orders: newOrdersState(),
     eggTokens: 0,
     tokenEggs: new Array(EGG_KIND_COUNT).fill(0),
@@ -269,6 +273,7 @@ export function createInitialState(nowMs: number): GameState {
     twistPick: 'none',
     keepsakes: new Array(KEEPSAKE_COUNT).fill(false),
     templeSolved: false,
+    fever: 0,
   };
 }
 

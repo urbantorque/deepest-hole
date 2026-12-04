@@ -38,7 +38,7 @@ import { IdleJobs, browserIdle } from './idle';
 import { HOLD_DT_SCALE, contactPoint, gemCount, hitStyle, impactOf, kickDirection, type Contact, type Impact } from './juice';
 import { createLampUniforms, createLitMaterial, createTerrainMaterial, createTerrainSkyMaterial, MAX_LIGHTS } from './materials';
 import type { CellSampler } from './mesher';
-import { CHIME_COLORS, CRYSTAL_COLORS, FAULT_GLOW, LIN_AMBIENT, LIN_BG, LAYER_PALETTES, LODE_GLOW, blockColorHex } from './palette';
+import { CHIME_COLORS, CRYSTAL_COLORS, FAULT_GLOW, FEVER_GLOW, FEVER_PALE, LIN_AMBIENT, LIN_BG, LAYER_PALETTES, LODE_GLOW, blockColorHex } from './palette';
 import { Particles, type AmbientKind } from './particles';
 import { Surface } from './surface';
 import { createVoidDebug, type VoidDebugApi, type VoidDebugTarget } from './voiddebug';
@@ -478,6 +478,8 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     else if (p.special === SPECIAL.MotherLode) particles.sparkle(wx, wy, LODE_GLOW, 10);
     else if (p.special === SPECIAL.Chime && p.crystalColor >= 0 && p.crystalColor < 4) particles.sparkle(wx, wy, CHIME_COLORS[p.crystalColor], 6);
     if (p.cause === 'chain') rig.shake(0.05, 0.12);
+    // Roadmap Phase 7: a cell the Dig Fever cracked beside the tunnel spits Fever sparks.
+    else if (p.cause === 'fever') particles.sparkle(wx, wy, FEVER_GLOW, 2);
     else if (p.cause === 'blast') rig.shake(0.2, 0.35);
   });
   bus.on('block:hit', (p) => {
@@ -597,6 +599,21 @@ export function createRender(ctx: Ctx): RenderApi & { readonly internals: Render
     if (p.mutation === MUTATION.Golden) particles.sparkle(wx, wy, 0xffd23a, 10);
     else if (p.mutation === MUTATION.Crystal) particles.sparkle(wx, wy, 0x9ff6ff, 10);
     else if (p.mutation === MUTATION.Rainbow) for (let i = 0; i < 4; i++) particles.sparkle(wx, wy, CRYSTAL_COLORS[i], 4);
+  });
+  // Roadmap Phase 7: Dig Fever fires with a camera punch down the shaft and a ring of sparks at the
+  // miner; it ends with a last fizz. (Its gems fly to the miner like every ore pop, above.)
+  bus.on('fever:start', () => {
+    if (capture) return;
+    const px = ctx.player.renderX;
+    const py = ctx.player.renderY + 0.4;
+    rig.kick(0, -1, 0.2, 0.4);
+    rig.shake(0.14, 0.35);
+    particles.ring(px, py, FEVER_GLOW, 2.4, 0.55);
+    particles.sparkle(px, py, FEVER_GLOW, 16);
+    particles.burst(px, py, FEVER_PALE, 14, 1.6);
+  });
+  bus.on('fever:end', () => {
+    if (!capture) particles.sparkle(ctx.player.renderX, ctx.player.renderY + 0.4, FEVER_PALE, 8);
   });
   bus.on('combo', (p) => {
     const c = p.color >= 0 && p.color < 4 ? CRYSTAL_COLORS[p.color] : 0xffffff;

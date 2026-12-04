@@ -134,6 +134,9 @@ export const INSPECTOR_TRIGGERS: readonly InspectorTrigger[] = [
   { id: 'twist.secondWendy', variants: 3, milestone: true, when: "'rebirth:done' into a secondWendy field (Wendy’s twin, Wanda, passes on Gold Rush and Crystal Rain)" },
   { id: 'twist.fossilBeds', variants: 3, milestone: true, when: "'rebirth:done' into a fossilBeds field (Fossil eggs turn up as you dig)" },
   { id: 'twist.potLuck', variants: 3, milestone: true, when: "'rebirth:done' into a potLuck field (pots pay triple, stray pots deeper down)" },
+  // Roadmap Phase 7: Dig Fever (src/fever). Lines never name the control: the UI hint does.
+  { id: 'fever.ready', variants: 3, milestone: false, moment: true, when: "the first 'fever:ready' of a session (the meter is full; variant 0 is the seed line)" },
+  { id: 'fever.start', variants: 4, milestone: false, moment: true, when: "'fever:start' (the player fired it; no repeats within a session, so the first four Fevers at most)" },
 ];
 
 /**

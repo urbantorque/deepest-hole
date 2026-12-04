@@ -321,16 +321,19 @@ describe('A world generation: spawn vein side band (QA R2-01)', () => {
 
 describe('A world generation: layers, HP, edges, cavern', () => {
   it('HP follows the layer table, walls x2, Void +10% per 50 m', () => {
+    // The table's values are balance (Roadmap Phase 7 retuned them); the rules are what is checked.
+    const stone = BALANCE.layers[LAYER.Stone].hp;
+    const vhp = BALANCE.layers[LAYER.Void].hp;
     generateCell(S1, 24, 80, c);
     expect(c.layer).toBe(LAYER.Stone);
     expect(c.wall).toBe(false);
-    if (c.special === SPECIAL.None || c.special === SPECIAL.Fault) expect(c.hp).toBe(8);
-    expect(blockHp(LAYER.Stone, true, 80)).toBe(16);
+    if (c.special === SPECIAL.None || c.special === SPECIAL.Fault) expect(c.hp).toBe(stone);
+    expect(blockHp(LAYER.Stone, true, 80)).toBe(2 * stone);
     expect(blockHp(LAYER.Topsoil, false, 3)).toBe(1);
-    expect(blockHp(LAYER.Void, false, 1020)).toBe(300);
-    expect(blockHp(LAYER.Void, false, 1050)).toBe(330);
-    expect(blockHp(LAYER.Void, false, 1100)).toBe(360);
-    expect(blockHp(LAYER.Void, true, 1100)).toBe(720);
+    expect(blockHp(LAYER.Void, false, 1020)).toBe(vhp);
+    expect(blockHp(LAYER.Void, false, 1050)).toBeCloseTo(vhp * 1.1, 2);
+    expect(blockHp(LAYER.Void, false, 1100)).toBeCloseTo(vhp * 1.2, 2);
+    expect(blockHp(LAYER.Void, true, 1100)).toBeCloseTo(vhp * 2.4, 2);
   });
 
   it('edge columns are solid scenery, never diggable, no ore', () => {
@@ -407,7 +410,11 @@ describe('A world generation: densities roughly match balance', () => {
     expect(wore / wn).toBeLessThan(BALANCE.world.oreChance * BALANCE.world.wallOreMult * 1.15);
   });
 
-  function rate(layer: number, special: number, fields = 10): number {
+  /**
+   * Share of plain cells holding `special`. lane: 'off' skips the player's lane, where Roadmap
+   * Phase 7 gathers the layer mechanics (BALANCE.path), so the base chance holds; 'on' is the lane only.
+   */
+  function rate(layer: number, special: number, fields = 10, lane: 'off' | 'on' | 'all' = 'all'): number {
     let n = 0, hit = 0;
     const y0 = Math.max(NO_SPECIAL_ROWS, layerStartRow(layer));
     const y1 = layer + 1 < BALANCE.layers.length ? layerStartRow(layer + 1) : y0 + 200;
@@ -417,6 +424,8 @@ describe('A world generation: densities roughly match balance', () => {
         if (y >= BALANCE.gerald.cavernTopRow && y < BALANCE.gerald.cavernTopRow + BALANCE.gerald.cavernRows) continue;
         for (const x of cols()) {
           if (x === SPAWN_X && y <= 22) continue;
+          const inLane = x >= PLAYER_X0 && x <= PLAYER_X1;
+          if ((lane === 'off' && inLane) || (lane === 'on' && !inLane)) continue;
           generateCell(seed, x, y, c);
           if (c.roomId >= 0 || c.findId >= 0 || c.fossilSet >= 0) continue;
           n++;
@@ -427,20 +436,26 @@ describe('A world generation: densities roughly match balance', () => {
     return hit / n;
   }
 
-  it('worm ~3% in Topsoil, pot ~2% in Clay, gas ~2% in Basalt, phase ~6% in the Void', () => {
+  it('worm ~3% in Topsoil, pot ~2% in Clay, gas ~2% in Basalt, phase ~6% in the Void (off the player lane)', () => {
     const m = BALANCE.mechanics;
-    const worm = rate(LAYER.Topsoil, SPECIAL.Worm);
+    const worm = rate(LAYER.Topsoil, SPECIAL.Worm, 10, 'off');
     expect(worm).toBeGreaterThan(m.worm.chance * 0.75);
     expect(worm).toBeLessThan(m.worm.chance * 1.25);
-    const pot = rate(LAYER.Clay, SPECIAL.Pot);
+    const pot = rate(LAYER.Clay, SPECIAL.Pot, 10, 'off');
     expect(pot).toBeGreaterThan(m.pot.chance * 0.75);
     expect(pot).toBeLessThan(m.pot.chance * 1.25);
-    const gas = rate(LAYER.Basalt, SPECIAL.Gas, 3);
+    const gas = rate(LAYER.Basalt, SPECIAL.Gas, 3, 'off');
     expect(gas).toBeGreaterThan(m.gas.chance * 0.8);
     expect(gas).toBeLessThan(m.gas.chance * 1.2);
     const phase = rate(LAYER.Void, SPECIAL.Phase, 4);
     expect(phase).toBeGreaterThan(m.void.phaseChance * 0.8);
     expect(phase).toBeLessThan(m.void.phaseChance * 1.2);
+  });
+
+  it('Roadmap Phase 7: the player lane holds more worms, pots and gas than the rest (BALANCE.path)', () => {
+    expect(rate(LAYER.Topsoil, SPECIAL.Worm, 10, 'on')).toBeGreaterThan(rate(LAYER.Topsoil, SPECIAL.Worm, 10, 'off') * 1.5);
+    expect(rate(LAYER.Clay, SPECIAL.Pot, 10, 'on')).toBeGreaterThan(rate(LAYER.Clay, SPECIAL.Pot, 10, 'off') * 1.5);
+    expect(rate(LAYER.Basalt, SPECIAL.Gas, 3, 'on')).toBeGreaterThan(rate(LAYER.Basalt, SPECIAL.Gas, 3, 'off') * 1.5);
   });
 
   it('crystal clusters cover ~6% of the Crystal layer', () => {

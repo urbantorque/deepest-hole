@@ -76,6 +76,12 @@
  *  castings. Rumbles: baseChancePerBreak x layerChanceMult x (fill / minFill) x (1 - supports), not
  *  in the first 5 min, at most one per 4 min. Weird Find cards 2.5 s, room discoveries 3 s.
  *  Pet abilities run for real through pets.update / the bus (Digger, Magnet, Sniffer, Guard...).
+ *  Roadmap Phase 7: Dig Fever runs on the game's own meter (src/fever/meter.ts): it fills while
+ *  digging and on breaks, ore, chains, blasts, combos and set-off mechanics (Digger pets stoke it),
+ *  from the second trip on, and every profile fires it as soon as it is full: x4 dig speed, the
+ *  3-wide tunnel (each dug block cracks the two cells beside it, cause 'fever') and x2 ore value
+ *  through the real economy. The worms, pots, fault lines, gas pockets and crystal clusters on the
+ *  player's path come from the real generation (BALANCE.path).
  *  Wendy's tunnel goes through world.breakCell(…, 'wendy') with castings at x 23/25/27 like
  *  src/events/wendy.ts. Rival seams are not mined out (no rivals are simulated). Gameplay rolls
  *  are re-seeded from the cell position before each ore, so the run is deterministic and a small
@@ -106,6 +112,8 @@ import { collectRoomLoot } from '../src/world/roomLoot';
 import { isLodeSlot } from '../src/events/schedule';
 import { solveTemple, templeLayout } from '../src/mechanics/temple';
 import { createWorld } from '../src/world/world';
+import { FeverMeter, feverRate } from '../src/fever/meter';
+import type { FeverApi } from '../src/core/contracts';
 
 // =====================================================================================
 // Targets (SPEC §4)
@@ -147,6 +155,17 @@ const CONTROL_MIN_PCT = 60;
  * checked profiles the longest gap is at most 10:49 (DECISIONS "Roadmap Phase 3").
  */
 const CADENCE_MAX_S = 11 * 60;
+
+/**
+ * Roadmap Phase 7 "mechanic met": in each of the five layers with a block mechanic (Topsoil worms,
+ * Clay pots, Stone fault lines, Basalt gas pockets, Crystal clusters), a player meets it on average
+ * at least every MEET_MAX_MEAN_S seconds underground in that layer (the roadmap's 30–45 s). Magma's
+ * heat and the Void's drift act all the time, so they are not counted. Sets off within MEET_MERGE_S
+ * of each other (a combo run, one blast lighting the next pocket) are one meeting.
+ */
+const MEET_MAX_MEAN_S = 45;
+const MEET_MERGE_S = 3;
+const MEET_LAYERS = 5;
 
 /** Rows that are deadlines only for the non-greedy profiles (see targetsFor). */
 const DIVER_DEADLINE_KEYS = [...DEPTH_KEYS, 'firstEgg'];
@@ -213,6 +232,11 @@ export interface SimResult {
   sidestepAt: number | null;
   /** First sell (s), null if none. */
   firstSellAt: number | null;
+  /** Roadmap Phase 7: per layer, how often its mechanic was met (MeetStat). */
+  met: MeetStat[];
+  /** Roadmap Phase 7: Dig Fevers fired, and seconds underground (dig + move) per Fever (0 if none). */
+  fevers: number;
+  feverEveryS: number;
 }
 
 export interface SimOptions {
@@ -331,6 +355,12 @@ class Sim {
   rumbleNow = false;
   driftTokens = 0;
   lastSlot = -1;
+  /** Roadmap Phase 7: the game's Dig Fever meter. */
+  readonly fever = new FeverMeter(BALANCE);
+  /** When the first Fever was fired (s), or null. */
+  feverFirstAt: number | null = null;
+  /** Seconds of Fever burned in each layer (report). */
+  feverS = [0, 0, 0, 0, 0, 0, 0];
   readonly eventOffsetS: number;
   rowDone = new Uint8Array(4096);
   faultTmp: number[] = [];
@@ -382,6 +412,8 @@ class Sim {
         else sim.comboMult = 1;
         sim.comboColor = color;
         sim.comboT = sim.t;
+        // Roadmap Phase 7: a combo step stokes the Fever meter (the game's 'combo' event).
+        if (sim.comboMult >= 2 && sim.feverOn()) sim.fever.combo(sim.comboMult);
         return sim.comboMult;
       },
       lampBonus: () => 0,
@@ -397,7 +429,21 @@ class Sim {
       wendy: () => null,
       lode: () => null,
     };
+    const fever: FeverApi = {
+      unlocked: () => sim.feverOn(),
+      level01: () => sim.fever.level01,
+      full: () => sim.fever.full,
+      active: () => sim.fever.active,
+      leftS: () => sim.fever.left,
+      canFire: () => sim.fever.full,
+      fire: () => sim.fever.fire(),
+      powerMult: () => (sim.fever.active ? BALANCE.fever.powerMult : 1),
+      oreMult: () => (sim.fever.active ? BALANCE.fever.oreMult : 1),
+      update() {},
+      debugSet() {},
+    };
     const ctx = {
+      fever,
       state: createInitialState(this.clock.now()),
       bus: this.bus,
       clock: this.clock,
@@ -424,6 +470,11 @@ class Sim {
     ctx.pets = this.pets;
     this.bus.on('block:broken', (c) => {
       if (c.cause === 'wendy' || c.cause === 'debug') return;
+      // Roadmap Phase 7: what the player breaks stokes the Fever meter (src/fever/fever.ts rules).
+      if (c.cause !== 'pet' && this.feverOn() && !this.fever.active) {
+        this.fever.broke(c.cause === 'dig' ? 'dig' : 'side', c.ore);
+        if (c.special === SPECIAL.Worm || c.special === SPECIAL.Pot || c.special === SPECIAL.Gas || (c.special === SPECIAL.Fault && c.cause !== 'chain')) this.fever.broke('mech', -1);
+      }
       this.breaksBy[c.cause] = (this.breaksBy[c.cause] ?? 0) + 1;
       if (c.ore >= 0) this.oreBy[c.cause] = (this.oreBy[c.cause] ?? 0) + 1;
       this.onBroken(c);
@@ -550,7 +601,32 @@ class Sim {
   }
 
   speedMult(): number {
-    return (this.t < this.boostUntil ? 1 + this.b.mechanics.worm.digSpeedBonus : 1) * (this.slowed ? this.b.mechanics.heat.slowMult : 1);
+    return (this.t < this.boostUntil ? 1 + this.b.mechanics.worm.digSpeedBonus : 1) * (this.slowed ? this.b.mechanics.heat.slowMult : 1) * (this.fever.active ? this.b.fever.powerMult : 1);
+  }
+
+  /** Roadmap Phase 7: the Fever meter fills (after the first trip, like the game). */
+  feverOn(): boolean {
+    return this.state.stats.trips >= this.b.fever.unlockTrips || this.fever.fired > 0;
+  }
+
+  /** Every profile fires Dig Fever as soon as the meter is full, underground (the greedy way). */
+  maybeFever(): void {
+    if (this.player.y < 0 || !this.fever.full || this.fever.active) return;
+    if (this.fever.fire()) {
+      this.state.stats.fevers++;
+      if (this.feverFirstAt === null) this.feverFirstAt = this.t;
+    }
+  }
+
+  /** The 3-wide tunnel: a block dug during Dig Fever cracks the two cells beside it, across the dig. */
+  feverCrack(x: number, y: number): void {
+    if (y !== this.player.y) {
+      this.world.breakCell(x - 1, y, 'fever');
+      this.world.breakCell(x + 1, y, 'fever');
+    } else {
+      if (y - 1 >= 0) this.world.breakCell(x, y - 1, 'fever');
+      this.world.breakCell(x, y + 1, 'fever');
+    }
   }
 
   seed = 0;
@@ -564,6 +640,25 @@ class Sim {
 
   depth(): number {
     return depthOfRow(this.player.y);
+  }
+
+  // ---- Roadmap Phase 7: meeting each layer's mechanic -----------------------------------------
+  /** Seconds underground (digging, walking, falling) per layer: the clock the meetings use. */
+  layerClock = [0, 0, 0, 0, 0, 0, 0];
+  /** Per layer: layer-clock times of each meeting of its signature mechanic. */
+  meets: number[][] = [[], [], [], [], [], [], []];
+  /**
+   * The player set off this layer's mechanic: a worm boost, a pot, a fault chain, a gas pocket or a
+   * crystal (any cause but Wendy's). Breaks within MEET_MERGE_S of the last meeting (a combo run, a
+   * blast lighting the next pocket) are the same meeting.
+   */
+  meet(layer: number): void {
+    const L = layer | 0;
+    if (L < 0 || L > 6) return;
+    const t = this.layerClock[L];
+    const m = this.meets[L];
+    if (m.length > 0 && t - m[m.length - 1] < MEET_MERGE_S) return;
+    m.push(t);
   }
 
   // ---- time --------------------------------------------------------------------------------
@@ -586,6 +681,7 @@ class Sim {
       this.t += step;
       this.clock.advance(step);
       const underground = mode === 'dig' || mode === 'move';
+      if (underground) this.layerClock[layerOfRow(Math.max(0, this.player.y))] += step;
       if (underground && layerOfRow(Math.max(0, this.player.y)) === LAYER.Magma) {
         const h = this.b.mechanics.heat;
         if (mode === 'dig') {
@@ -596,6 +692,14 @@ class Sim {
       }
       if (underground && layerOfRow(Math.max(0, this.player.y)) === LAYER.Void) {
         this.driftTokens = Math.min(3, this.driftTokens + step / this.b.mechanics.void.driftIntervalS);
+      }
+      // Roadmap Phase 7: the Fever burns on game time; the meter fills while digging.
+      if (this.fever.active) {
+        this.feverS[layerOfRow(Math.max(0, this.player.y))] += step;
+        this.fever.tick(step);
+      } else if (mode === 'dig' && this.feverOn()) {
+        this.fever.rate = feverRate(this.b, this.pets.strength('digger'));
+        this.fever.digging(step);
       }
       this.player.mode = underground ? (mode === 'dig' ? 'dig' : 'walk') : mode === 'ride' ? 'lift' : 'idle';
       this.player.atSurface = !underground && mode !== 'ride';
@@ -612,6 +716,8 @@ class Sim {
   onBroken(c: { x: number; y: number; special: number; layer: number; faultId: number; fossilSet: number; fossilPiece: number; roomId: number; cause: BreakCause }): void {
     if (c.cause === 'wendy' || c.cause === 'debug') return;
     const b = this.b;
+    // Roadmap Phase 7: the layer's signature mechanic set off (a chain's own cells are one meeting).
+    if (c.special === SPECIAL.Worm || c.special === SPECIAL.Pot || c.special === SPECIAL.Gas || c.special === SPECIAL.Crystal || (c.special === SPECIAL.Fault && c.cause !== 'chain')) this.meet(c.layer);
     switch (c.special) {
       case SPECIAL.Worm:
         this.boostUntil = this.t + b.mechanics.worm.durationS;
@@ -726,6 +832,7 @@ class Sim {
   /** Player breaks (x, y): time = max(0.08, hp / (power x speed)). Returns false if it was already open. */
   dig(x: number, y: number): boolean {
     if (!this.world.isSolid(x, y)) return false;
+    this.maybeFever();
     const c = this.world.getCell(x, y, emptyCell());
     const hp = c.special === SPECIAL.Chest ? 1 : c.hp;
     // Roadmap Phase 2 tool gate: rock that needs a better tool takes gateMult x longer (like the digger).
@@ -739,6 +846,7 @@ class Sim {
     const before = this.state.backpack.value;
     const ok = this.world.breakCell(x, y, 'dig');
     if (ok) this.blocksDug++;
+    if (ok && this.fever.active) this.feverCrack(x, y);
     this.layerCoins[layerOfRow(y)] += this.state.backpack.value - before;
     return ok;
   }
@@ -1272,21 +1380,23 @@ export function runSim(opts: SimOptions = {}): SimResult {
   sim.run((opts.maxHours ?? 6) * 3600, opts.voidMinutes ?? 10);
 
   // Max gap between purchases in the first hour: the longest stretch of minutes 0..60 without a
-  // purchase (a gap that runs past 60:00 counts only up to 60:00).
+  // purchase (a gap that runs past 60:00 counts only up to 60:00, and past the run's end only up to
+  // its end: a run that stops at Gerald before the hour, voidMinutes 0, has no play after it).
+  const hourEnd = Math.min(3600, sim.t);
   let maxGap = 0;
   let maxGapAt = 0;
   let prev = 0;
   for (const t of sim.purchaseTimes) {
-    if (prev >= 3600) break;
-    const gap = Math.min(t, 3600) - prev;
+    if (prev >= hourEnd) break;
+    const gap = Math.min(t, hourEnd) - prev;
     if (gap > maxGap) {
       maxGap = gap;
       maxGapAt = prev;
     }
     prev = t;
   }
-  if (prev < 3600 && 3600 - prev > maxGap) {
-    maxGap = 3600 - prev;
+  if (prev < hourEnd && hourEnd - prev > maxGap) {
+    maxGap = hourEnd - prev;
     maxGapAt = prev;
   }
 
@@ -1362,6 +1472,29 @@ export function runSim(opts: SimOptions = {}): SimResult {
     max: CADENCE_MAX_S,
     pass: cadence.gap === null || cadence.gap <= CADENCE_MAX_S,
   });
+  // Roadmap Phase 7: how often each layer's mechanic is met (mean seconds underground per meeting).
+  const met = meetStats(sim);
+  {
+    let worst = 0;
+    let worstL = 0;
+    for (let L = 0; L < MEET_LAYERS; L++) {
+      if (met[L].time <= 0) continue;
+      if (met[L].mean > worst) {
+        worst = met[L].mean;
+        worstL = L;
+      }
+    }
+    rows.push({
+      key: 'met',
+      label: `Layer mechanic met, every (mean, worst layer ${LAYER_KEYS[worstL]})`,
+      t: worst,
+      min: 0,
+      max: MEET_MAX_MEAN_S,
+      pass: worst <= MEET_MAX_MEAN_S,
+      valueText: worst.toFixed(0) + ' s',
+      targetText: '≤ ' + MEET_MAX_MEAN_S + ' s',
+    });
+  }
   const ok = !sim.aborted && rows.every((r) => r.pass);
 
   const lines: string[] = [];
@@ -1375,6 +1508,11 @@ export function runSim(opts: SimOptions = {}): SimResult {
   const sells3 = sim.sellTimes.filter((t) => t <= 180).length;
   const sells10 = sim.sellTimes.filter((t) => t <= 600).length;
   lines.push(`Sells by 3:00: ${sells3} · by 10:00: ${sells10}. Mother Lode races won: ${sim.lodes}.`);
+  {
+    const fs0 = sim.state.stats.fevers;
+    const firstAt = sim.feverFirstAt;
+    lines.push(`Dig Fevers fired: ${fs0} (first at ${fmt(firstAt)}; one per ${fs0 > 0 ? fmt((sim.timeBy.dig + sim.timeBy.move) / fs0) : '—'} underground). Fever seconds by layer: ${sim.feverS.map((v) => v.toFixed(0)).join(' / ')}.`);
+  }
   // QA R1-30: Void-era prices against what this run earns per minute in the Void.
   const v0 = sim.depthAt.get(1000);
   if (v0 !== undefined && sim.t > v0 + 60) {
@@ -1411,6 +1549,13 @@ export function runSim(opts: SimOptions = {}): SimResult {
   );
   const tb = sim.timeBy;
   lines.push(`Time budget: digging ${fmt(tb.dig)} · walking/falling ${fmt(tb.move)} · lift rides ${fmt(tb.ride)} · surface ${fmt(tb.surface)} · ${sim.blocksDug} blocks dug by the player`);
+  lines.push(
+    'Layer mechanic met (meetings, mean s, longest gap): ' +
+      met
+        .slice(0, MEET_LAYERS)
+        .map((m, L) => `${names[L]} ${m.count} / ${m.time > 0 ? m.mean.toFixed(0) : '—'} / ${m.time > 0 ? fmt(m.maxGap) : '—'}`)
+        .join(' · '),
+  );
   lines.push(`Breaks by cause: ${JSON.stringify(sim.breaksBy)} · ore by source: ${JSON.stringify(sim.oreBy)} · rows skipped by falling: ${sim.rowsFallen}`);
   if (opts.verbose || sim.aborted) lines.push('', ...sim.log);
   return {
@@ -1431,6 +1576,9 @@ export function runSim(opts: SimOptions = {}): SimResult {
     shaftX: sim.shaftX,
     sidestepAt: sim.sidestepAt,
     firstSellAt: sim.firstSell,
+    met,
+    fevers: s.stats.fevers,
+    feverEveryS: s.stats.fevers > 0 ? (sim.timeBy.dig + sim.timeBy.move) / s.stats.fevers : 0,
   };
 }
 
@@ -1454,6 +1602,34 @@ function cadenceOf(sim: Sim): { gap: number | null; at: number } {
     at = prev;
   }
   return { gap, at };
+}
+
+/**
+ * Roadmap Phase 7: per layer, seconds underground in it, meetings of its mechanic, the mean
+ * (time / meetings; the whole time when there were none) and the longest stretch without one
+ * (from entering the layer to the first, between meetings, and from the last to leaving).
+ */
+export interface MeetStat {
+  time: number;
+  count: number;
+  mean: number;
+  maxGap: number;
+}
+function meetStats(sim: Sim): MeetStat[] {
+  const out: MeetStat[] = [];
+  for (let L = 0; L < 7; L++) {
+    const time = sim.layerClock[L];
+    const m = sim.meets[L];
+    let prev = 0;
+    let maxGap = 0;
+    for (const t of m) {
+      if (t - prev > maxGap) maxGap = t - prev;
+      prev = t;
+    }
+    if (time - prev > maxGap) maxGap = time - prev;
+    out.push({ time, count: m.length, mean: time / Math.max(1, m.length), maxGap });
+  }
+  return out;
 }
 
 /** Deepest row the run reached (fieldMaxDepth is in metres = row + 1). */
@@ -1517,6 +1693,11 @@ const KNOBS: readonly Knob[] = [
   // Roadmap Phase 2: the overflow's size and the tool gate's strength.
   { path: 'economy.overflow.capacityFrac', min: 0.35, max: 1 },
   { path: 'dig.underToolHpMult', min: 1.4, max: 3 },
+  // Roadmap Phase 7: how hard the layer mechanics gather on the lane (the "mechanic met" check).
+  { path: 'path.every.3', min: 12, max: 30, int: true },
+  { path: 'path.every.1', min: 10, max: 24, int: true },
+  { path: 'path.faultMult', min: 1.3, max: 2.4 },
+  { path: 'path.lane.0', min: 1, max: 1.5 },
 ];
 
 // Roadmap Phase 2: six seeds, so the tuner looks for a balance that holds across seeds, not one.

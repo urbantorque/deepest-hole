@@ -43,8 +43,11 @@ export const SPECIAL = {
 } as const;
 export type SpecialId = (typeof SPECIAL)[keyof typeof SPECIAL];
 
-/** Who/what broke a block. Drives which listeners react (see ARCHITECTURE.md §Events). */
-export type BreakCause = 'dig' | 'chain' | 'blast' | 'pet' | 'wendy' | 'debug';
+/**
+ * Who/what broke a block. Drives which listeners react (see ARCHITECTURE.md §Events).
+ * 'fever' (Roadmap Phase 7): the cells beside a block dug during Dig Fever (the 3-wide tunnel).
+ */
+export type BreakCause = 'dig' | 'chain' | 'blast' | 'pet' | 'wendy' | 'debug' | 'fever';
 
 export type UpgradeKind = 'backpack' | 'liftSpeed' | 'lamp' | 'luck' | 'supports' | 'cooling' | 'nightShift' | 'petSlots';
 export const UPGRADE_KINDS: readonly UpgradeKind[] = ['backpack', 'liftSpeed', 'lamp', 'luck', 'supports', 'cooling', 'nightShift', 'petSlots'];

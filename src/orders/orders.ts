@@ -76,6 +76,8 @@ interface RollInfo {
   digger: boolean;
   rumbleSeen: boolean;
   lodeWon: boolean;
+  /** Roadmap Phase 7: Dig Fever fired at least once. */
+  feverSeen: boolean;
   findsAhead: number;
   rate: number;
   daysLeft: number;
@@ -238,6 +240,7 @@ export function createOrders(ctx: Ctx): OrdersImpl {
       digger,
       rumbleSeen: st.recordDepth >= ctx.balance.rumble.minDepth && st.stats.rumblesEscaped + st.stats.caveIns > 0,
       lodeWon: st.stats.lodesWon > 0,
+      feverSeen: (st.stats.fevers ?? 0) > 0,
       findsAhead,
       rate: rateNow(),
       daysLeft: daysLeftInWeek(now, shift),
@@ -258,6 +261,8 @@ export function createOrders(ctx: Ctx): OrdersImpl {
         return info.rumbleSeen;
       case 'lode':
         return info.lodeWon;
+      case 'fever':
+        return info.feverSeen;
       case 'finds':
         return info.findsAhead > targetOf(targets, d.key, info.layer);
       default:
@@ -584,6 +589,7 @@ export function createOrders(ctx: Ctx): OrdersImpl {
   bus.on('void:float', () => count(METRIC.float, 1));
   bus.on('find:found', () => count(METRIC.finds, 1));
   bus.on('fossil:found', () => count(METRIC.finds, 1));
+  bus.on('fever:start', () => count(METRIC.fever, 1));
   bus.on('lode:ended', (p) => {
     if (p.byPlayer) count(METRIC.lode, 1);
   });

@@ -67,6 +67,9 @@ export const CHIME_COLORS = [0x8a5cff, 0x4f8dff, 0x3fe0ff, 0xd2fff6] as const;
 /** The Mother Lode geode: a dark rind around Mythic-pink crystals (RARITY_COLORS[Mythic]). */
 export const LODE_RIND = 0x3b2340;
 export const LODE_GLOW = RARITY_COLORS[5];
+/** Roadmap Phase 7: Dig Fever sparks (the HUD accent yellow) and its pale burst. */
+export const FEVER_GLOW = 0xffc531;
+export const FEVER_PALE = 0xfff1a6;
 /** Faint nebula behind the Void starfield: indigo, deep teal, and a magenta for the densest wisps. */
 export const SKY_NEBULA = [0x2a1f66, 0x0f4a5c, 0x4e2160] as const;
 /** Floating Void debris: rock bits a shade lighter than Void rock so they read against it. */

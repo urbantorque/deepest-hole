@@ -636,6 +636,14 @@ export function createAudio(ctx: Ctx, opts: AudioOptions = {}): AudioImpl {
     shower(p.coins, true);
   });
 
+  // Roadmap Phase 7: Dig Fever (rare events: synthesised on the spot, not baked).
+  bus.on('fever:ready', () => {
+    sfx.feverReady(engine);
+  });
+  bus.on('fever:start', () => {
+    sfx.feverStart(engine);
+  });
+
   bus.on('heat:full', () => {
     if (baked(BAKED.heatFull, 0, 1, 1) === undefined) sfx.heatFull(engine);
   });

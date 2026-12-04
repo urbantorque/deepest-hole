@@ -171,7 +171,9 @@ export function createMechanics(ctx: Ctx): MechanicsImpl {
     },
 
     digSpeedMult(): number {
-      return worms.mult() * heat.mult();
+      // Roadmap Phase 7: Dig Fever multiplies it too (absent in harnesses without a Fever system).
+      const fever = ctx.fever;
+      return worms.mult() * heat.mult() * (fever ? fever.powerMult() : 1);
     },
     wormBoostLeft(): number {
       return worms.left();

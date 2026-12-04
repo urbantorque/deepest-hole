@@ -506,6 +506,15 @@ export class ScoreRuntime {
     this.dispatch();
   }
 
+  /** Roadmap Phase 7: Dig Fever's drum fill on the cue line. */
+  feverCue(): void {
+    const g = this.g;
+    if (!g || !this.musicOn) return;
+    this.buf.clear();
+    this.conductor.feverFill(g.ac.currentTime, this.buf);
+    this.dispatch();
+  }
+
   /** The rebirth cinematic's motif (the band stops). */
   motifCue(): void {
     const g = this.g;

@@ -596,6 +596,30 @@ function installDebugHooks(ctx: Ctx, loop: FixedLoop, probe: PerfProbe, requestS
     score() {
       return (ctx.audio as { stats?: () => { score: unknown } }).stats?.().score ?? null;
     },
+    /**
+     * Roadmap Phase 7: Dig Fever. With a value, set the meter (0..1 of full; 1 fills it, and a burning
+     * Fever ends first). Returns the state: unlocked, level 0..1, full, active, seconds left, can fire,
+     * points, fired (stats.fevers).
+     */
+    fever(v?: number) {
+      const fv = ctx.fever;
+      if (typeof v === 'number') fv.debugSet(v);
+      return {
+        unlocked: fv.unlocked(),
+        level: fv.level01(),
+        full: fv.full(),
+        active: fv.active(),
+        leftS: fv.leftS(),
+        canFire: fv.canFire(),
+        pts: ctx.state.fever,
+        fired: ctx.state.stats.fevers,
+      };
+    },
+    /** Roadmap Phase 7: fill the meter and fire Dig Fever now (underground). Returns whether it fired. */
+    fireFever() {
+      ctx.fever.debugSet(1);
+      return ctx.fever.fire();
+    },
 
     // ---- Roadmap Phase 3 debug hooks: each lane adds below its own marker (Edit only) ----
     // [P3-O debug]

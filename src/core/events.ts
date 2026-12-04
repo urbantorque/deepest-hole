@@ -81,6 +81,8 @@ export interface GameEvents {
     lucky?: boolean;
     /** Roadmap Phase 2: it went into the overflow past a full backpack (value already halved). */
     overflow?: boolean;
+    /** Roadmap Phase 7: Dig Fever ore that took no backpack room (BALANCE.fever.freeOre); its value already carries BALANCE.fever.oreMult. */
+    fever?: boolean;
   };
   'ore:lost': { x: number; y: number; rarity: RarityId };
   'backpack:full': { capacity: number };
@@ -254,6 +256,14 @@ export interface GameEvents {
   // [P4-F events]
   'audio:muted': { muted: boolean };
   'game:paused': { paused: boolean; reason: string };
+
+  // ---- Roadmap Phase 7: Dig Fever (src/fever) ----------------------------------------------------
+  /** The Fever meter just filled: it can be fired (F, or the big button). */
+  'fever:ready': Record<string, never>;
+  /** Dig Fever started at the miner's cell (x, y); it burns durationS. n = Fevers fired ever (stats.fevers). */
+  'fever:start': { durationS: number; x: number; y: number; n: number };
+  /** Dig Fever ran out. cracked = cells its 3-wide tunnel cracked open. */
+  'fever:end': { cracked: number };
 }
 
 export type EventName = keyof GameEvents;

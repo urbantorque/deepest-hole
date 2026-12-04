@@ -215,3 +215,15 @@ Set by the lead before the three lanes started (S: the shop and the lawn, H: the
 - `AudioEngine.masterIn()`: the master input node (null before unlock), where the score's graph joins the engine, before the mute, compressor and limiter.
 - New modules in Lane D's `src/audio/score/` (`themes`, `theory`, `conductor`, `players`, `score`, `director`, `sync`) and the dev-only `src/audio/dev/scoreRender.ts`; `__dh.scoreRender`, `scoreInstruments`, `scoreScenes` and `score` in `src/main.ts`; `tools/music.mjs`.
 - HUD: a Music button (`data-testid="music-button"`) left of the sound toggle; strings `hud.music.on` / `hud.music.off` in all seven tables.
+
+## Roadmap Phase 7 (applied; additive)
+
+- New system `FeverApi` (`src/core/contracts.ts`), `ctx.fever` (`src/core/context.ts`), built by `createFever(ctx)` in `src/fever/fever.ts` after mechanics and stepped after `mechanics.update` (`src/game.ts`). The meter (`src/fever/meter.ts`, `FeverMeter`, `feverRate`) is plain data shared with `tools/sim.ts`. `noopFever()` in `src/core/testing.ts` is in `createTestCtx()`. Methods: `unlocked`, `level01`, `full`, `active`, `leftS`, `canFire`, `fire`, `powerMult`, `oreMult`, `update`, `debugSet`.
+- Events (`src/core/events.ts`): `'fever:ready'` (the meter filled), `'fever:start'` `{ durationS, x, y, n }` and `'fever:end'` `{ cracked }`. `'ore:collected'` gains `fever?`: true when the ore took no backpack or overflow room, which happens only with `BALANCE.fever.freeOre` (off by default). Any ore collected during a Fever already carries `BALANCE.fever.oreMult` in its value.
+- `BreakCause` gains `'fever'` (`src/core/ids.ts`): the two cells a Fever cracks beside each block the player digs. Listeners treat it like `'chain'` / `'blast'` (ore collected, mechanics set off, no hazard roll).
+- `InputApi.consumeFever()`: true once per press of F or of the virtual `'fever'` button; `setVirtual` accepts `'fever'` (the HUD's big button). F is `MASK_FEVER` in `src/input/keyboard.ts`.
+- `MechanicsApi.digSpeedMult()` includes `fever.powerMult()`; `EconomyApi.collectOre` multiplies by `fever.oreMult()` and, while `BALANCE.fever.freeOre`, counts the ore in no backpack slot.
+- State (`src/core/state.ts`): `fever` (meter points, 0..`BALANCE.fever.full`) and `stats.fevers` (Fevers fired). `src/core/save.ts` clamps the meter and reads missing fields as 0, so old saves load with an empty meter.
+- Work Orders: `METRIC.fever` (20) and `OrderNeed` `'fever'` (`src/orders/defs.ts`); the "Fire Dig Fever" order is offered once a Fever was fired and counts on `'fever:start'`.
+- World generation: `isPathCell(seed, x, y, layer)` and `pathMult(x)` (`src/world/generation.ts`), and `BALANCE.path` (lane weights, the per-column windows, `faultMult` in `src/world/faults.ts`, `clusterMult` for Crystal clusters). Deterministic per field seed; the world of an existing field changes (the cells regenerate from the seed; dug masks are kept).
+- `__dh.fever(v?)` and `__dh.fireFever()` in `src/main.ts`. HUD: `data-testid="fever-gauge"` and `"fever-button"`. Strings `hud.fever*`, `hint.fever.*`, `orders.text.fever*`, `orders.stamp.fever` and `insp.fever.*` in all seven tables.

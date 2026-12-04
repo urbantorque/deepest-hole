@@ -24,7 +24,7 @@
 import type { Ctx } from '../core/context';
 import type { InputApi, InputState } from '../core/contracts';
 import { LAYER } from '../core/ids';
-import { MASK_DIG, MASK_LEFT, MASK_LIFT, MASK_PREVENT, MASK_RIGHT, MASK_UP, keyBit } from './keyboard';
+import { MASK_DIG, MASK_FEVER, MASK_LEFT, MASK_LIFT, MASK_PREVENT, MASK_RIGHT, MASK_UP, keyBit } from './keyboard';
 import { MouseTracker, TouchTracker } from './pointer';
 
 /** Minimal event-target surface (window/document/canvas, or a test fake). */
@@ -114,6 +114,8 @@ export function createInput(ctx: Ctx, env: InputEnv = {}): InputImpl {
   let keys = 0;
   let enabled = true;
   let liftEdge = false;
+  /** Roadmap Phase 7: F (or the virtual fever button) was pressed. */
+  let feverEdge = false;
   let upEdge = false;
   let vLeft = false;
   let vRight = false;
@@ -162,6 +164,7 @@ export function createInput(ctx: Ctx, env: InputEnv = {}): InputImpl {
   function releaseAll(): void {
     keys = 0;
     liftEdge = false;
+    feverEdge = false;
     upEdge = false;
     vLeft = vRight = vUp = vDig = false;
     if (mouse.held && canvasEl?.releasePointerCapture && mouse.pointerId >= 0) {
@@ -192,6 +195,7 @@ export function createInput(ctx: Ctx, env: InputEnv = {}): InputImpl {
     if (!e.repeat) {
       unlockAudio();
       if (bit & MASK_LIFT) liftEdge = true;
+      if (bit & MASK_FEVER) feverEdge = true;
       if (bit & MASK_UP && !(keys & MASK_UP)) upEdge = true;
     }
     keys |= bit;
@@ -352,6 +356,7 @@ export function createInput(ctx: Ctx, env: InputEnv = {}): InputImpl {
         state.pointerCell = null;
         state.pointerHeld = false;
         liftEdge = false;
+        feverEdge = false;
         upEdge = false;
         return;
       }
@@ -383,7 +388,13 @@ export function createInput(ctx: Ctx, env: InputEnv = {}): InputImpl {
       return v;
     },
 
-    setVirtual(button: 'left' | 'right' | 'lift' | 'up' | 'dig', down: boolean): void {
+    consumeFever(): boolean {
+      const v = feverEdge;
+      feverEdge = false;
+      return v;
+    },
+
+    setVirtual(button: 'left' | 'right' | 'lift' | 'up' | 'dig' | 'fever', down: boolean): void {
       if (!enabled && down) return;
       if (down) {
         activity();
@@ -404,6 +415,9 @@ export function createInput(ctx: Ctx, env: InputEnv = {}): InputImpl {
           break;
         case 'lift':
           if (down) liftEdge = true;
+          break;
+        case 'fever':
+          if (down) feverEdge = true;
           break;
       }
     },

@@ -75,9 +75,10 @@ describe('A world: Stone fault lines (SPEC §3.1)', () => {
       }
     }
     expect(diggableLines).toBe(countDiggableFaultLines(p));
-    // Stone: ~0.9 lines per 100 cells in the 9-column area over 100 rows (~8), minus spacing rejects.
+    // Stone: ~0.9 lines per 100 cells in the 9-column area over 100 rows (~8), times
+    // BALANCE.path.faultMult (Roadmap Phase 7), minus spacing rejects.
     expect(diggableLines).toBeGreaterThanOrEqual(3);
-    expect(diggableLines).toBeLessThanOrEqual(16);
+    expect(diggableLines).toBeLessThanOrEqual(Math.ceil(9 * BALANCE.path.faultMult) + 2);
     expect(faultLineCellsFor(p, 999999, out)).toBe(0);
     expect(faultLineCellsFor(p, -1, out)).toBe(0);
     expect(out.length).toBe(0);

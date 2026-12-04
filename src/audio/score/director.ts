@@ -11,7 +11,8 @@
  *   0 Breath  idle, the shop                1 Pulse  digging
  *   2 Groove  ~20 s of steady digging, a fault chain, a gas blast, a Crystal combo of x3 or more,
  *             a rival within 5 m
- *   3 Peak    Gold Rush, the Mother Lode race, a x5 combo
+ *   3 Peak    Gold Rush, the Mother Lode race, a x5 combo, Dig Fever (Roadmap Phase 7: it jumps
+ *             there at once with a drum fill, and holds while the Fever burns)
  * A theme's resting level is its floor (the lawn rests at Groove). It goes up at once and steps
  * down one level per ~8 s without digging.
  *
@@ -81,6 +82,12 @@ export class Director {
     bus.on('combo', (p) => {
       if (p.mult >= 5) this.peakUntil = this.now() + DIRECTOR.peakHoldS;
       else if (p.mult >= 3) this.groove();
+    });
+    // Roadmap Phase 7: Dig Fever. Peak for as long as it burns, a drum fill into it.
+    bus.on('fever:start', (p) => {
+      const until = this.now() + (p.durationS > 0 ? p.durationS : 0);
+      if (until > this.peakUntil) this.peakUntil = until;
+      score.feverCue();
     });
     bus.on('rumble:start', () => score.tension(true, false));
     bus.on('rumble:escaped', () => score.tension(false, true));
@@ -239,7 +246,9 @@ export class Director {
     } catch {
       /* no events system */
     }
-    if (gold || lode || t < this.peakUntil) want = 3;
+    const fv = this.ctx.fever;
+    const fever = !!fv && fv.active();
+    if (gold || lode || fever || t < this.peakUntil) want = 3;
     if (want < 2 && digging && this.rivalClose()) want = 2;
     if (this.shopOpen && this.place === 'lawn' && want > 1) want = 1;
     if (want > this.level) {

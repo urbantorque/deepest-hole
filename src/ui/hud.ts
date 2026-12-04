@@ -15,6 +15,10 @@
  *    usually below the screen), and two bars, you vs the nemesis (rivals.nameOf, its crew colour).
  *    Your bar is how much of the way from where you stood at the start you have closed; theirs
  *    fills linearly to the end. Built once, 10 Hz writes, quantised values only.
+ *  - Roadmap Phase 7: the Dig Fever meter above the backpack (once it unlocks, after the first
+ *    trip): its fill and "62%", "Ready" when full, "Dig Fever! 6s" draining while it burns. When it
+ *    can fire, a big pulsing "Dig Fever!" button (F on desktop; the button is the touch control)
+ *    sits above it. While it burns, a warm yellow edge glow (screen fx, under the HUD).
  * DOM writes happen in update10() (<= BALANCE.perf.hudHz) and only for changed values.
  */
 import type { Ctx } from '../core/context';
@@ -23,7 +27,7 @@ import { layerOfRow } from '../core/field';
 import { COOLDOWN } from '../core/state';
 import { Flag, NumSlot, Replay, TextSlot, VarSlot, Vis, add, button, h, hex, icon, testid } from './dom';
 import {
-  ICON_BACKPACK, ICON_BOOST, ICON_COIN, ICON_HEAT, ICON_LIFT, ICON_SHIELD, ICON_SHOP, ICON_MUSIC_OFF, ICON_MUSIC_ON, ICON_SOUND_OFF, ICON_SOUND_ON, ICON_WORM,
+  ICON_BACKPACK, ICON_BOOST, ICON_COIN, ICON_FEVER, ICON_HEAT, ICON_LIFT, ICON_SHIELD, ICON_SHOP, ICON_MUSIC_OFF, ICON_MUSIC_ON, ICON_SOUND_OFF, ICON_SOUND_ON, ICON_WORM,
 } from './icons';
 import { t } from './i18n';
 import { CountUp, groupInt } from './logic/core';
@@ -179,6 +183,23 @@ export class Hud {
   /** Last arrow angle (deg), unwrapped so the turn transition takes the short way round. */
   private lodeAngLast = 90;
 
+  // Roadmap Phase 7: Dig Fever.
+  readonly feverEl: HTMLElement;
+  readonly feverBtn: HTMLButtonElement;
+  private readonly feverVis: Vis;
+  private readonly feverBtnVis: Vis;
+  private readonly feverVar: VarSlot;
+  private readonly feverFull: Flag;
+  private readonly feverOn: Flag;
+  private readonly feverLabel: TextSlot;
+  private readonly feverTxt: TextSlot;
+  private readonly feverTrack: HTMLElement;
+  private readonly fxFeverVis: Vis;
+  /** Last text state: -1 filling percent, -2 ready, seconds left while burning (>= 0). */
+  private feverShown = Number.NaN;
+  private feverPct = -1;
+  private feverWasOn: boolean | null = null;
+
   constructor(
     private readonly kit: Kit,
     parent: HTMLElement,
@@ -190,9 +211,12 @@ export class Hud {
     // ---- screen fx (under everything) ----
     const fxHeat = h(doc, 'div', 'dh-fx dh-fx--heat');
     const fxRumble = h(doc, 'div', 'dh-fx dh-fx--rumble dh-off');
+    const fxFever = h(doc, 'div', 'dh-fx dh-fx--fever dh-off');
     const rumblePrompt = h(doc, 'div', 'dh-rumbleprompt dh-off', t('hud.rumble'));
     rumblePrompt.setAttribute('role', 'alert');
-    add(parent, fxHeat, fxRumble, rumblePrompt);
+    add(parent, fxHeat, fxFever, fxRumble, rumblePrompt);
+    this.fxFeverVis = new Vis(fxFever);
+    this.fxFeverVis.set(false);
     this.fxHeatVar = new VarSlot(fxHeat, '--heat');
     this.fxHeatHot = new Flag(fxHeat, 'is-hot');
     this.rumbleVis = new Vis(fxRumble);
@@ -391,7 +415,36 @@ export class Hud {
     this.lodeNemName = new TextSlot(nemName);
     this.lodeClose = new Flag(this.lodeEl, 'is-close');
 
-    add(this.bc, this.lodeEl, combo, heat, this.packEl);
+    // Roadmap Phase 7: the Dig Fever meter (hidden until it unlocks) and its big button.
+    this.feverEl = testid(h(doc, 'div', 'dh-fever dh-plaque'), 'fever-gauge');
+    const feverLabel = h(doc, 'span', 'dh-fever__label', t('hud.fever'));
+    const feverTrack = h(doc, 'div', 'dh-fever__bar');
+    feverTrack.appendChild(h(doc, 'div', 'dh-fever__fill'));
+    feverTrack.setAttribute('role', 'progressbar');
+    feverTrack.setAttribute('aria-label', t('hud.fever.aria'));
+    feverTrack.setAttribute('aria-valuemin', '0');
+    feverTrack.setAttribute('aria-valuemax', '100');
+    feverTrack.setAttribute('aria-valuenow', '0');
+    const feverTxt = h(doc, 'span', 'dh-fever__txt dh-num');
+    add(this.feverEl, icon(doc, ICON_FEVER), feverLabel, feverTrack, feverTxt);
+    this.feverTrack = feverTrack;
+    this.feverVis = new Vis(this.feverEl);
+    this.feverVis.set(false);
+    this.feverVar = new VarSlot(this.feverEl, '--fv');
+    this.feverFull = new Flag(this.feverEl, 'is-full');
+    this.feverOn = new Flag(this.feverEl, 'is-on');
+    this.feverLabel = new TextSlot(feverLabel);
+    this.feverTxt = new TextSlot(feverTxt);
+    this.feverBtn = button(doc, 'dh-btn--primary dh-feverbtn', null, () => {
+      this.ctx.fever.fire();
+    }, kit.unlock);
+    testid(this.feverBtn, 'fever-button');
+    this.feverBtn.setAttribute('aria-label', t('hud.fever.fire.aria'));
+    add(this.feverBtn, icon(doc, ICON_FEVER), h(doc, 'span', 'dh-feverbtn__label', t('hud.fever.fire')), h(doc, 'span', 'dh-feverbtn__key', t('hud.fever.key')));
+    this.feverBtnVis = new Vis(this.feverBtn);
+    this.feverBtnVis.set(false);
+
+    add(this.bc, this.lodeEl, combo, heat, this.feverBtn, this.feverEl, this.packEl);
     parent.appendChild(this.bc);
   }
 
@@ -638,6 +691,7 @@ export class Hud {
     this.fxHeatHot.set(slowed && !atSurface);
 
     this.updateLode(now);
+    this.updateFever(atSurface);
 
     const combo = ctx.mechanics.combo();
     const comboOn = !atSurface && combo.mult > 1 && combo.timeLeft > 0;
@@ -650,6 +704,38 @@ export class Hud {
         this.comboColor = combo.color;
         this.comboEl.style.setProperty('--cc', CRYSTAL_CSS[((combo.color % 4) + 4) % 4] ?? CRYSTAL_CSS[0]);
       }
+    }
+  }
+
+  /** Roadmap Phase 7: the Dig Fever meter, its button and the screen glow (10 Hz). */
+  private updateFever(atSurface: boolean): void {
+    const fv = this.ctx.fever;
+    if (!fv) return;
+    const on = fv.active();
+    this.feverVis.set(fv.unlocked() || on || fv.full());
+    this.feverBtnVis.set(fv.canFire());
+    this.fxFeverVis.set(on && !atSurface);
+    const full = !on && fv.full();
+    this.feverOn.set(on);
+    this.feverFull.set(full);
+    const lvl = fv.level01();
+    const q = Math.round((lvl < 0 ? 0 : lvl > 1 ? 1 : lvl) * 50) / 50;
+    this.feverVar.set(q);
+    if (on !== this.feverWasOn) {
+      this.feverWasOn = on;
+      this.feverLabel.set(on ? t('hud.fever.on') : t('hud.fever'));
+    }
+    // Text: seconds left while it burns, "Ready" when full, else the fill in percent.
+    const pct = Math.floor(q * 100);
+    const shown = on ? Math.max(0, Math.ceil(fv.leftS())) : full ? -2 : -1 - pct / 1000;
+    if (shown !== this.feverShown) {
+      this.feverShown = shown;
+      this.feverTxt.set(on ? t('hud.fever.left', { s: shown }) : full ? t('hud.fever.ready') : t('hud.fever.pct', { pct }));
+    }
+    const ariaPct = on ? 100 : pct;
+    if (ariaPct !== this.feverPct) {
+      this.feverPct = ariaPct;
+      this.feverTrack.setAttribute('aria-valuenow', String(ariaPct));
     }
   }
 

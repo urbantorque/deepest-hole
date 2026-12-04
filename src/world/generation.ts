@@ -14,7 +14,10 @@
  *   5. placed point (diggable area): Weird Find, fossil piece, fossil egg, frost geode
  *   6. FTUE spawn column rows 0..ftueLastRow: exactly the guaranteed content (SPEC §13)
  *   7. the layer's signature mechanic block (§3.1), only in its layer, never in rows 0..1
- *      (the spawn-column vein below wins over the random worm / pot / gas / phase roll)
+ *      (the spawn-column vein below wins over the random worm / pot / gas / phase roll).
+ *      Roadmap Phase 7: worms, pots and gas pockets gather toward the lane centre (pathMult), and
+ *      so do crystal clusters (clusterChanceAt) and fault lines (faults.ts); each lane column also
+ *      holds one per window of BALANCE.path.every[layer] rows (isPathCell)
  *   8. ore roll (8%; walls x wallOreMult; Topsoil and the FTUE dense rows richer; P2 wall seams
  *      always hold ore; the spawn-column vein and its side band always hold ore)
  * Worm / Pot / Gas / Frost / Phase / Find / Fossil / Egg / room cells carry no ore.
@@ -56,6 +59,7 @@ const SALT_CLUSTER = 0xc1a5;
 const SALT_CLUSTER_CELL = 0xc1a6;
 const SALT_VEIN = 0x7e17;
 const SALT_VEIN_SIDE = 0x7e18;
+const SALT_PATH = 0x9a71;
 
 /** No random mechanic blocks in the first rows (SPEC §13: a calm first few seconds). */
 export const NO_SPECIAL_ROWS = 2;
@@ -158,6 +162,46 @@ function clusterChance(): number {
 }
 
 /**
+ * Roadmap Phase 7: the chance multiplier of a worm, pot or gas pocket in column x. In the player's
+ * lane it is BALANCE.path.lane[d], d = columns from the lane centre (SPAWN_X); walls and rival
+ * lanes keep 1.
+ */
+export function pathMult(x: number): number {
+  if (x < PLAYER_X0 || x > PLAYER_X1) return 1;
+  const table = BALANCE.path.lane;
+  const d = x < SPAWN_X ? SPAWN_X - x : x - SPAWN_X;
+  const m = table[d < table.length ? d : table.length - 1];
+  return m > 0 ? m : 1;
+}
+
+/**
+ * Roadmap Phase 7: true if (x, y) is the guaranteed mechanic block (worm, pot or gas pocket) of its
+ * lane column's window. Windows are BALANCE.path.every[layer] rows, aligned to the layer's first
+ * row; the row inside each window is hashed from (seed, window, layer, column) and moved one row on
+ * when it would be the ore vein's row. Rows 0..NO_SPECIAL_ROWS-1 and the FTUE rows never hold one
+ * (generateCell decides those first).
+ */
+export function isPathCell(seed: number, x: number, y: number, layer: LayerId): boolean {
+  if (x < PLAYER_X0 || x > PLAYER_X1 || y < NO_SPECIAL_ROWS) return false;
+  const w = BALANCE.path.every[layer] | 0;
+  if (w <= 0) return false;
+  const start = layerStartRow(layer);
+  const rel = y - start;
+  const k = Math.floor(rel / w);
+  let r = hash4(seed, k, layer * 64 + x, SALT_PATH) % w;
+  if (isVeinCell(seed, x, start + k * w + r)) r = (r + 1) % w;
+  return rel - k * w === r;
+}
+
+/** Roadmap Phase 7: cluster chance of tile column tx (tiles that overlap the player's lane get BALANCE.path.clusterMult). */
+export function clusterChanceAt(tx: number): number {
+  const x0 = tx * CLUSTER_TILE;
+  const inLane = x0 <= PLAYER_X1 && x0 + CLUSTER_TILE - 1 >= PLAYER_X0;
+  const c = clusterChance();
+  return inLane ? Math.min(1, c * BALANCE.path.clusterMult) : c;
+}
+
+/**
  * Crystal colour at (x, y) if the cell belongs to a crystal cluster, else -1. Each 4x4 tile holds
  * at most one cluster: a centre cell (kept off the tile border) plus some of its 8 neighbours, so
  * clusters never leave their tile and every cell of a cluster shares the tile's colour.
@@ -166,7 +210,7 @@ export function crystalColorAt(seed: number, x: number, y: number): number {
   const tx = Math.floor(x / CLUSTER_TILE);
   const ty = Math.floor(y / CLUSTER_TILE);
   const h = hash4(seed, tx, ty, SALT_CLUSTER);
-  if (h / 4294967296 >= clusterChance()) return -1;
+  if (h / 4294967296 >= clusterChanceAt(tx)) return -1;
   const cx = tx * CLUSTER_TILE + 1 + ((h >>> 3) & 1);
   const cy = ty * CLUSTER_TILE + 1 + ((h >>> 4) & 1);
   const dx = x - cx;
@@ -315,15 +359,17 @@ export function generateCell(seed: number, x: number, y: number, out: CellInfo):
   // 7: signature mechanic blocks, only in their own layer (SPEC §3.1).
   if (y >= NO_SPECIAL_ROWS) {
     const m = BALANCE.mechanics;
+    // Roadmap Phase 7: the lane's guaranteed block of its window, or the lane-weighted roll.
+    const onPath = !vein && isPathCell(seed, x, y, layer);
     switch (layer) {
       case LAYER.Topsoil:
-        if (!vein && hash01(seed, x, y, SALT_SPECIAL) < m.worm.chance) {
+        if (onPath || (!vein && hash01(seed, x, y, SALT_SPECIAL) < m.worm.chance * pathMult(x))) {
           out.special = SPECIAL.Worm;
           return out;
         }
         break;
       case LAYER.Clay:
-        if (!vein && hash01(seed, x, y, SALT_SPECIAL) < m.pot.chance) {
+        if (onPath || (!vein && hash01(seed, x, y, SALT_SPECIAL) < m.pot.chance * pathMult(x))) {
           out.special = SPECIAL.Pot;
           return out;
         }
@@ -337,7 +383,7 @@ export function generateCell(seed: number, x: number, y: number, out: CellInfo):
         break;
       }
       case LAYER.Basalt:
-        if (!vein && hash01(seed, x, y, SALT_SPECIAL) < m.gas.chance) {
+        if (onPath || (!vein && hash01(seed, x, y, SALT_SPECIAL) < m.gas.chance * pathMult(x))) {
           out.special = SPECIAL.Gas;
           return out;
         }

@@ -20,6 +20,9 @@ type Dh = {
   renderStats(): Record<string, number>;
   clearNews(): void;
   advance(seconds: number): void;
+  score(): { place: string; level: number; music: boolean; notes: number } | null;
+  fever(v?: number): { unlocked: boolean; level: number; full: boolean; active: boolean; leftS: number; canFire: boolean; pts: number; fired: number };
+  fireFever(): boolean;
 };
 declare global {
   interface Window {
@@ -604,6 +607,102 @@ test.describe('Deepest Hole e2e', () => {
     test.info().annotations.push({ type: 'perf', description: JSON.stringify(r) });
     // Soft gate (SPEC §20.5): average JS frame time < 8 ms, read as all game JS per frame (sim steps
     // plus the render hook's game code, three.js excluded). The draw (GPU-bound in headless) is reported only.
+    expect.soft(r.avgUpdate).toBeLessThan(8);
+    expect.soft(r.avgGameJs ?? 0).toBeLessThan(8);
+  });
+
+  test('Dig Fever: F fires it, the big button fires it, the score jumps to Peak, the meter survives a reload', async ({ page }) => {
+    const errors = await boot(page);
+    await page.evaluate(() => {
+      window.__dh.ctx.state.stats.trips = 1; // the meter unlocks after the first trip
+      window.__dh.setDepth(40);
+    });
+    await page.waitForTimeout(500);
+    // A key press starts the audio (autoplay rule); then fill the meter.
+    await page.keyboard.press('KeyD');
+    await page.evaluate(() => window.__dh.fever(1));
+    await expect(page.getByTestId('fever-gauge')).toBeVisible();
+    await expect(page.getByTestId('fever-button')).toBeVisible();
+
+    // 1. The F key.
+    await page.keyboard.press('KeyF');
+    await page.waitForFunction(() => window.__dh.fever().active, null, { timeout: 3000 });
+    expect((await page.evaluate(() => window.__dh.fever())).fired).toBe(1);
+    await expect(page.getByTestId('fever-button')).toBeHidden();
+    // The score holds Peak while it burns (when the browser lets audio run at all).
+    const sc = await page.evaluate(() => window.__dh.score());
+    console.log('score when the Fever fired: ' + JSON.stringify(sc));
+    if (sc && sc.music) {
+      await page.waitForFunction(() => (window.__dh.score()?.level ?? 0) === 3, null, { timeout: 6000 });
+      console.log('score during the Fever: ' + JSON.stringify(await page.evaluate(() => window.__dh.score())));
+    }
+    // Dig through it: the 3-wide tunnel breaks cells with cause 'fever'.
+    await page.evaluate(() => {
+      (window as unknown as { __feverBreaks: number }).__feverBreaks = 0;
+      window.__dh.ctx.bus.on('block:broken', (c: { cause: string }) => {
+        if (c.cause === 'fever') (window as unknown as { __feverBreaks: number }).__feverBreaks++;
+      });
+    });
+    await page.keyboard.down('Space');
+    await page.waitForFunction(() => !window.__dh.fever().active, null, { timeout: 12_000 });
+    await page.keyboard.up('Space');
+    expect(await page.evaluate(() => (window as unknown as { __feverBreaks: number }).__feverBreaks)).toBeGreaterThan(0);
+
+    // 2. The big button (the touch control).
+    await page.evaluate(() => window.__dh.fever(1));
+    await page.getByTestId('fever-button').click();
+    await page.waitForFunction(() => window.__dh.fever().active, null, { timeout: 3000 });
+    expect((await page.evaluate(() => window.__dh.fever())).fired).toBe(2);
+    await page.waitForFunction(() => !window.__dh.fever().active, null, { timeout: 12_000 });
+
+    // 3. The meter and the count are saved; a reload never resumes a Fever.
+    await page.evaluate(() => {
+      window.__dh.fever(0.5);
+      window.__dh.ctx.save.save('e2e', true);
+    });
+    await page.reload();
+    await page.waitForFunction(() => !!window.__dh && window.__dh.ctx.gameplay !== undefined, null, { timeout: 30_000 });
+    const after = await page.evaluate(() => window.__dh.fever());
+    expect(after.level).toBeCloseTo(0.5, 1);
+    expect(after.fired).toBe(2);
+    expect(after.active).toBe(false);
+    expect(errors, errors.join('\n')).toEqual([]);
+  });
+
+  test('perf probe: 4x CPU throttle, 10 s of Dig Fever in Basalt (3-wide tunnel, gas, sparkles)', async ({ page, context }) => {
+    await boot(page);
+    await page.evaluate(() => {
+      window.__dh.ctx.state.stats.trips = 1;
+      window.__dh.setDepth(200);
+      window.__dh.grant(5_000_000);
+    });
+    await page.waitForTimeout(1500);
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+    await page.evaluate(() => window.__dh.perfStart());
+    await page.evaluate(() => window.__dh.fireFever());
+    await page.keyboard.down('Space');
+    for (let i = 0; i < 10; i++) {
+      // Sideways too (cracks above and below), and a fresh Fever as soon as one ends.
+      await page.keyboard.down(i % 2 ? 'KeyA' : 'KeyD');
+      await page.waitForTimeout(1000);
+      await page.keyboard.up(i % 2 ? 'KeyA' : 'KeyD');
+      await page.evaluate(() => {
+        if (!window.__dh.fever().active) window.__dh.fireFever();
+      });
+    }
+    await page.keyboard.up('Space');
+    const r = await page.evaluate(() => window.__dh.perfStop());
+    const fv = await page.evaluate(() => window.__dh.fever());
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    const f = (v: number | undefined) => (typeof v === 'number' ? v.toFixed(2) : 'n/a');
+    console.log(
+      `PERF FEVER (4x throttle): fevers ${fv.fired}; frames ${r.frames}; sim update avg ${f(r.avgUpdate)} ms p95 ${f(r.p95Update)} ms max ${f(r.maxUpdate)} ms; ` +
+        `game JS avg ${f(r.avgGameJs)} ms p95 ${f(r.p95GameJs)} ms max ${f(r.maxGameJs)} ms; three.js draw avg ${f(r.avgDraw)} ms p95 ${f(r.p95Draw)} ms; ` +
+        `particles p95/max ${f(r.p95RenderParticles)}/${f(r.maxRenderParticles)}; ui hud p95/max ${f(r.p95UiHud)}/${f(r.maxUiHud)}; frames over 16 ms ${r.over16Total}`,
+    );
+    test.info().annotations.push({ type: 'perf-fever', description: JSON.stringify(r) });
+    expect(fv.fired).toBeGreaterThanOrEqual(2);
     expect.soft(r.avgUpdate).toBeLessThan(8);
     expect.soft(r.avgGameJs ?? 0).toBeLessThan(8);
   });

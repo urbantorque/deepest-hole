@@ -3,7 +3,7 @@
  * (SPEC §4, §7 offline, §12 effect, §16 2x Ore). Contract: src/core/contracts.ts EconomyApi.
  *
  * Listens:
- *  - 'block:broken' (causes dig/chain/blast/pet; never wendy/debug): ore -> collectOre; Crystal
+ *  - 'block:broken' (causes dig/chain/blast/pet/fever; never wendy/debug): ore -> collectOre; Crystal
  *    specials call mechanics.onCrystalBroken(color) exactly once and pass its multiplier; FossilEgg
  *    -> state.eggs + 'egg:found'.
  *  - 'ore:pulled' (Void drift, Magnet pets) -> collectOre.
@@ -17,6 +17,9 @@
  *  - a Crystal combo pays 1 + (m - 1) x comboBoost (crystalRich);
  *  - fossilBeds: a plain dig break (no ore, no special) turns up a Fossil egg with fossilEggChance, at
  *    most once per fossilEggGapS of game time ('egg:found', like a generated Fossil egg).
+ * Roadmap Phase 7 Dig Fever (ctx.fever, src/fever): while it burns, collectOre multiplies the value by
+ *  fever.oreMult(). With BALANCE.fever.freeOre (off by default) the ore also takes no backpack or
+ *  overflow room and is never lost ('ore:collected'.fever).
  * Hot path (collectOre) is allocation-free: payload objects are reused (listeners copy).
  */
 import type { Ctx } from '../core/context';
@@ -40,7 +43,7 @@ export function createEconomy(ctx: Ctx): EconomyApi {
   const b = ctx.balance;
 
   // ---- reused payloads (zero-alloc hot path) ---------------------------------------------
-  const collected: GameEvents['ore:collected'] = { x: 0, y: 0, rarity: 0, mutation: 0, goldRush: false, value: 0, layer: 0, lucky: false };
+  const collected: GameEvents['ore:collected'] = { x: 0, y: 0, rarity: 0, mutation: 0, goldRush: false, value: 0, layer: 0, lucky: false, overflow: false, fever: false };
   const lost: GameEvents['ore:lost'] = { x: 0, y: 0, rarity: 0 };
   const full: GameEvents['backpack:full'] = { capacity: 0 };
   const overflowFull: GameEvents['overflow:full'] = { capacity: 0 };
@@ -159,8 +162,14 @@ export function createEconomy(ctx: Ctx): EconomyApi {
       const s = ctx.state;
       const bp = s.backpack;
       const cap = api.backpackCapacity();
+      // Roadmap Phase 7: Dig Fever multiplies ore value while it burns; with BALANCE.fever.freeOre its
+      // ore also rides free (no backpack or overflow space, never lost). ctx.fever is absent in older
+      // harnesses.
+      const fv = ctx.fever;
+      const feverMult = fv ? fv.oreMult() : 1;
+      const free = feverMult > 1 && !!b.fever.freeOre;
       // Roadmap Phase 2: past a full backpack, ore goes into the overflow at reduced value.
-      const intoOverflow = bp.count >= cap;
+      const intoOverflow = !free && bp.count >= cap;
       if (intoOverflow && (bp.extra ?? 0) >= api.overflowCapacity()) {
         lost.x = x;
         lost.y = y;
@@ -174,12 +183,13 @@ export function createEconomy(ctx: Ctx): EconomyApi {
       const fx = twistFx(s);
       const mutation = rollMutation(b, ctx.rng, crystalRainLive(), fx);
       const goldRush = goldRushLive();
+      const xm = extraMult * feverMult;
       // goldVeins: a Golden ore is worth the twist's multiplier instead of the usual one.
-      const em = mutation === MUTATION.Golden && fx.goldenMult > 0 ? extraMult * (goldenMultOf(b, fx) / b.mutations.golden.mult) : extraMult;
+      const em = mutation === MUTATION.Golden && fx.goldenMult > 0 ? xm * (goldenMultOf(b, fx) / b.mutations.golden.mult) : xm;
       const full1 = oreValue(b, r, layer, mutation, goldRush, em, permanentMultOf(s, b), checkBoost());
       const value = intoOverflow ? full1 * b.economy.overflow.valueMult : full1;
       if (intoOverflow) bp.extra = (bp.extra ?? 0) + 1;
-      else bp.count += 1;
+      else if (!free) bp.count += 1;
       bp.value += value;
       bp.byRarity[r] = (bp.byRarity[r] ?? 0) + 1;
       s.trip.oreValue += value;
@@ -193,9 +203,10 @@ export function createEconomy(ctx: Ctx): EconomyApi {
       collected.layer = layer;
       collected.lucky = r !== rarity;
       collected.overflow = intoOverflow;
+      collected.fever = free;
       ctx.bus.emit('ore:collected', collected);
       if (r === RARITY.Mythic && !s.happy.mythic) ctx.bus.emit('happytime', { reason: 'mythic' });
-      if (!intoOverflow && bp.count >= cap) {
+      if (!intoOverflow && !free && bp.count >= cap) {
         full.capacity = cap;
         ctx.bus.emit('backpack:full', full);
       }

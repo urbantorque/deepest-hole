@@ -27,6 +27,7 @@ import { p3pContent, p3pUi } from './en.p3p';
 import { p4hContent, p4hUi } from './en.p4h';
 import { p4sContent, p4sUi } from './en.p4s';
 import { p5wUi } from './en.p5w'; // [P5-W]
+import { p7fContent, p7fUi } from './en.p7f';
 
 export const enContent: Record<string, string> = {
   // =========================================================================================
@@ -534,6 +535,8 @@ export const enContent: Record<string, string> = {
   // Roadmap Phase 4 lanes.
   ...p4sContent,
   ...p4hContent,
+  // Roadmap Phase 7: Dig Fever.
+  ...p7fContent,
 };
 
 export const en: Record<string, string> = {
@@ -610,7 +613,7 @@ export const en: Record<string, string> = {
   'ability.hauler': 'Hauler',
   'ability.lucky': 'Lucky',
   'ability.cooler': 'Cooler',
-  'ability.digger.desc': 'Dives into a nearby block and breaks it every few seconds.',
+  'ability.digger.desc': 'Dives into a nearby block and breaks it every few seconds. Stokes Dig Fever too.',
   'ability.sniffer.desc': 'Sniffs out the nearest Rare or better ore or find.',
   'ability.glow.desc': 'Glows in the dark. Your lamp reaches further.',
   'ability.magnet.desc': 'Pulls nearby ore to you whenever you break a block.',
@@ -953,6 +956,7 @@ export const en: Record<string, string> = {
   ...p4sUi,
   ...p4hUi,
   ...p5wUi, // [P5-W] Roadmap Phase 5 lane W (World Board, shared fields)
+  ...p7fUi, // Roadmap Phase 7: Dig Fever
 
   ...enContent,
 };

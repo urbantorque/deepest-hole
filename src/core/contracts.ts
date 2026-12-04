@@ -281,8 +281,10 @@ export interface InputApi {
   update(): void;
   /** True once per press of E/Up/lift button (edge). */
   consumeLift(): boolean;
-  /** UI virtual buttons (touch ◀ ▶, lift, ▲ float). */
-  setVirtual(button: 'left' | 'right' | 'lift' | 'up' | 'dig', down: boolean): void;
+  /** Roadmap Phase 7: true once per press of F (edge); the Fever system fires on it. */
+  consumeFever(): boolean;
+  /** UI virtual buttons (touch ◀ ▶, lift, ▲ float; Roadmap Phase 7: fever). */
+  setVirtual(button: 'left' | 'right' | 'lift' | 'up' | 'dig' | 'fever', down: boolean): void;
   /** Disable all input (ads, full panels, cinematics). Releases held keys. */
   setEnabled(on: boolean): void;
 }
@@ -297,7 +299,7 @@ export interface ComboView {
 
 export interface MechanicsApi {
   update(dt: number): void;
-  /** Multiplier on dig speed: worm boost (1.5) x heat slow (0.5). */
+  /** Multiplier on dig speed: worm boost (1.5) x heat slow (0.5) x Dig Fever (Roadmap Phase 7, 4). */
   digSpeedMult(): number;
   wormBoostLeft(): number;
   /** Magma heat 0..1 (0 outside Magma). */
@@ -760,6 +762,36 @@ export interface OnlineApi {
   peers(): readonly OnlinePeer[];
   /** In a shared field room that answers (false: AI crews only). */
   readonly inRoom: boolean;
+}
+
+/**
+ * Roadmap Phase 7: Dig Fever (src/fever). The meter fills while you dig; firing it when full (F, or
+ * the big button) gives BALANCE.fever.durationS of powerMult x dig speed, a 3-wide tunnel and
+ * oreMult x ore value. The meter's points are saved (state.fever).
+ */
+export interface FeverApi {
+  /** The meter fills (after BALANCE.fever.unlockTrips trips, or once a Fever was ever fired). */
+  unlocked(): boolean;
+  /** 0..1: the fill, or while the Fever burns, the share of it left. */
+  level01(): number;
+  /** The meter is full (the Fever can be fired underground). */
+  full(): boolean;
+  /** The Fever is burning. */
+  active(): boolean;
+  /** Seconds of Fever left (0 when not burning). */
+  leftS(): number;
+  /** Full, underground, not riding, not frozen: fire() would start it now. */
+  canFire(): boolean;
+  /** Start the Fever (F, the button). False if it cannot start now. */
+  fire(): boolean;
+  /** Dig speed multiplier now (BALANCE.fever.powerMult while burning, else 1). */
+  powerMult(): number;
+  /** Ore value multiplier now (BALANCE.fever.oreMult while burning, else 1). */
+  oreMult(): number;
+  /** Fixed step, after mechanics (fills, burns, cracks the queued side cells). */
+  update(dt: number): void;
+  /** Debug and tests: set the meter to `v` (0..1) and stop a burning Fever. */
+  debugSet(v: number): void;
 }
 
 export interface MuseumApi {

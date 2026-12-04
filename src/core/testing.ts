@@ -12,6 +12,7 @@ import type {
   CharactersApi,
   EconomyApi,
   EventsApi,
+  FeverApi,
   GameplayApi,
   HazardApi,
   InputApi,
@@ -245,6 +246,7 @@ export function noopInput(): InputApi {
     init: noop,
     update: noop,
     consumeLift: () => false,
+    consumeFever: () => false,
     setVirtual: noop,
     setEnabled: noop,
   };
@@ -468,6 +470,23 @@ export function noopUi(): UiApi {
   return { init: noop, update: noop, openPanel: noop, closePanel: noop, isFullPanelOpen: () => false, setAdBusy: noop, setCaptureMode: noop };
 }
 
+/** Roadmap Phase 7: a Fever that never fills or fires. */
+export function noopFever(): FeverApi {
+  return {
+    unlocked: () => false,
+    level01: () => 0,
+    full: () => false,
+    active: () => false,
+    leftS: () => 0,
+    canFire: () => false,
+    fire: () => false,
+    powerMult: () => 1,
+    oreMult: () => 1,
+    update: noop,
+    debugSet: noop,
+  };
+}
+
 export function noopAudio(): AudioApi {
   return { init: noop, unlock: noop, muted: false, setMuted: noop, musicOn: true, setMusic: noop, setAdMuted: noop, update: noop };
 }
@@ -506,6 +525,7 @@ export function createTestCtx(overrides: Partial<Ctx> = {}): Ctx & { clock: Test
     museum: noopMuseum(),
     orders: noopOrders(),
     online: noopOnline(),
+    fever: noopFever(),
     ui: noopUi(),
     audio: noopAudio(),
     ...overrides,

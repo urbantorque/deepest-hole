@@ -40,13 +40,15 @@ export const BALANCE = {
   layers: [
     // minTool (Roadmap Phase 2): the tool tier (index into tools.tiers) this rock needs; below it,
     // breaking a block takes dig.underToolHpMult times longer (economy.gateMult). 0 = no gate.
+    // Roadmap Phase 7: hp from Stone down about x1.5 (was 8 / 20 / 50 / 120 / 300), so Dig Fever's
+    // burst does not pull every milestone early (DECISIONS.md, Roadmap Phase 7).
     { id: 'topsoil', startDepth: 0, hp: 1, valueMult: 1, minTool: 0 },
     { id: 'clay', startDepth: 25, hp: 3, valueMult: 3, minTool: 0 },
-    { id: 'stone', startDepth: 75, hp: 8, valueMult: 10, minTool: 0 },
-    { id: 'basalt', startDepth: 175, hp: 20, valueMult: 30, minTool: 3 },
-    { id: 'crystal', startDepth: 375, hp: 50, valueMult: 100, minTool: 0 },
-    { id: 'magma', startDepth: 675, hp: 120, valueMult: 300, minTool: 5 },
-    { id: 'void', startDepth: 1000, hp: 300, valueMult: 1000, minTool: 6 },
+    { id: 'stone', startDepth: 75, hp: 12, valueMult: 10, minTool: 0 },
+    { id: 'basalt', startDepth: 175, hp: 31, valueMult: 30, minTool: 3 },
+    { id: 'crystal', startDepth: 375, hp: 75, valueMult: 100, minTool: 0 },
+    { id: 'magma', startDepth: 675, hp: 175, valueMult: 300, minTool: 5 },
+    { id: 'void', startDepth: 1000, hp: 442, valueMult: 1000, minTool: 6 },
   ],
   /** Void HP grows +10% per 50 m below its start (SPEC §3). */
   voidHpGrowthPer50m: 0.1,
@@ -98,7 +100,7 @@ export const BALANCE = {
     /** 'block:hit' cadence while holding dig on one block (crack stages + dig-hit sfx). */
     hitIntervalS: 0.15,
     /** Roadmap Phase 2 tool gate: a block of a layer whose minTool is above your tool tier takes this many times longer. */
-    underToolHpMult: 1.46,
+    underToolHpMult: 1.43,
   },
 
   movement: {
@@ -114,7 +116,7 @@ export const BALANCE = {
     tiers: [
       { id: 'shovel', power: 1, cost: 0 },
       { id: 'pickaxe', power: 3, cost: 6 },
-      { id: 'ironDrill', power: 8, cost: 3_680 },
+      { id: 'ironDrill', power: 8, cost: 4_260 },
       { id: 'steelDrill', power: 20, cost: 43_700 },
       { id: 'diamondDrill', power: 50, cost: 920_000 },
       { id: 'plasmaDrill', power: 130, cost: 6_000_000 },
@@ -135,11 +137,11 @@ export const BALANCE = {
   /** SPEC §4 upgrades. cost(level) = base * growth^level. value(level) per kind below. */
   upgrades: {
     backpack: { base: 150, growth: 3.2, max: 30, start: 10, earlyStep: 5, earlyLevels: 1, lateStepFrac: 0.08 },
-    liftSpeed: { base: 60, growth: 2.3, max: 25, start: 5, step: 1 },
-    lamp: { base: 40, growth: 1.75, max: 7, start: 3, step: 1, cap: 10 },
+    liftSpeed: { base: 63.3, growth: 2.3, max: 25, start: 5, step: 1 },
+    lamp: { base: 40, growth: 1.74, max: 7, start: 3, step: 1, cap: 10 },
     /** Luck = chance (0..1) that a collected ore is bumped one rarity tier (DECISIONS: Lane C). */
     luck: { base: 150, growth: 1.35, max: 40, step: 0.0075 },
-    supports: { base: 90, growth: 1.35, max: 40, step: 0.015, cap: 0.6 },
+    supports: { base: 90, growth: 1.41, max: 40, step: 0.015, cap: 0.6 },
     cooling: { base: 200_000, growth: 1.6, max: 15, step: 0.06, cap: 0.85, unlockDepth: 600 },
     nightShift: { base: 5_000, growth: 12, max: 2, capsHours: [2, 4, 8] },
     petSlots: { base: 2_500, growth: 8, max: 2, start: 3, cap: 5 },
@@ -493,6 +495,8 @@ export const BALANCE = {
       golden: 3,
       mythic: 1,
       lode: 1,
+      /** Roadmap Phase 7: Dig Fevers fired (about one a minute and a half underground). */
+      fever: 3,
     },
     /** Pick weights by order key (default 1): layer mechanics are the flavourful ones; chance-bound orders are rarer. */
     weights: { pots: 2, faults: 2, gas: 2, combo: 2, frost: 2, floats: 2, goldRush: 0.6, rumble: 0.5, petDigs: 0.8 },
@@ -780,6 +784,56 @@ export const BALANCE = {
     peerEaseS: 0.45,
     /** Hard-hat yellow: real players' helmets and board rows (AI crews keep their crew colours). */
     peerColor: 0xffc531,
+  },
+
+  // ---- Roadmap Phase 7: Dig Fever, and more of each layer on your path ------------------------
+  /**
+   * Dig Fever (src/fever). The meter fills while you dig (digPerS per second a dig lands) and jumps
+   * on what you break: breakPts per block you dig, sidePts per cell a fault chain, gas blast or
+   * the Fever's own crack clears, orePts + orePerRarity x rarity per ore you collect from those,
+   * mechPts per worm boost, pot, fault chain or gas pocket you set off, comboPts x step per Crystal
+   * combo step. Full at `full` points: about 60–90 s of digging. It starts filling after
+   * unlockTrips trips (the first dive stays the FTUE's) and stops while full. Firing it (F, or the
+   * big button) gives durationS of powerMult x dig speed, a 3-wide tunnel (every block you dig
+   * also cracks the two beside it, across the way you dig) and oreMult x ore value. Digger pets
+   * stoke it: the fill rate x (1 + petPerStrength x Digger strength), at most + maxPetBonus.
+   * freeOre (0/1): 1 lets Fever ore ride outside the backpack. Off: it fills the backpack like any
+   * ore (and spills into the overflow), so firing it on an empty pack is part of the decision; on,
+   * the sim's greedy player went 25–35% deeper per hour than every SPEC §4 window allows
+   * (DECISIONS.md "Roadmap Phase 7").
+   */
+  fever: {
+    full: 85,
+    digPerS: 0.6,
+    breakPts: 0.1,
+    sidePts: 0.2,
+    orePts: 0.6,
+    orePerRarity: 0.35,
+    mechPts: 2,
+    comboPts: 1,
+    unlockTrips: 1,
+    durationS: 8,
+    powerMult: 4,
+    oreMult: 2,
+    freeOre: 0,
+    petPerStrength: 0.08,
+    maxPetBonus: 0.6,
+  },
+  /**
+   * The layer mechanics gather toward the lane centre, where a straight-down digger goes (world
+   * generation, deterministic and the same for every player). In the player's lane (columns
+   * d = 0..2 from its centre):
+   *  - every[layer] > 0: each column holds one worm / pot / gas block per window of that many rows
+   *    (a hashed row per column and window, never the ore vein's row), like the ore vein;
+   *  - the random worm / pot / gas roll is x lane[d].
+   * Walls and rival lanes keep the plain chance. Fault lines in the diggable area: linesPer100Cells
+   * x faultMult. Crystal cluster tiles that overlap the lane: cluster chance x clusterMult.
+   */
+  path: {
+    lane: [1.25, 1.25, 1.1] as readonly number[],
+    every: [10, 12, 0, 16, 0, 0, 0] as readonly number[],
+    faultMult: 2.6,
+    clusterMult: 1.25,
   },
 };
 

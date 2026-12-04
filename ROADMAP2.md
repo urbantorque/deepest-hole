@@ -147,6 +147,13 @@ It steps down one level after about 8 s without digging.
 
 ### Phase 7: Dig Fever, and more of each layer on your path
 
+**Status: built, not yet played** (`DECISIONS.md` "Roadmap Phase 7"). What changed from the plan below:
+- **Fever ore fills the backpack.** Letting it ride free made the greedy player 25–35% deeper per hour, past every depth window; counted, firing on an empty backpack is part of the decision.
+- **Harder rock:** to keep the milestones in their windows, rock from Stone down is about 1.5 times harder and a few prices moved.
+- **The pet ability is the Digger's:** Digger pets fill the meter up to 60% faster, rather than a new ability.
+- **The path:** a worm, pot or gas pocket in every lane column every 10, 12 and 16 rows, the random roll 1.1–1.25 times as likely in the lane, 2.6 times the fault lines in Stone and 1.25 times the crystal clusters. A hold-dig player meets each layer's mechanic every 23–42 s in the sim, against 81–122 s before.
+- **Robustness:** every check passes on the sim's default seed; over six seeds, 31 of 42 profile runs pass, against 40 of 42 for Phase 6 (`CUT_CORNERS.md` #59).
+
 **Goal:** a decision and a power spike inside every dive, and every layer's mechanic met by the player who just holds dig.
 
 **Dig Fever.**

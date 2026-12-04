@@ -602,6 +602,11 @@ export function createUi(ctx: Ctx): UiImpl {
     bus.on('depth:record', (p) => {
       if (v && record.onRecord(p.depth)) v.banners.show(t('banner.record'), t('banner.recordSub', { depth: Math.floor(p.depth) }), true);
     });
+    // Roadmap Phase 7: the first full Dig Fever meter ever names the control (once per player).
+    bus.on('fever:ready', () => {
+      if (!v || !book.claim('fever.ready')) return;
+      v.mech.show(t(isTouch() ? 'hint.fever.touch' : 'hint.fever.desktop'));
+    });
     bus.on('mechanic:first', (p) => {
       if (!v || !book.claim('mech.' + p.mechanic)) return;
       // Void: name the real control (↑ / W on desktop, ▲ on touch), not both (QA R1-22).
@@ -614,7 +619,9 @@ export function createUi(ctx: Ctx): UiImpl {
       if (!v) return;
       const overflow = p.overflow === true;
       v.pops.queueOre(p.x, p.y, p.rarity, p.mutation, p.goldRush, p.value, p.lucky === true, overflow);
-      launchGem(p.x, p.y, p.rarity, overflow);
+      // Roadmap Phase 7: Dig Fever ore that took no backpack room (BALANCE.fever.freeOre, off by
+      // default) sends no gem to the bar; its gems still fly to the miner in the world (renderer.ts).
+      if (p.fever !== true) launchGem(p.x, p.y, p.rarity, overflow);
       if (p.rarity >= RARITY.Epic) haptics.pulse(HAPTIC_EPIC);
       else if (p.rarity === RARITY.Rare) haptics.pulse(HAPTIC_RARE);
       // The toast bar rises with depth (QA R3-31): its lowest tier at most once per gap, rarer always.

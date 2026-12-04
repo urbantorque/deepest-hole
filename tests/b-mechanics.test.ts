@@ -430,7 +430,7 @@ describe('The Void: low gravity', () => {
   it('phase blocks are unbreakable while phased', () => {
     const sp = new Map<string, Special>([['25,1021', { special: SPECIAL.Phase }]]);
     const r = rig(sp, { player: true });
-    r.ctx.economy = { ...noopEconomy(), digPower: () => 300 }; // Void HP 300 -> 1 s
+    r.ctx.economy = { ...noopEconomy(), digPower: () => BALANCE.layers[6].hp }; // Void HP at 1021 m -> 1 s
     r.world.breakCell(25, 1020, 'debug');
     r.ctx.player.teleport(25, 1020);
     r.step(1);

@@ -25,6 +25,8 @@ export const EV_NOTE = 0;
 export const EV_GAIN = 1;
 /** Stem index of the cue line (riser, heartbeat, resolve, shimmer): one node, not per deck. */
 export const STEM_CUE = 4;
+/** Roadmap Phase 7: the Dig Fever fill's toms, high to low (drum pitch follows the midi note). */
+const FEVER_TOMS: readonly number[] = [67, 65, 62, 60, 57, 55];
 
 export interface ScoreEvent {
   kind: number;
@@ -278,6 +280,22 @@ export class Conductor {
       const midi = tones[k % tones.length] + 12 * (Math.floor(k / tones.length) - 1);
       this.note(out, 'harp', STEM_CUE, midi, now + 0.02 + k * 0.07, 0.4, 0.26 + 0.03 * k, k % 2 === 0 ? -0.25 : 0.25, false);
     }
+  }
+
+  /**
+   * Roadmap Phase 7: Dig Fever's drum fill. Six toms tumbling down, then a taiko and a kick, on
+   * the playing grid from the next 16th (0.11 s steps when nothing plays): about a bar's worth
+   * of 16ths at a brisk pace, while the stems climb to Peak on the next bar line.
+   */
+  feverFill(now: number, out: EventBuf): void {
+    const g = this.gridAt(now);
+    const stepS = g && g.stepS > 0 ? g.stepS : 0.11;
+    let t0 = now + 0.02;
+    if (g && g.stepS > 0) t0 = g.origin + Math.ceil((t0 - g.origin) / stepS) * stepS;
+    for (let i = 0; i < FEVER_TOMS.length; i++) this.note(out, 'tom', STEM_CUE, FEVER_TOMS[i], t0 + i * stepS, 0.2, 0.42 + 0.06 * i, i % 2 === 0 ? -0.2 : 0.2, false);
+    const hit = t0 + FEVER_TOMS.length * stepS;
+    this.note(out, 'taiko', STEM_CUE, 60, hit, 0.4, 0.8, 0, false);
+    this.note(out, 'kick', STEM_CUE, 40, hit, 0.2, 0.6, 0, false);
   }
 
   /**

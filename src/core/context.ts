@@ -10,6 +10,7 @@ import type {
   CharactersApi,
   EconomyApi,
   EventsApi,
+  FeverApi,
   GameplayApi,
   HazardApi,
   InputApi,
@@ -70,6 +71,8 @@ export interface Ctx {
   orders: OrdersApi;
   /** Roadmap Phase 5 (lane W): the World server client (off unless a server URL is configured). */
   online: OnlineApi;
+  /** Roadmap Phase 7: Dig Fever. */
+  fever: FeverApi;
   ui: UiApi;
   audio: AudioApi;
 }

@@ -642,6 +642,15 @@ export function createInspector(ctx: Ctx, opts: InspectorOptions = {}): Inspecto
     else mech('heat');
   });
   bus.on('void:float', () => mech('void'));
+  // Roadmap Phase 7: Dig Fever. The first full meter of a session, and each firing (no repeats
+  // within a session keeps it to the first few). A ready line that had to queue (another line was
+  // just said) may expire unsaid: the next full meter tries again.
+  let feverReadySaid = false;
+  bus.on('fever:ready', () => {
+    if (feverReadySaid || queued('fever.ready')) return;
+    feverReadySaid = fire('fever.ready');
+  });
+  bus.on('fever:start', () => fire('fever.start'));
   bus.on('mechanic:first', (p) => {
     // Heat and the Void have no single "payoff" break: speak on first appearance there.
     if (p.mechanic === 'void') mech('void');

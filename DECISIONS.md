@@ -878,3 +878,51 @@ run it on a Chromebook yet. The human playtest gate (`PLAYTEST.md`) is still to 
 | Void | -31.3 | -31.2 | -31.2 | -30.7 | -20.4 | 10.8 | -3.7 | -14.1 dBFS |
 
 No voice was stolen in any level scene at 40 voices (the cues preview stole 11 of its 816 notes, 1.3%), and no scene dropped out. The lawn and Gerald measure the same at Groove and Peak: their motif already plays at Groove. The Void barely changes with level, by design: its stems are sparse.
+
+## Roadmap Phase 7: Dig Fever, and more of each layer on your path
+
+**Goal:** a decision and a power spike inside every dive, and every layer's mechanic met by the player who just holds dig (`ROADMAP2.md` Phase 7).
+
+**Gate status:** no one has fired it. It is checked by unit tests (`tests/p7-fever.test.ts`), the e2e Fever test and perf probe (`e2e/game.spec.ts`), the pacing sim and `npm run verify`. `PLAYTEST.md` has the Phase 7 checks; `CUT_CORNERS.md` #57–59 list what is not covered.
+
+### How it is built
+- **One system, one meter.** `src/fever/meter.ts` (`FeverMeter`) holds the rules as plain data and is shared with `tools/sim.ts`, so the game and the sim fill and fire it the same way. `src/fever/fever.ts` (`createFever`, `ctx.fever`) steps it after the mechanics, listens to the bus and saves the meter (`state.fever`, `stats.fevers`).
+- **The meter** (`BALANCE.fever`): 0.6 points a second while a dig lands, 0.1 per block you dig, 0.2 per cell a fault chain, gas blast or the Fever's crack clears, 0.6 + 0.35 × rarity per ore, 2 per worm, pot, fault chain or gas pocket you set off, and the combo step per Crystal combo step. Full at 85 points. It starts filling after the first trip (the first dive stays the FTUE's), stops while full, and is kept across trips, reloads and rebirths.
+- **Firing it:** F (`input.consumeFever()`), or the big HUD button (`setVirtual('fever')` on touch), underground and not riding. For 8 s: dig speed × 4 (through `mechanics.digSpeedMult()`), ore value × 2 (`economy.collectOre`), and every block you dig cracks the two cells beside it, across the way you dig. The cracks are queued and broken on the next step with cause `'fever'` (never inside the `'block:broken'` handler: its payload is pooled); phased Void cells and the Mother Lode geode are skipped.
+- **Around it:** a camera punch, a ring of sparks and sparks on every cracked cell (`renderer.ts`); the score jumps to Peak for as long as it burns, with a drum fill (six toms tumbling down, then a taiko and a kick, on the cue line); a ready ping and a fire sweep (`sfx.ts`); a warm yellow edge glow under the HUD; the meter above the backpack ("62%", "Ready", "Dig Fever! 6s").
+- **Hooks:** Inspector lines when it is first ready and when it fires; the Work Order "Fire Dig Fever 3 times", offered once you have fired one; Digger pets fill it faster.
+- **The layers on your path** (`BALANCE.path`, `src/world/generation.ts`, `src/world/faults.ts`): in the player's lane, every column holds one worm (Topsoil), pot (Clay) or gas pocket (Basalt) per window of 10, 12 and 16 rows, on a hashed row that is never the ore vein's. The random roll is × 1.25 in the lane's centre columns and × 1.1 at its edges. Stone gets 2.6 times the fault lines in the diggable area, and Crystal cluster tiles that overlap the lane are 1.25 times as likely. It is all a pure function of the field seed, so the world stays the same for everyone.
+
+### Rulings
+- **Fever ore fills the backpack** (`BALANCE.fever.freeOre: 0`). The first build let it ride free (no backpack room, never lost): the sim's greedy player then went 25–35% deeper per hour and broke every SPEC §4 depth window, because free ore made each trip longer as well as richer. Counted, a Fever on an empty backpack is worth more than one on a full one, which is part of the decision. `freeOre: 1` is kept as a switch; the event flag `'ore:collected'.fever` is only set then. A third mode (Fever ore fills the overflow first, at full value) was tried and was worse on every profile; it was removed.
+- **The rock is about 1.5 times harder from Stone down** (hp 12 / 31 / 75 / 175 / 442, was 8 / 20 / 50 / 120 / 300). Fever is about a quarter more digging per minute, and the greedy player is limited by dig time, not money, so with the old hp every depth milestone came early. A few prices moved with it (the Iron Drill 3,680 → 4,260; lift speed, lamp and supports a little; the tool-gate penalty 1.46 → 1.43), chosen by a hill climb over the sim's loss (a scratch script, not in the repo).
+- **Full at 85 points**, which the sim fills in about 76–87 s of digging (one Fever per 1:24–1:35 underground, the 8 s burn included). A slower meter (100–125 points) was tried first: it took over 100 s and passed fewer seeds.
+- **The pet ability is the Digger's**, not a new one: × (1 + 0.08 × the Digger pets' strength), at most + 60%. Diggers already dig; a new ability would have meant new pets, portraits and strings.
+- **The button never moves.** A ring swells off it and fades while it waits, instead of the button pulsing: a steady target for a thumb that is holding dig. On touch the button is 68 px tall and the F key cap hides. Under reduced motion the ring is still and the glow does not breathe.
+- **The Inspector's ready line is tried at every full meter until it has been said** (once per session), instead of once and lost when the bubble is busy. The fire line waits behind the usual line gap like any other, so not every Fever gets one.
+- **The first full meter names the control** once per player (`hint.fever.desktop` / `hint.fever.touch`).
+- **Existing fields change.** Cells regenerate from the seed and only the dug masks are saved, so a saved field gets the new path cells and fault lines in its undug rock. Nothing already dug changes.
+- **The sim fires the Fever as soon as it is full,** underground: the greedy way. Its report gains the Fever count and rate, Fever seconds by layer, and a "mechanic met" row: the mean time between meeting that layer's mechanic, in the worst layer, at most 45 s.
+- **Fixed in the sim:** the first-hour purchase gap counted to 60:00 even for a run that ended sooner, so a short run reported its last purchase to 60:00 as a gap. It now counts to the end of the run.
+
+### Pacing (`npm run sim`, default seed)
+
+| Profile | Gerald (Phase 6 → 7) | Max gap, 1st hour | Control | Mechanic met, worst layer | Fevers (one per) |
+|---|---|---|---|---|---|
+| greedy | 3:25:48 → 3:12:21 | 3:17 → 3:35 | 70.9% → 69.3% | 42 s | 96 (1:27) |
+| holdSpace | 1:45:46 → 1:32:32 | 3:10 → 3:25 | 71.4% → 66.4% | 35 s | 44 (1:33) |
+| sidestep1 | 1:43:11 → 1:42:30 | 2:31 → 2:30 | 71.1% → 69.6% | 42 s | 50 (1:35) |
+| sidestep2 | 1:39:35 → 1:27:29 | 3:20 → 3:48 | 73.6% → 71.4% | 39 s | 48 (1:30) |
+| sidestepLeft1 | 1:29:01 → 1:13:20 | 2:56 → 2:29 | 66.2% → 60.7% | 23 s | 37 (1:24) |
+| earlyStep1 | 1:43:02 → 1:42:32 | 2:38 → 2:30 | 70.9% → 69.7% | 42 s | 50 (1:35) |
+| earlyStepLeft1 | 1:31:19 → 1:13:39 | 3:10 → 2:29 | 67.1% → 60.9% | 23 s | 37 (1:25) |
+
+The greedy player reaches Basalt at 26:44 (was 28:30) and Crystal at 1:02:28 (was 1:17:40). With the path cells turned off, the same players meet a layer's mechanic every 81–122 s in their worst layer.
+
+**Over six seeds** (`npm run sim -- --seeds 20261129,1,2,3,4,5`), 31 of 42 profile runs pass every check; Phase 6 passed 40 of 42. Most misses are a first-hour purchase gap over 4:00 (up to 5:26). The left-stepping profiles sit just over the 60% control floor, because Fever makes digging faster while rides and surface visits stay the same. Phase 8 cuts those, so it is where to win the margin back (`CUT_CORNERS.md` #59).
+
+### Frame cost (the perf probe)
+- **The Fever probe** (`e2e/game.spec.ts`, "10 s of Dig Fever in Basalt"): at 200 m under a 4× CPU throttle, it fires the Fever and fires it again when it ends (two Fevers in 10 s): the 3-wide tunnel, gas blasts, the sparks on every cracked cell, the camera punch and the drum fill. It fails if game JS averages over 8 ms a frame.
+- **Measured against plain digging,** the Stone probe in the same session: game JS average 5.1–5.2 ms with the Fever against 4.5 ms without, p95 9.7–9.9 ms against 9.6 ms, max 29–37 ms against 33 ms. The Fever adds about 0.7 ms a frame on average and nothing at p95. Particles stay under 1 ms at p95.
+- **The verify run** (`logs/verify-phase7.txt`) was on a busy machine (other projects' browsers and tours running): the Stone probe averaged 6.58 ms (p95 13.8 ms), the Fever probe 7.12 ms (p95 11.7 ms). Alternating the Stone probe between the Phase 6 build and this one on the same machine gave 5.97 and 6.12 ms for Phase 6 and 6.24 and 4.24 ms for Phase 7: the same within noise, so the harder rock and the denser fault lines cost nothing measurable.
+- **No allocation per step:** the cracks wait in a fixed queue of 32 cells, and the events' payloads are pooled.

@@ -808,6 +808,34 @@ export function wormBoost(e: AudioEngine): Voice | null {
   return v;
 }
 
+/** Roadmap Phase 7: the Dig Fever meter is full ('fever:ready'): two bright rising pings and a shimmer. */
+export function feverReady(e: AudioEngine): Voice | null {
+  const v = e.voice(BUS.sfx, PRIO.high, e.t0());
+  if (!v) return null;
+  const t = v.start;
+  chime(e, v, 79, t, 0.1, 0.3);
+  chime(e, v, 86, t + 0.09, 0.1, 0.4);
+  e.burst(v, t + 0.05, 'highpass', 6000, 0.7, 0.04, 0.035, 0.35);
+  return v;
+}
+
+/** Roadmap Phase 7: Dig Fever fires ('fever:start'): a power-up sweep, a low thump and a bright stab. */
+export function feverStart(e: AudioEngine): Voice | null {
+  const v = e.voice(BUS.sfx, PRIO.high, e.t0());
+  if (!v) return null;
+  const t = v.start;
+  const g = e.gain(out(v), 0);
+  const end = perc(g.gain, t, 0.02, 0.18, 0.34);
+  const o = e.osc(v, 'sawtooth', 180, t, end, g);
+  o.frequency.exponentialRampToValueAtTime(720, t + 0.3);
+  const lp = e.filter('lowpass', 900, 1.2, out(v));
+  e.tone(v, 'sine', 70, t, 0.004, 0.32, 0.35, lp, 44, 0.3);
+  e.burst(v, t, 'bandpass', 2200, 0.9, 0.02, 0.06, 0.32);
+  chime(e, v, 84, t + 0.28, 0.12, 0.35);
+  chime(e, v, 91, t + 0.3, 0.1, 0.4);
+  return v;
+}
+
 /** Magma heat full ('heat:full'): a hot sizzle and a low warning. */
 export function heatFull(e: AudioEngine): Voice | null {
   const v = e.voice(BUS.sfx, PRIO.high, e.t0());

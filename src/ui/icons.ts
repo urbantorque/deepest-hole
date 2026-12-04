@@ -148,6 +148,12 @@ export const ICON_REBIRTH = sv(
 export const ICON_BOOST = sv(
   `<path d="M18 3 L7 18 H15 L13 29 L25 13 H17 Z" fill="#ffd84a" ${st(2)}/>`,
 );
+/** Roadmap Phase 7: Dig Fever, a pick head with a bolt through it (the meter, its button). */
+export const ICON_FEVER = sv(
+  `<path d="M4 12 Q15 3 26 9 Q15 8.5 4 12 Z" fill="#c8d0da" ${st(2)}/>` +
+    `<path d="M15 8 L11 28" stroke="#9a6a3c" stroke-width="3.6" stroke-linecap="round"/>` +
+    `<path d="M22 11 L16.5 20 H21 L18 29 L27 17 H22.5 L25.5 11 Z" fill="#fff1a6" ${st(1.8)}/>`,
+);
 export const ICON_WORM = sv(
   `<path d="M5 22 Q9 12 15 18 Q21 24 25 13" fill="none" stroke="${INK}" stroke-width="8" stroke-linecap="round"/>` +
     `<path d="M5 22 Q9 12 15 18 Q21 24 25 13" fill="none" stroke="#ff9fb4" stroke-width="5" stroke-linecap="round"/>` +

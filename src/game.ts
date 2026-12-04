@@ -27,6 +27,7 @@ import { createInspector } from './characters/inspector';
 import { createCharacters } from './characters/characters';
 import { createMuseum } from './museum/museum';
 import { createOrders } from './orders/orders';
+import { createFever } from './fever/fever';
 import { createOnline } from './online/online';
 import { createUi } from './ui/ui';
 import { createAudio } from './audio/audio';
@@ -98,6 +99,8 @@ export function createGame(opts: GameOptions): Game {
   ctx.economy = createEconomy(ctx);
   ctx.pets = createPets(ctx);
   ctx.mechanics = createMechanics(ctx);
+  // Roadmap Phase 7: Dig Fever (reads the player, mechanics, pets and input from update() on).
+  ctx.fever = createFever(ctx);
   ctx.hazard = createHazard(ctx);
   ctx.player = createPlayer(ctx);
   ctx.rivals = createRivals(ctx);
@@ -126,6 +129,7 @@ export function createGame(opts: GameOptions): Game {
       ctx.events.update(dt);
       ctx.player.update(dt);
       ctx.mechanics.update(dt);
+      ctx.fever.update(dt);
       ctx.pets.update(dt);
       ctx.economy.update(dt);
       ctx.hazard.update(dt);

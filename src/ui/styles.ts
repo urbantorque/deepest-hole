@@ -26,6 +26,7 @@ import { P3P_CSS } from './styles.p3p';
 import { P4H_CSS } from './styles.p4h';
 import { P4S_CSS } from './styles.p4s';
 import { P5W_CSS } from './styles.p5w'; // [P5-W]
+import { P7F_CSS } from './styles.p7f';
 
 export const CSS = `
 /* Display font: Nunito (SIL Open Font License 1.1), shipped inline as "DH Nunito" (src/ui/font.ts). */
@@ -730,6 +731,6 @@ export function injectStyles(doc: Document): void {
   const el = doc.createElement('style');
   el.setAttribute('id', id);
   // The @font-face rule (the inline Nunito woff2) goes first, then the UI sheet.
-  el.textContent = FONT_CSS + CSS + P3O_CSS + P3P_CSS + P3G_CSS + P4S_CSS + P4H_CSS + P5W_CSS; // [P5-W] + P5W_CSS
+  el.textContent = FONT_CSS + CSS + P3O_CSS + P3P_CSS + P3G_CSS + P4S_CSS + P4H_CSS + P5W_CSS + P7F_CSS; // [P5-W] + P5W_CSS, Roadmap Phase 7 + P7F_CSS
   head.appendChild(el);
 }
